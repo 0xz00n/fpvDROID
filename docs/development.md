@@ -118,7 +118,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (both antennas combined: fit two; it adds
   about half again to the work of one of the two processing threads), tune beside the channel (keeps the
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
-  the channel), gain (automatic: a fixed gain the radio picks, turned down while a close transmitter overloads
+  the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
+  the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
+  `KP_DC` below), gain (automatic: a fixed gain the radio picks, turned down while a close transmitter overloads
   the adapter and back up when there is room, `native/radio/gain_control.h`; or by hand), and a line of numbers
   (USB speed, the gain in use, processing load, drops, restarts).
 
@@ -172,19 +174,23 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 - `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, the
   hold and channel filter for a weak signal, the colour reference, the luma and colour filters,
-  line drawing, sparkle repair and deinterlacing in files of their own), spectrum + pilot finding, the band picture the Spectrum tab draws
+  line drawing, sparkle repair and deinterlacing in files of their own), the adapter's DC filter undone ahead of it
+  (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware.
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
   combining (`combine.cpp`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
   screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
+  of their own, and what the log says of it (`blind_spot_repair.cpp`);
   the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
   has recognised in it (`sweep.cpp`).
-- `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the Spectrum tab's band
+- `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
+  undone (on a carrier put through a model of the chip), the Spectrum tab's band
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, no hardware (`ctest`;
   `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
@@ -267,6 +273,21 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
 - `KP_FILTER`: the channel filter that comes in ahead of the FM detector while the sync is noisy (the status line
   has the `sync snr` it goes by and how wide the filter is; it needs the hold).
 
+`KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says
+(`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The
+chip takes a running mean off its samples, 5 to 6 us long; a carrier that comes near the stream's centre loses to
+it, and what the mean gathered decays into the picture as bands from the left edge and trails after OSD letters.
+With Blind spot repair on (it is, unless switched off), that mean is rebuilt and put back, on
+each antenna's samples, wherever the chip's DC point is within 5 MHz of the carrier (always at 20 MS/s; at 40 MS/s
+without tuning beside the channel) and the signal is strong enough for it to show. Not while the chip's own gain
+control is stepping its gain, though (only with `KP_APP_GAIN=0`): the mixer's offset steps with it, the chip's
+filter takes each such step out again, and with the filter undone it would be back in the picture (on a middling
+signal as false syncs). The stream is then left as it came until the gain has kept still for 20 ms. The log says
+what the chip's time constant measures as (it is measured on the signal, differs from adapter to adapter, and is
+not the same at every gain: what was measured at each gain is kept for it), when the gain is stepping, and
+when a signal is too strong for the adapter (its samples are clipped then: they are made up, but a transmitter
+that close wants the gain set by hand).
+
 The screen's, at once: `KP_FRONT_BUFFER=0` keeps Vsync off from drawing straight
 into the buffer the display shows (the log says whether the phone can), so that the strips go through the
 compositor; `KP_PRESENT_ALIGN=0` then puts each strip up as it comes (by default they go up once a refresh,
@@ -281,6 +302,7 @@ build/desktop/kp_gen rec/r4 --mhz 5769 --label R4 --cnr 12   # a synthetic trans
 build/desktop/kp_gen rec/cp --mhz 5764 --centre 5770 --dev 5 --cnr 35 --copy 5776 4   # + a copy at 5776, 4 dB under (--mirror DB: its mirror image)
 KP_SIM_FILE=rec/cp.cs16 build/desktop/kp_sim --scan   # "5776.2 MHz taken as a copy of 5764.2 MHz": one pilot found
 build/desktop/kp_replay rec/r4.cs16 --luma-comb --adaptive --smooth --repair   # the picture switches (--comb: colour comb)
+build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings as the chip gave it (its DC filter is undone by default, as in the app; --undc: for any other recording too)
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_LEAD_NS=146 build/desktop/kp_sim --watch 5769 --diversity   # path B 146 ns ahead of A: the combiner measures and undoes it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --sweep 5635 5955   # the Spectrum tab's sweep: its band picture every second

@@ -10,7 +10,7 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/channel_filter.cpp
-            dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp
+            dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/fold.cpp dsp/line_draw.cpp dsp/line_hold.cpp
             dsp/picture_filters.cpp dsp/sparkle.cpp dsp/spectrum.cpp dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp
             dsp/sync_levels.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
@@ -57,9 +57,9 @@ if(FPVDROID_RADIO)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/combine.cpp radio/decode_queue.cpp radio/fallback_policy.cpp
-      radio/frame_gate.cpp radio/gain_control.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp
-      radio/sweep.cpp radio/thread_placement.cpp)
+  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/blind_spot_repair.cpp radio/combine.cpp radio/decode_queue.cpp
+      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/pilots.cpp radio/recording.cpp
+      radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
   target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp wsdrcore)
@@ -98,9 +98,9 @@ endif()
 if(NOT ANDROID)
   enable_testing()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
-  add_executable(kp_radio_tests tests/radio_tests.cpp radio/combine.cpp radio/decode_queue.cpp
-                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
-                 radio/steps.cpp)
+  add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
+                 radio/decode_queue.cpp radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp
+                 radio/recording.cpp radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
@@ -122,6 +122,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME weak_signal COMMAND kp_weak_signal_tests)
+  # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
+  add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
+  target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_dc_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME dc COMMAND kp_dc_tests)
   # the Spectrum tab's band picture, from sweep steps the test makes itself (on the radio's own plan)
   add_executable(kp_spectrum_tests tests/spectrum_tests.cpp radio/sweep.cpp)
   target_include_directories(kp_spectrum_tests PRIVATE radio)

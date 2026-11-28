@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "burst_lock.h"
+#include "channel_filter.h"
 #include "decoder_tests.h"
 #include "fold.h"
 #include "log.h"
@@ -79,6 +80,32 @@ static void noisy_by_how_much_of_the_time() {
   n = 0;
   while (l.noisy && n < 1000) l.update(30.f, 0.02f), n++;
   CHECK(!l.noisy && n > 60 && n < 100);
+}
+
+// The channel filter goes by the sync's noise with two measures of "lately" (channel_filter.h): in within a tenth
+// of a second of a noisy sync, out only when the sync has been clean for about a second. A sync that is noisy for
+// 0.2 s and clean for 0.3 s, over and over (a signal at the edge), keeps the filter in all through.
+static void the_channel_filter_stays_through_a_wavering_sync() {
+  ChannelFilter f(kFs);
+  const double block = 65536 / kFs;
+  auto feed = [&](float snr, double seconds) {
+    for (double t = 0; t < seconds; t += block) f.steer({false, snr, kTip, kBlank, kBlank - kTip}, block);
+  };
+  feed(60, 0.5);
+  CHECK(f.width() == 0);
+  feed(15, 0.15);
+  CHECK(f.width() > 0);  // in
+  int out = 0;
+  for (int i = 0; i < 8; i++) {
+    feed(15, 0.2);
+    feed(60, 0.3);
+    if (f.width() == 0) out++;
+  }
+  CHECK(out == 0);
+  feed(60, 0.5);
+  CHECK(f.width() > 0);  // not yet
+  feed(60, 1.0);
+  CHECK(f.width() == 0);  // out, a second and a half after the sync turned clean for good
 }
 
 // A faded signal through a decoder with the switches o, once (whole: the clean signal's pictures). What came out, how
@@ -447,6 +474,7 @@ int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   the_fold_finds_the_hsync();
   noisy_by_how_much_of_the_time();
+  the_channel_filter_stays_through_a_wavering_sync();
   the_grid_is_held_through_a_fade();
   a_weak_signal_from_the_start();
   nothing_for_a_moment_and_for_long();

@@ -36,6 +36,11 @@ interface Engine {
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
+     * What the chip's DC filter does to a picture with the DC point in it, undone in the samples
+     * (native/dsp/dc_restore.h). At once. Off: the samples as they came, and the work saved.
+     */
+    fun setBlindSpotRepair(on: Boolean)
+    /**
      * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [colourComb]: the NTSC 3-line
      * chroma comb (fewer rainbows on fine detail, more decode CPU). [strips]: low latency, each part of the picture
      * on screen as soon as its lines are decoded instead of a whole picture at a time (from the next field), and
@@ -125,6 +130,7 @@ object Native : Engine {
     external override fun setGain(db: Double): Boolean
     external override fun setDiversity(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
+    external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(lumaComb: Boolean, adaptiveComb: Boolean, smoothLines: Boolean, repair: Boolean, colourComb: Boolean,
                                      strips: Boolean)
     external override fun latency(): String

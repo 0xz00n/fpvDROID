@@ -5,6 +5,7 @@
 //             [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
+//             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
 //   --comb: the 3-line colour comb. --luma-comb, --adaptive, --smooth, --repair: the picture switches of video.h
 //   (comb filter, clean OSD edges, smooth lines, sparkle repair). --as20: as the adapter delivers it at 20 MS/s.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
@@ -23,6 +24,11 @@
 //   carrier-to-noise ratio that follows these points (seconds of the stream, straight lines between them; 99 and
 //   over: none), and --fade-every S: the same again every S seconds. --drop T:N,T:N,...: N samples of the recording
 //   missing at T seconds of the stream, as when the phone drops a block.
+//   --undc, --no-undc: with or without the adapter's DC filter undone ahead of the decoder (dc_restore.h), as the
+//   radio does it for the app. Without either: undone for one of the app's own recordings (its .json says "watch"),
+//   which went through the chip, where the app would (the carrier within 5 MHz of the stream's centre); not for
+//   anything else (a kp_gen signal never went through the chip). --undc-us US: the chip's time constant to start
+//   from (5.6), --undc-fixed: and to stay with (not measured).
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
 #include <chrono>
 #include <cmath>
@@ -30,10 +36,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
+#include "dc_restore.h"
 #include "log.h"
 #include "spectrum.h"
 #include "video.h"
@@ -67,7 +75,10 @@ int main(int argc, char **argv) {
   double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0, flash = 0, fade_every = 0;
   size_t loop = 0;
   std::vector<std::pair<double, double>> fade, drops;  // (seconds, dB), (seconds, samples)
-  bool frames = false, as20 = false;
+  bool frames = false, as20 = false, undc_fixed = false;
+  std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
+  bool from_app = false;           // the recording's .json says the app made it: it went through the chip
+  double undc_us = 0;
   std::string grid_file;
   PictureOpts pic;
   DecoderOpts dec;
@@ -92,6 +103,10 @@ int main(int argc, char **argv) {
     else if (k == "--fade") fade = pairs_of(v());
     else if (k == "--fade-every") fade_every = std::atof(v());
     else if (k == "--drop") drops = pairs_of(v());
+    else if (k == "--undc") undc_asked = true;
+    else if (k == "--no-undc") undc_asked = false;
+    else if (k == "--undc-us") undc_us = std::atof(v());
+    else if (k == "--undc-fixed") undc_fixed = true;
     else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2
     else if (k == "--frames") frames = true;
     else if (k == "--woven") dec.fields = false;
@@ -107,7 +122,8 @@ int main(int argc, char **argv) {
                            "       [--as20] [--frames] [--woven] [--comb] [--luma-comb] [--adaptive] [--smooth] [--repair]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--grid FILE] [-v]\n"
-                           "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n");
+                           "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n"
+                           "       [--undc | --no-undc] [--undc-us US] [--undc-fixed]\n");
       return 2;
     }
   }
@@ -119,6 +135,7 @@ int main(int argc, char **argv) {
     std::ifstream m(ext == ".sigmf-data" ? base + ".sigmf-meta" : base + ".json");
     if (m) {
       const std::string txt((std::istreambuf_iterator<char>(m)), {});
+      from_app = txt.find(" watch\"") != std::string::npos;  // "source":"fpvDROID watch"
       double r = json_number(txt, ext == ".sigmf-data" ? "core:sample_rate" : "sample_rate");
       if (!std::isnan(r)) fs = r;
       if (ext == ".sigmf-data") centre = json_number(txt, "core:frequency");
@@ -277,6 +294,14 @@ int main(int argc, char **argv) {
     }
     return n;
   };
+  // The adapter's DC filter undone, as the radio does it: on the stream as the chip gives it, which here is the
+  // recording with whatever --cnr, --fade and --flash make of it (a weaker signal is a noisier stream, and one too
+  // noisy is left as it came). Not on a recording moved by --mix: its DC point is no longer in the stream's middle.
+  const bool undo_dc = undc_asked.value_or(from_app && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
+  DcRestore dc(fs);
+  if (undc_us > 0) dc.set_tau(undc_us * 1e-6);
+  dc.measure(!undc_fixed);
+  double t_dc = 0;
   while (done < total) {
     const size_t n = next_block(std::min<size_t>(65536, total - done));
     if (!n) break;
@@ -294,7 +319,10 @@ int main(int argc, char **argv) {
       const float sd = static_cast<float>(noise_0db / std::pow(10, db / 20));
       for (size_t j = i; j < std::min(n, i + 256); j++) x[j] += cf(sd * nd(rng), sd * nd(rng));
     }
+    const auto tu = std::chrono::steady_clock::now();
+    if (undo_dc) dc.run(x.data(), n);
     const auto ta = std::chrono::steady_clock::now();
+    t_dc += std::chrono::duration<double>(ta - tu).count();
     size_t nn = n;
     if (as20) nn = dec20(x.data(), n);
     fe.demod(x.data(), nn, dbuf, bad);
@@ -333,6 +361,14 @@ int main(int argc, char **argv) {
                (unsigned long long)s.filter_changes, s.lines ? 100.0 * s.lines_locked / s.lines : 0.0);
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms\n", t_demod / (done / fs) * 1e3,
                t_decode / (done / fs) * 1e3);
+  if (undo_dc) {
+    const auto d = dc.stats();
+    std::fprintf(stderr, "dc filter: undone on %.1f %% of the samples (clipped then: %.1f %%), %llu steps of the gain, "
+                         "time constant %.2f us (measured %u times), %.0f ms a second of IQ\n",
+                 100.0 * d.put_back / std::max<uint64_t>(d.seen, 1), 100.0 * d.clipped / std::max<uint64_t>(d.seen, 1),
+                 (unsigned long long)d.gain_steps, d.tau_us, d.measured,
+                 t_dc / (done / fs) * 1e3);
+  }
   if (pic.repair)
     std::fprintf(stderr, "sparkle repair: %llu clicks patched, %llu lines mended\n", (unsigned long long)s.clicks_repaired,
                  (unsigned long long)s.lines_mended);

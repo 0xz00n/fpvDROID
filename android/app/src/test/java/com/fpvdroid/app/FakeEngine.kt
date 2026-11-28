@@ -269,6 +269,8 @@ class FakeEngine : Engine {
 
     @Synchronized override fun setDiversity(on: Boolean) = rec("setDiversity", on)
 
+    @Synchronized override fun setBlindSpotRepair(on: Boolean) = rec("setBlindSpotRepair", on)
+
     @Synchronized override fun setOffsetTuning(on: Boolean): Boolean {
         rec("setOffsetTuning", on)
         return (offset != on).also { offset = on }

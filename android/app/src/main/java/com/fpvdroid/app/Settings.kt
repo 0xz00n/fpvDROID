@@ -78,6 +78,7 @@ class Settings(private val prefs: SharedPreferences) {
     var rate40 by pref("rate40", true)
     var diversity by pref("diversity", false)
     var offsetTune by pref("offset_tune", true)
+    var blindSpotRepair by pref("blind_spot_repair", true) // what the chip's blind spot does, undone in the samples
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)
     var gainDb by pref("gain_db", 30f)                       // when it is not: 0..GAIN_MAX
     // spectrum: whose channels it marks (Plans)

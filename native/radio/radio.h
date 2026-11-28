@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "blind_spot_repair.h"
 #include "combine.h"
 #include "decode_queue.h"
 #include "decoder_helps.h"
@@ -115,6 +116,12 @@ public:
   // One of the decoder's helps by its name in kDecoderHelps (decoder_helps.h), to see each by itself. Takes effect
   // with the next decoder: at the next carrier or rate watched. False: name is not one of them.
   bool set_decoder_help(std::string_view name, bool on) { return _helps.set(name, on); }
+  // The Signal tab's Blind spot repair: the adapter's DC filter undone on the watched stream
+  // (blind_spot_repair.h), on unless a phone short of processing does without. Takes effect with the next samples.
+  void set_blind_spot_repair(bool on) { _repair.set_wanted(on); }
+  // Debug (KP_DC): false leaves the filter as it is whatever set_blind_spot_repair() says, to see what undoing it
+  // does.
+  void set_blind_spot_repair_debug(bool on) { _repair.set_allowed(on); }
   // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
   // as PREFIX_b.cs16 (recording.h).
   void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
@@ -162,7 +169,7 @@ private:
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void watch_gain(const Bank &b, int64_t t_ms);
-  const std::vector<cf> &path_b(const Bank &b);
+  std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
   void combine_antennas(const Bank &b, bool gap, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
@@ -242,6 +249,9 @@ private:
   double _fe_fs = 0, _fe_shift = 0;
   std::vector<cf> _iq, _iqb;  // the bank in hand: path A, and path B once path_b() was asked for it
   bool _iqb_fresh = false;    // _iqb is this bank's
+  // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
+  // are for any thread, the rest is this thread's (blind_spot_repair.h).
+  BlindSpotRepair _repair;
   // two-antenna video
   std::atomic<bool> _combine{false};
   bool _combine_was = false;  // what the last bank did (the combiner restarts on a change)

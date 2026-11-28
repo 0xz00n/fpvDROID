@@ -308,7 +308,7 @@ void Radio::unpack(const Bank &b, Path path, std::vector<cf> &out) {
 }
 
 // Path B of the bank in hand, unpacked the first time something asks for it (combining, a recording).
-const std::vector<cf> &Radio::path_b(const Bank &b) {
+std::vector<cf> &Radio::path_b(const Bank &b) {
   if (!_iqb_fresh) {
     unpack(b, kPathB, _iqb);
     _iqb_fresh = true;
@@ -495,6 +495,7 @@ void Radio::new_front_end(const Bank &b) {
   _fe_fs = b.fs;
   _fe_shift = b.shift_hz;
   _combiner.reset(b.fs);
+  _repair.new_stream();
 }
 
 // The stream restarted with the same settings: the decoder is kept, and re-phases onto the new stream within a
@@ -594,6 +595,8 @@ void Radio::handle_watch(Bank &b) {
   // both paths as they came in (path B unpacked only while a recording writes it)
   _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, _iq,
             [&]() -> const std::vector<cf> & { return path_b(b); });
+  // the chip's DC filter undone on each path in use, ahead of the combiner
+  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, t, _iq, _combine.load() ? &path_b(b) : nullptr);
   combine_antennas(b, gap, t);
   demod_for_decoder(gap, b.t_sampled);
 }

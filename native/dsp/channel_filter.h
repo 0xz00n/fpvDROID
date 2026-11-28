@@ -4,7 +4,9 @@
 // well). The signal itself is narrower. So while the decoder finds the sync noisy (its depth less than kOn times
 // its noise; until it is more than kOff times with the filter in: sync_noise.h), the stream goes
 // through a low-pass kDepths sync depths wide around the middle of the signal's swing, sync tip to white, as the
-// decoder has them from better times. That width is what recordings of three transmitters with noise added came
+// decoder has them from better times. In within a tenth of a second, out only when the sync has been clean for
+// about a second: a signal at the edge, its sync now noisy and now clean, would have the filter in and out as
+// often, and each change shows in the picture. That width is what recordings of three transmitters with noise added came
 // out best with, each against its own pictures without the noise: +0.3 to +1.3 dB of picture with the carrier
 // 12 dB over the noise, +2 to +4.5 dB at 3 to 6 dB, and four lines in five finding their hsync where half did.
 // Narrower than the swing and the picture breaks up; on a clean signal the filter costs fine detail, so it is out
@@ -64,7 +66,8 @@ public:
 private:
   static constexpr float kOn = 24, kOff = 36, kDepths = 6, kMinMhz = 7, kMaxMhz = 13;
   static constexpr float kMinDepth = 1.0f;  // MHz: a sync depth below any transmitter's (they are 1.3 to 2.0)
-  static constexpr double kJudgeS = 0.1;    // in or out is judged over about this long;
+  static constexpr double kJudgeS = 0.1;    // in is judged over about this long,
+  static constexpr double kLeaveS = 1.0;    // out again over about this long;
   static constexpr double kLostS = 1.0;     // out when the lock has been gone for this long;
   static constexpr double kSmoothS = 0.3;   // and the filter's middle follows the levels over this long
 

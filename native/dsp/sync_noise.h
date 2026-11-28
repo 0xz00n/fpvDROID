@@ -94,10 +94,15 @@ struct NoisyLatch {
   bool noisy = false;
   float under_on = 0, under_off = 0;  // how much of the time lately the snr was under each
   // a: the share of "lately" that this measurement stands for
-  bool update(float snr, float a) {
+  bool update(float snr, float a) { return update(snr, a, a); }
+  // ... and with a "lately" of its own for being clean again (a_clean: this measurement's share of that one), where
+  // that is to take longer than being found noisy. What is found noisy starts its way back from there.
+  bool update(float snr, float a, float a_clean) {
     under_on += a * ((snr < on ? 1.f : 0.f) - under_on);
-    under_off += a * ((snr < off ? 1.f : 0.f) - under_off);
+    under_off += a_clean * ((snr < off ? 1.f : 0.f) - under_off);
+    const bool was = noisy;
     noisy = noisy ? !(under_off < 0.2f) : under_on > 0.5f;
+    if (noisy && !was) under_off = std::max(under_off, under_on);
     return noisy;
   }
   void reset() {

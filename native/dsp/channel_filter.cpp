@@ -38,9 +38,10 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   // How wide: by the transmitter's sync depth, which is the deepest seen (a weak signal's only ever shrinks; the
   // smoothed one, or the noise in a weak signal's levels would make it deeper and deeper)
   _depth = std::max({_depth * static_cast<float>(1 - seconds / 60), _now, s.depth_ref});
-  // In or out: by how much of the last tenth of a second or so the sync was noisy (NoisyLatch; noisy: the filter
-  // is in).
-  if (!_noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)))) {
+  // In: by how much of the last tenth of a second or so the sync was noisy; out: by how much of the last second it
+  // was clean (NoisyLatch; noisy: the filter is in).
+  if (!_noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)),
+                     static_cast<float>(std::min(1.0, seconds / kLeaveS)))) {
     if (width > 0) {
       want.width = 0;
       _want.store(want, std::memory_order_relaxed);

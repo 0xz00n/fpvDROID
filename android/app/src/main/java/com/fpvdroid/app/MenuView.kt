@@ -711,6 +711,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         offsetRow.setAvailable(s.rate40)
         p.addView(offsetRow)
         p.addView(divider(context))
+        // where the radio is not beside the channel (20 MS/s, the switch above off): the same stripes, undone in the
+        // samples. It costs processing, which a slower phone may rather keep.
+        p.addView(SettingRow(context, "Blind spot repair", "Where the blind spot is in the picture (sample rate 20, or not tuned beside the channel), takes its stripes and outlines back out of a strong signal. Off saves a slower phone the work",
+            Toggle(context, s.blindSpotRepair) { v -> s.blindSpotRepair = v; on.onSignal() }))
+        p.addView(divider(context))
         gainPicker = Segmented(context, listOf("Auto", "Manual"), if (s.gainAuto) 0 else 1) { i ->
             s.gainAuto = i == 0
             showGainRow()

@@ -15,12 +15,14 @@
 #include <utility>
 #include <vector>
 
+#include "blind_spot_repair.h"
 #include "combine.h"
 #include "decode_queue.h"
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
 #include "gain_control.h"
+#include "log.h"
 #include "recording.h"
 #include "steps.h"
 
@@ -720,6 +722,137 @@ static void recording_requests_wait_and_close_cuts_short() {
   CHECK(file_size(d / "fifth.cs16") < 0);
 }
 
+// ----------------------------------------------------------------------------------- BlindSpotRepair
+// A strong FM video carrier as the chip gives it, bank after bank: lines whose sync tip sits 0.2 MHz from the
+// stream's centre and whose picture sits 2.6 MHz from it, with a running mean of 5.6 us taken off (the chip's DC
+// filter). limit > 0: I and Q each cut off there (a signal too strong for the chip).
+struct ChipStream {
+  double fs;
+  float limit = 0;
+  double ph = 0.3;
+  cf mean{};
+  size_t at = 0;
+  std::vector<cf> bank() {
+    std::vector<cf> y(kRecBank);
+    const float g = static_cast<float>(1 / (5.6e-6 * fs));
+    const size_t line = static_cast<size_t>(63.55e-6 * fs), tip = static_cast<size_t>(4.7e-6 * fs);
+    for (cf &v : y) {
+      ph = std::remainder(ph + 2 * M_PI * (at++ % line < tip ? 0.2e6 : 2.6e6) / fs, 2 * M_PI);
+      const cf x(static_cast<float>(1000 * std::cos(ph)), static_cast<float>(1000 * std::sin(ph)));
+      mean += g * (x - mean);
+      v = x - mean;
+      if (limit > 0) v = cf(std::clamp(v.real(), -limit, limit), std::clamp(v.imag(), -limit, limit));
+    }
+    return y;
+  }
+};
+
+// `banks` of the chip's stream through the repair, the same samples as path A and (with_b) as path B, a bank
+// every `ms` of the clock from t on. How many of them came out changed, on each path.
+struct Changed {
+  int a = 0, b = 0;
+};
+static Changed repair(BlindSpotRepair &r, ChipStream &chip, const BlindSpotRepair::Stream &s, int banks,
+                      bool with_b = false, int64_t *t = nullptr, int64_t ms = 0) {
+  Changed n;
+  for (int i = 0; i < banks; i++) {
+    const std::vector<cf> y = chip.bank();
+    std::vector<cf> a = y, b = y;
+    r.bank(s, t ? *t : 0, a, with_b ? &b : nullptr);
+    if (t) *t += ms;
+    n.a += a != y;
+    n.b += b != y;
+  }
+  return n;
+}
+
+static constexpr BlindSpotRepair::Stream kOnChannel{20e6, 0, 15};
+// (a stage is sure of a stream's own offset after some 17 banks, and puts nothing back before)
+static constexpr int kRepairBanks = 40;
+
+// At work where the chip's DC point is near the carrier (always at 20 MS/s; not beside the channel at 40 MS/s),
+// unless the setting or the debug switch says not; either is taken up by the next bank.
+static void repair_where_the_blind_spot_is_in_the_picture() {
+  for (double shift : {0.0, 2.5e6, -2.5e6, 6e6, -6e6}) {
+    BlindSpotRepair r;
+    ChipStream chip{40e6};
+    const bool near = std::fabs(shift) < 5e6;
+    CHECK((repair(r, chip, {40e6, shift, 15}, kRepairBanks).a > 0) == near);
+  }
+  BlindSpotRepair r;
+  ChipStream chip{20e6};
+  r.set_wanted(false);
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a == 0);
+  r.set_wanted(true);  // no retune: the next banks have it
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a > 0);
+  r.set_allowed(false);  // KP_DC=0, whatever the setting says
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a == 0);
+  r.set_allowed(true);
+  r.set_wanted(false);
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a == 0);
+}
+
+// Path B's samples go through a stage of their own, when they are given: an antenna that joins later starts its
+// own way in, and path A's goes on.
+static void repair_each_path_by_its_own_stage() {
+  BlindSpotRepair r;
+  ChipStream chip{20e6};
+  const Changed alone = repair(r, chip, kOnChannel, kRepairBanks);
+  CHECK(alone.a > 0 && alone.b == 0);
+  const Changed first = repair(r, chip, kOnChannel, 1, true);
+  CHECK(first.a == 1 && first.b == 0);  // B's stage has only now seen its first bank
+  const Changed both = repair(r, chip, kOnChannel, kRepairBanks, true);
+  CHECK(both.a == kRepairBanks && both.b > 0);
+}
+
+// A new stream (another carrier or rate, a watch started again) has the stages start afresh: nothing is put back
+// until they know it.
+static void repair_starts_afresh_with_a_new_stream() {
+  BlindSpotRepair r;
+  ChipStream chip{20e6};
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a > 0);
+  CHECK(repair(r, chip, kOnChannel, 1).a == 1);  // at work on every bank by now
+  r.new_stream();
+  CHECK(repair(r, chip, kOnChannel, 1).a == 0);
+  CHECK(repair(r, chip, kOnChannel, kRepairBanks).a > 0);
+}
+
+// What the log says, every kLookMs of the caller's clock while at work: that the filter is undone, or left as it
+// is, at each change (and again for a new stream); a signal too strong for the adapter once more than half of the
+// samples since the last look were clipped, and no longer once under a tenth were.
+static std::vector<std::string> g_repair_log;
+static int repair_said(const char *what) {
+  int n = 0;
+  for (const std::string &line : g_repair_log) n += line.find(what) != std::string::npos;
+  return n;
+}
+static void repair_says_what_it_finds() {
+  g_repair_log.clear();
+  set_log_sink([](LogLevel, const char *line) { g_repair_log.push_back(line); });
+  BlindSpotRepair r;
+  ChipStream chip{20e6};
+  int64_t t = 1000;
+  const int64_t ms = BlindSpotRepair::kLookMs / 20;  // a look every 20 banks
+  repair(r, chip, kOnChannel, 60, false, &t, ms);
+  CHECK(repair_said("DC filter undone") == 1 && repair_said("left as it is") == 0);
+  CHECK(repair_said("too strong") == 0);
+  chip.limit = 930;  // the carrier is 1000: clipped
+  repair(r, chip, kOnChannel, 60, false, &t, ms);
+  CHECK(repair_said("signal too strong for the adapter") == 1);
+  repair(r, chip, kOnChannel, 60, false, &t, ms);  // it stays so: said once
+  CHECK(repair_said("too strong") == 1);
+  chip.limit = 0;
+  repair(r, chip, kOnChannel, 200, false, &t, ms);
+  CHECK(repair_said("signal no longer too strong for the adapter") == 1 && repair_said("too strong") == 2);
+  r.new_stream();
+  repair(r, chip, kOnChannel, 1, false, &t, ms);
+  CHECK(repair_said("DC filter undone") == 2);
+  r.set_wanted(false);
+  repair(r, chip, kOnChannel, 2, false, &t, ms);
+  CHECK(repair_said("left as it is") == 1);
+  set_log_sink(nullptr);
+}
+
 // --------------------------------------------------------------------------------------------- Steps
 // A bank of n samples, each valued seq: what a capture holds says which banks went into it.
 static std::vector<cf> bank_of(uint64_t seq, size_t n = 100) {
@@ -998,6 +1131,10 @@ int main() {
   recording_writes_both_paths_then_its_json();
   recording_of_path_a_alone();
   recording_requests_wait_and_close_cuts_short();
+  repair_where_the_blind_spot_is_in_the_picture();
+  repair_each_path_by_its_own_stage();
+  repair_starts_afresh_with_a_new_stream();
+  repair_says_what_it_finds();
   std::fprintf(stderr, "kp_radio_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

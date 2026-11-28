@@ -21,7 +21,8 @@ add_subdirectory(${ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
 target_compile_definitions(wsdrcore PRIVATE WSDR_JS_BULKIN)
 
 add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/acquire.cpp
-            ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/deinterlace.cpp
+            ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/dc_restore.cpp
+            ${ROOT}/native/dsp/deinterlace.cpp
             ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/field_rhythm.cpp ${ROOT}/native/dsp/fold.cpp
             ${ROOT}/native/dsp/line_draw.cpp ${ROOT}/native/dsp/line_hold.cpp
             ${ROOT}/native/dsp/picture_filters.cpp ${ROOT}/native/dsp/sparkle.cpp ${ROOT}/native/dsp/spectrum.cpp
@@ -32,7 +33,8 @@ target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math)
 
 set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
 # usb_abort.cpp: WebUSB cannot cancel a transfer; a stopped stream's reads are aborted instead (--wrap)
-add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp ${ROOT}/native/radio/combine.cpp
+add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp
+  ${ROOT}/native/radio/blind_spot_repair.cpp ${ROOT}/native/radio/combine.cpp
   ${ROOT}/native/radio/decode_queue.cpp ${ROOT}/native/radio/fallback_policy.cpp
   ${ROOT}/native/radio/frame_gate.cpp ${ROOT}/native/radio/gain_control.cpp ${ROOT}/native/radio/pilots.cpp
   ${ROOT}/native/radio/recording.cpp ${ROOT}/native/radio/scan.cpp

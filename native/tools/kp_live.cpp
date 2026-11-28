@@ -65,6 +65,7 @@ int main(int argc, char **argv) {
   if (const char *e = std::getenv("KP_APP_GAIN")) radio.set_app_gain(*e != '0');
   for (const DecoderHelp &h : kDecoderHelps)
     if (const char *e = std::getenv(h.name)) radio.set_decoder_help(h.name, *e != '0');
+  if (const char *e = std::getenv("KP_DC")) radio.set_blind_spot_repair_debug(*e != '0');
   try {
     radio.open(-1);
   } catch (const std::exception &e) {
