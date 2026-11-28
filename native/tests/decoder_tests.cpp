@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "decoder_tests.h"
+#include "deinterlace.h"
 #include "field_rhythm.h"
 #include "log.h"
 #include "rings.h"
@@ -518,6 +519,62 @@ static void levels_and_flywheel_together_and_apart() {
   }
 }
 
+// Smooth lines: a pixel made up between two field rows stays between the pixels straight above and below it, colour
+// by colour, whichever of its five directions the search took. In fine texture and in noise it takes chance ones,
+// which would bring values in from across an edge. A clean diagonal edge is still drawn along the diagonal.
+static void smooth_lines_stay_between_their_neighbours() {
+  const int W = 64, A = 16;
+  const size_t rowb = static_cast<size_t>(W) * 4;
+  Deinterlacer deint;
+  std::vector<uint8_t> field(rowb * A), frame(rowb * 2 * A);
+  const auto line = [&](int y) { return frame.data() + y * rowb; };
+  // The frame smooth lines makes of the field; true when the field's own rows are in it as they are
+  const auto smooth = [&](bool upper) {
+    deint.smooth(field.data(), upper, W, A, frame.data(), 0, 2 * A);
+    bool kept = true;
+    for (int y = upper ? 0 : 1; y < 2 * A; y += 2)
+      kept &= std::equal(line(y), line(y) + rowb, field.data() + (y >> 1) * rowb);
+    return kept;
+  };
+  // The bytes of the lines made up that are outside the frame lines above and below them (the field's rows; at the
+  // frame's edge, the one there is)
+  const auto outside = [&](bool upper) {
+    int n = 0;
+    for (int y = upper ? 1 : 0; y < 2 * A; y += 2) {
+      const uint8_t *above = line(y > 0 ? y - 1 : y + 1), *below = line(y < 2 * A - 1 ? y + 1 : y - 1);
+      for (size_t i = 0; i < rowb; i++)
+        n += line(y)[i] < std::min(above[i], below[i]) || line(y)[i] > std::max(above[i], below[i]);
+    }
+    return n;
+  };
+  Noise nz{0x9e3779b97f4a7c15ull};
+  for (auto &v : field) v = static_cast<uint8_t>(nz.uniform() * 256);  // texture as fine as it gets
+  for (const bool upper : {true, false}) {
+    CHECK(smooth(upper));
+    CHECK(outside(upper) == 0);  // (the search takes chance directions here: without the clamp, ~1400 bytes are)
+  }
+  // A clean diagonal edge, dark to bright, 2 pixels further left at each field row. Each line made up between two
+  // rows has it halfway between theirs, at full contrast: a diagonal, where doubled lines would make a staircase.
+  for (int r = 0; r < A; r++)
+    for (int x = 0; x < W; x++)
+      for (int c = 0; c < 4; c++) field[r * rowb + x * 4 + c] = x + 2 * r < 48 ? 30 : 220;
+  const auto edge = [&](int y) {  // a frame line's first bright pixel
+    int x = 0;
+    while (x < W && line(y)[x * 4] == 30) x++;
+    return x;
+  };
+  for (const bool upper : {true, false}) {
+    CHECK(smooth(upper));
+    bool diagonal = true;
+    for (int y = upper ? 1 : 2; y < 2 * A - 1; y += 2) {  // the lines made up with a row above and below
+      const int e = (edge(y - 1) + edge(y + 1)) / 2;
+      for (int x = 0; x < W; x++)
+        for (int c = 0; c < 4; c++) diagonal &= line(y)[x * 4 + c] == (x < e ? 30 : 220);
+    }
+    CHECK(diagonal);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -536,6 +593,7 @@ int main() {
   a_field_start_found_off_is_put_right();
   a_new_rhythm_is_believed();
   levels_and_flywheel_together_and_apart();
+  smooth_lines_stay_between_their_neighbours();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
