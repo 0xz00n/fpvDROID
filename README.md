@@ -118,7 +118,7 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 - Diversity combines both of the adapter's antennas, so a fade on one is covered by the other.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
-- Gain is automatic, or set by hand for a transmitter so close that it washes the picture out.
+- Gain is automatic (it turns itself down while a close transmitter overloads the adapter), or set by hand.
 - A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
   picture's delay.
 

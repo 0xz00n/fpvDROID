@@ -42,6 +42,14 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **The gain changes while the stream runs.** `Receiver::set()` with nothing new but `RxSettings::gain_db` (fixed
+  gain before and after, 8812BU) no longer starts the stream again, which cost 150 ms of samples: the stream
+  writes the new IGI to both paths' registers between two banks (`StreamCfg::live_igi`), as the chip's own
+  driver moves it. The chip does not always take a register write while its program runs: on a Pixel 8 Pro at
+  20 MS/s about one write in three was not in the register when read back, with no error, and the stream's size
+  agreed with the read-back every time. So each register is read back and written again eight banks later until
+  it has the value (25 tries at most): one to three tries in every change measured, about 1 ms each, the stream
+  never faltering. fpvDROID's gain control (`native/radio/gain_control.h`) depends on it. Not run at 40 MS/s.
 
 ## Applying
 

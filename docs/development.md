@@ -118,8 +118,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (both antennas combined: fit two; it adds
   about half again to the work of one of the two processing threads), tune beside the channel (keeps the
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
-  the channel), gain (automatic, or by hand for a very close transmitter), and a line of numbers (USB speed,
-  processing load, drops, restarts).
+  the channel), gain (automatic: a fixed gain the radio picks, turned down while a close transmitter overloads
+  the adapter and back up when there is room, `native/radio/gain_control.h`; or by hand), and a line of numbers
+  (USB speed, the gain in use, processing load, drops, restarts).
 
 A scan marks a channel as found when a picture locks on the signal there. A strong analog transmitter close by (a
 quad on the table next to the phone) can show a copy of itself a few dB weaker beside it, whose picture locks too:
@@ -244,7 +245,10 @@ off the chip's own recovery from the adapter's USB 3 lock-up (it frees itself wi
 line counts that as `unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
-cores, where they fall behind). The things the decoder does to keep its picture each turn off with `=0`, to see
+cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
+next channel watched), to see it beside the app's: with it the chip takes FM video for Wi-Fi frames about once a
+line and steps its gain, and each step draws a dark streak on a middling signal
+(`native/radio/gain_control.h`). The things the decoder does to keep its picture each turn off with `=0`, to see
 each by itself (from the next channel or rate watched; they are the rows of `kDecoderHelps` in
 `native/radio/decoder_helps.h`):
 

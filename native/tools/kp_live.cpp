@@ -62,6 +62,7 @@ int main(int argc, char **argv) {
   // the radio's debug switches (radio.h), as environment variables here: read once, before the radio has any threads
   if (const char *e = std::getenv("KP_CONCEAL")) radio.set_conceal(*e != '0');
   if (const char *e = std::getenv("KP_FAST_CPUS")) radio.set_fast_cores(*e != '0');
+  if (const char *e = std::getenv("KP_APP_GAIN")) radio.set_app_gain(*e != '0');
   for (const DecoderHelp &h : kDecoderHelps)
     if (const char *e = std::getenv(h.name)) radio.set_decoder_help(h.name, *e != '0');
   try {

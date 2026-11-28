@@ -1,5 +1,6 @@
 // kp_radio_tests: the radio's rules that need no adapter (ctest: "radio"). Plain checks, no framework: each
 // failed CHECK prints its line, and the program's exit status says whether any did.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +14,7 @@
 #include "decoder_helps.h"
 #include "fallback_policy.h"
 #include "frame_gate.h"
+#include "gain_control.h"
 #include "steps.h"
 
 using namespace kp;
@@ -439,6 +441,123 @@ static void queue_pop_gives_up_when_told_to_stop() {
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
 }
 
+// --------------------------------------------------------------------------------------------- GainControl
+using GC = GainControl;
+
+// A bank of an FM carrier of one size at any phase, with noise, as the chip gives it: cut off at +-limit on I
+// and on Q (0: not cut).
+static std::vector<cf> carrier(float size, float noise, float limit, unsigned seed, size_t n = 8192) {
+  std::mt19937 rng(seed);
+  std::uniform_real_distribution<float> ph(0, 6.2831853f);
+  std::normal_distribution<float> nd(0, 1);
+  std::vector<cf> v(n);
+  for (auto &x : v) {
+    const float a = ph(rng);
+    x = cf(size * std::cos(a) + noise * nd(rng), size * std::sin(a) + noise * nd(rng));
+    if (limit > 0) x = cf(std::clamp(x.real(), -limit, limit), std::clamp(x.imag(), -limit, limit));
+  }
+  return v;
+}
+
+// The stream as `bank` from t0 to t1, a bank every 2 ms. The time of the first change of gain, or -1.
+static int64_t gain_fed(GC &g, const std::vector<cf> &bank, int64_t t0, int64_t t1) {
+  for (int64_t t = t0; t <= t1; t += 2)
+    if (g.watch(bank.data(), bank.size(), t)) return t;
+  return -1;
+}
+
+// Whatever fits the converter is left at the usual gain: a strong carrier, a weak one, noise alone, a carrier
+// with the chip's offset beside it.
+static void gain_stays_while_nothing_is_clipped() {
+  for (const auto &bank :
+       {carrier(900, 14, 0, 1), carrier(40, 14, 0, 2), carrier(0, 14, 0, 3), carrier(300, 14, 0, 4)}) {
+    GC g;
+    CHECK(gain_fed(g, bank, 0, 20000) < 0 && g.picked_db() == GC::kHigh);
+    CHECK(std::fabs(g.shape()) < 0.01f || g.size() < GC::kClipSize);
+  }
+  auto off = carrier(30, 14, 0, 5);
+  for (auto &x : off) x += cf(40, -25);  // (an offset larger than the signal: lopsided, but not a square)
+  GC g;
+  CHECK(gain_fed(g, off, 0, 20000) < 0 && g.picked_db() == GC::kHigh);
+}
+
+// A clipped stream takes the gain down after two readings, once: at the least gain there is nowhere further to go.
+static void gain_goes_down_when_clipped() {
+  const auto clipped = carrier(1500, 14, 1000, 6);
+  GC g;
+  const int64_t t = gain_fed(g, clipped, 0, 5000);
+  CHECK(t >= 2 * GC::kWindowMs && t <= 2 * GC::kWindowMs + 4 && g.picked_db() == GC::kLow);
+  CHECK(g.shape() < GC::kClipped && g.size() > 900);
+  CHECK(gain_fed(g, clipped, t + 2, t + 20000) < 0 && g.picked_db() == GC::kLow);
+  // slightly clipped (the carrier 5 % over the limit) counts too
+  GC h;
+  CHECK(gain_fed(h, carrier(1050, 14, 1000, 7), 0, 5000) > 0 && h.picked_db() == GC::kLow);
+}
+
+// Back up once the stream, as the usual gain would show it, has been under half the size it was clipped at for
+// kUpMs: not while it is still near that size, and not before the time is up.
+static void gain_comes_back_up_with_room() {
+  const float ratio = GC::high_over_low();
+  GC g;
+  const int64_t t = gain_fed(g, carrier(1500, 14, 1000, 8), 0, 5000);
+  const float clip_size = g.size();
+  CHECK(t > 0 && clip_size > 900);
+  // as strong as when it clipped, seen through the least gain: stays down
+  CHECK(gain_fed(g, carrier(1500 / ratio, 3, 0, 9), t + 2, t + 10000) < 0);
+  // 3 dB under the size it clipped at: still no room
+  CHECK(gain_fed(g, carrier(0.7f * clip_size / ratio, 3, 0, 10), t + 10002, t + 20000) < 0 && g.picked_db() == GC::kLow);
+  // 9 dB under: up, after kUpMs of it (to within the 2 ms between banks here, and the reading under way)
+  const int64_t up = gain_fed(g, carrier(0.35f * clip_size / ratio, 3, 0, 11), t + 20002, t + 40000);
+  CHECK(up + 2 >= t + 20002 + GC::kUpMs && up <= t + 20002 + GC::kUpMs + GC::kWindowMs + 4 && g.picked_db() == GC::kHigh);
+}
+
+// A step up that is clipped again within kBounceMs halves the margin: the next step up wants the stream 12 dB
+// under where it clipped, not 6.
+static void gain_bounce_halves_the_margin() {
+  const float ratio = GC::high_over_low();
+  const auto clipped = carrier(1500, 14, 1000, 12);
+  GC g;
+  int64_t t = gain_fed(g, clipped, 0, 5000);
+  const float clip_size = g.size();
+  t = gain_fed(g, carrier(0.35f * clip_size / ratio, 3, 0, 13), t + 2, t + 20000);
+  CHECK(t > 0 && g.picked_db() == GC::kHigh);
+  t = gain_fed(g, clipped, t + 2, t + 3000);  // clipped again at once
+  CHECK(t > 0 && g.picked_db() == GC::kLow);
+  const float clip2 = g.size();
+  CHECK(gain_fed(g, carrier(0.35f * clip2 / ratio, 3, 0, 14), t + 2, t + 20000) < 0);  // 9 dB under: not enough now
+  t = gain_fed(g, carrier(0.2f * clip2 / ratio, 3, 0, 15), t + 20002, t + 40000);        // 14 dB under
+  CHECK(t > 0 && g.picked_db() == GC::kHigh);
+}
+
+// Whose the gain is. Left to the app: its pick for the carrier being watched, kept when that carrier is watched
+// again and forgotten for another; a scan has the usual gain. By hand: held for a watch and a scan alike, whatever
+// the stream does. The app's control switched off (KP_APP_GAIN=0): the chip's own, unless the gain is by hand.
+static void gain_is_the_apps_the_hands_or_the_chips() {
+  const auto clipped = carrier(1500, 14, 1000, 16);
+  GC g;
+  g.watch_started(5800e6);
+  CHECK(g.automatic() && !g.for_tune(true).chip && g.for_tune(true).db == GC::kHigh);
+  CHECK(gain_fed(g, clipped, 0, 5000) > 0);
+  CHECK(g.for_tune(true).db == GC::kLow && g.asked_db() == GC::kLow);
+  CHECK(g.for_tune(false).db == GC::kHigh && g.asked_db() == GC::kHigh);  // a scan
+  g.watch_started(5800.4e6);  // the same carrier watched again (a setting changed, a fallback)
+  CHECK(g.for_tune(true).db == GC::kLow);
+  // by hand: the stream is read, the gain is not moved (left to the app, this one would have it back up)
+  CHECK(g.set_by_hand(30) && !g.set_by_hand(30) && !g.automatic());
+  CHECK(g.for_tune(true).db == 30 && g.for_tune(false).db == 30 && !g.for_tune(true).chip && g.asked_db() == 30);
+  CHECK(gain_fed(g, carrier(20, 3, 0, 17), 6000, 16000) < 0 && g.picked_db() == GC::kLow);
+  CHECK(g.size() > 15 && g.size() < 25);
+  CHECK(g.set_by_hand(-1) && g.automatic() && g.for_tune(true).db == GC::kLow);
+  // another carrier starts over
+  g.watch_started(5740e6);
+  CHECK(g.for_tune(true).db == GC::kHigh && gain_fed(g, carrier(900, 14, 0, 18), 20000, 25000) < 0);
+  // the app's control off: the chip's own, and a clipped stream moves nothing
+  g.set_enabled(false);
+  CHECK(g.automatic() && g.for_tune(true).chip && g.for_tune(false).chip);
+  CHECK(gain_fed(g, clipped, 30000, 35000) < 0 && g.picked_db() == GC::kHigh && g.shape() < GC::kClipped);
+  CHECK(g.set_by_hand(20) && !g.for_tune(true).chip && g.for_tune(true).db == 20);
+}
+
 // --------------------------------------------------------------------------------------------- Steps
 // A bank of n samples, each valued seq: what a capture holds says which banks went into it.
 static std::vector<cf> bank_of(uint64_t seq, size_t n = 100) {
@@ -708,6 +827,11 @@ int main() {
   queue_full_loses_the_oldest_and_keeps_its_gap();
   queue_buffers_go_round();
   queue_pop_gives_up_when_told_to_stop();
+  gain_stays_while_nothing_is_clipped();
+  gain_goes_down_when_clipped();
+  gain_comes_back_up_with_room();
+  gain_bounce_halves_the_margin();
+  gain_is_the_apps_the_hands_or_the_chips();
   std::fprintf(stderr, "kp_radio_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

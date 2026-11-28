@@ -29,7 +29,7 @@ interface Engine {
     // so that a channel being watched has to be watched again ([watch], not fresh) to have it.
     /** The rate watch uses (1 = 40 MS/s, 2 = 20 MS/s). A change also clears a 20 MS/s fallback. */
     fun setWatchRate(rateSel: Int): Boolean
-    /** Gain: < 0 = the chip's AGC, else fixed gain (dB). */
+    /** Gain: fixed, in dB; below 0, chosen by the radio (it goes down while the stream is clipped). Never the chip's own. */
     fun setGain(db: Double): Boolean
     /** Both antennas combined before demodulation. At once. */
     fun setDiversity(on: Boolean)

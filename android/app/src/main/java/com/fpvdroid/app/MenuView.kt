@@ -716,7 +716,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             showGainRow()
             on.onSignal()
         }.sized(dpi(170f))
-        p.addView(SettingRow(context, "Gain", "Automatic suits most flying. By hand for a transmitter so close that it washes the picture out",
+        p.addView(SettingRow(context, "Gain", "Automatic turns itself down while a close transmitter overloads the adapter. Manual holds the gain you set",
             gainPicker))
         gainDivider = divider(context)
         p.addView(gainDivider)

@@ -589,6 +589,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             append(if (st.usb3) "USB 3" else "USB 2")
             if (st.watchMsps > 0) append(" · %.0f MS/s".format(st.watchMsps))
             if (st.fallback) append(" (40 kept dropping out)")
+            if (st.watchMsps > 0 && st.gainAuto) append(" · gain %.0f dB".format(st.gainDb))
             append(" · processing %.0f%%".format(load * 100))
             append(" · $dropped dropped · ${st.restarts} restarts")
             if (mode == Mode.WATCH && locked) pictureDelay()?.let { append("\n").append(it) }

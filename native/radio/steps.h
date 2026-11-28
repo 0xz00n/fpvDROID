@@ -10,7 +10,7 @@
 namespace kp {
 
 // A plan of retunes (a scan's, a pass of a sweep) and the capture of the step it is on. A step is given the banks
-// of its own retune only (the caller sorts those out). The first kSettleBanks are let go by (the chip's AGC), then
+// of its own retune only (the caller sorts those out). The first kSettleBanks are let go by (the chip settling), then
 // need() samples are taken in a row. A gap (banks dropped on the way, or the stream restarted) starts the capture
 // over. Not for ever: on a link that loses a bank every few ms no capture would ever be whole and the plan would stay
 // on this step, so after kRestarts tries it is taken with its gaps (the sync check loses a few lines at each).
