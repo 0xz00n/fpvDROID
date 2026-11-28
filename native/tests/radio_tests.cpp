@@ -5,8 +5,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <random>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "combine.h"
@@ -15,6 +21,7 @@
 #include "fallback_policy.h"
 #include "frame_gate.h"
 #include "gain_control.h"
+#include "recording.h"
 #include "steps.h"
 
 using namespace kp;
@@ -558,6 +565,137 @@ static void gain_is_the_apps_the_hands_or_the_chips() {
   CHECK(g.set_by_hand(20) && !g.for_tune(true).chip && g.for_tune(true).db == 20);
 }
 
+// ----------------------------------------------------------------------------------------- Recording
+
+// A folder of its own for a test's files, removed with everything in it at the end.
+struct TempDir {
+  std::filesystem::path p;
+  TempDir() : p(std::filesystem::temp_directory_path() / ("kp_radio_tests_" + std::to_string(std::random_device{}()))) {
+    std::filesystem::create_directories(p);
+  }
+  ~TempDir() {
+    std::error_code e;
+    std::filesystem::remove_all(p, e);
+  }
+  std::string operator/(const char *name) const { return (p / name).string(); }
+};
+
+// -1: no such file
+static long long file_size(const std::string &path) {
+  std::error_code e;
+  const auto n = std::filesystem::file_size(path, e);
+  return e ? -1 : static_cast<long long>(n);
+}
+
+static std::string file_text(const std::string &path) {
+  std::ifstream f(path, std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(f), {});
+}
+
+// The int16 pair of sample i in a .cs16 file's bytes.
+static std::pair<int, int> cs16_at(const std::string &raw, size_t i) {
+  int16_t v[2] = {0, 0};
+  if (raw.size() >= 4 * (i + 1)) std::memcpy(v, raw.data() + 4 * i, 4);
+  return {v[0], v[1]};
+}
+
+static constexpr size_t kRecBank = 4096;  // samples in a bank, as the 8822B's stream gives them
+
+// Two paths' banks, and how often the recording asked for path B.
+struct RecPaths {
+  std::vector<cf> a, b;
+  int asked_b = 0;
+  Recording::PathB path_b = [this]() -> const std::vector<cf> & {
+    asked_b++;
+    return b;
+  };
+  RecPaths() : a(kRecBank), b(kRecBank, cf(-3.7f, 5.2f)) {
+    for (size_t i = 0; i < kRecBank; i++) a[i] = cf(i % 1000 + 0.5f, -static_cast<float>(i % 1000) - 0.5f);
+  }
+  RecPaths(const RecPaths &) = delete;
+};
+
+// The seconds asked for, at the first bank's rate, in whole banks and the last one cut to fit; then the .json, with
+// the first bank's stream and the gain as of the last bank. Path B only for the banks written.
+static void recording_writes_both_paths_then_its_json() {
+  TempDir d;
+  const std::string pre = d / "watch";
+  RecPaths p;
+  Recording r;
+  const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  r.bank(s, p.a, p.path_b);  // nothing asked for: nothing written, path B left alone
+  CHECK(p.asked_b == 0 && file_size(pre + ".cs16") < 0);
+  r.request(1.0 / 1024, pre);  // 39062.5 samples at 40 MS/s: 9 banks and 2198 samples of a 10th
+  for (int i = 0; i < 9; i++) r.bank(s, p.a, p.path_b);
+  CHECK(p.asked_b == 9 && file_size(pre + ".cs16") >= 0 && file_size(pre + ".json") < 0);
+  Recording::Stream last = s;
+  last.centre_hz = 5775e6, last.gain_db = 9;
+  r.bank(last, p.a, p.path_b);
+  CHECK(p.asked_b == 10);
+  CHECK(file_size(pre + ".cs16") == 39062 * 4 && file_size(pre + "_b.cs16") == 39062 * 4);
+  CHECK(file_text(pre + ".json") ==
+        "{\"format\":\"cs16\",\"sample_rate\":40000000,\"centre_hz\":5770000000,\"shift_hz\":-1000000,"
+        "\"samples\":39062,\"source\":\"fpvDROID watch\",\"gain_db\":9,\"path_b\":\"watch_b.cs16\"}\n");
+  // whole counts (the fraction dropped) << 4
+  const std::string ra = file_text(pre + ".cs16"), rb = file_text(pre + "_b.cs16");
+  CHECK(cs16_at(ra, 0) == std::make_pair(0, 0) && cs16_at(ra, 5) == std::make_pair(80, -80));
+  CHECK(cs16_at(ra, kRecBank + 999) == std::make_pair(999 * 16, -999 * 16));
+  const int last_i = 39061 % kRecBank % 1000;  // the last sample's place in its bank's pattern
+  CHECK(cs16_at(ra, 39061) == std::make_pair(last_i * 16, -last_i * 16));
+  CHECK(cs16_at(rb, 0) == std::make_pair(-48, 80) && cs16_at(rb, 39061) == std::make_pair(-48, 80));
+  // done: the banks after it are not written, and path B is not asked for again
+  r.bank(s, p.a, p.path_b);
+  CHECK(p.asked_b == 10 && file_size(pre + ".cs16") == 39062 * 4);
+}
+
+// PREFIX_b.cs16 that cannot be written: path A alone, path B never unpacked, and no path_b in the .json.
+static void recording_of_path_a_alone() {
+  TempDir d;
+  const std::string pre = d / "solo";
+  std::filesystem::create_directory(pre + "_b.cs16");  // a folder in the file's place
+  RecPaths p;
+  Recording r;
+  const Recording::Stream s{20e6, 5800e6, 0, 15};
+  r.request(1.0 / 2048, pre);  // 9765.625 samples at 20 MS/s: 2 banks and 1573 samples of a 3rd
+  for (int i = 0; i < 4; i++) r.bank(s, p.a, p.path_b);
+  CHECK(p.asked_b == 0 && file_size(pre + ".cs16") == 9765 * 4);
+  CHECK(file_text(pre + ".json") == "{\"format\":\"cs16\",\"sample_rate\":20000000,\"centre_hz\":5800000000,"
+                                    "\"shift_hz\":0,\"samples\":9765,\"source\":\"fpvDROID watch\",\"gain_db\":15}\n");
+}
+
+// A request waits for the recording under way, the last one asked counts and seconds 0 takes one back; one whose
+// file cannot be written is dropped. close() cuts a recording short (what was written stays, no .json) and leaves
+// the request waiting for the next watch.
+static void recording_requests_wait_and_close_cuts_short() {
+  TempDir d;
+  RecPaths p;
+  Recording r;
+  const Recording::Stream s{40e6, 5770e6, -1e6, 15};
+  r.request(1, d / "missing/folder/rec");
+  r.bank(s, p.a, p.path_b);
+  CHECK(file_size(d / "missing") < 0);
+  r.request(1.0 / 1024, d / "first");
+  r.bank(s, p.a, p.path_b);  // the dropped request did not stay: this one is taken up
+  r.request(1.0 / 1024, d / "second");
+  r.request(1.0 / 1024, d / "third");
+  for (int i = 0; i < 9; i++) r.bank(s, p.a, p.path_b);  // the first ends with the 10th bank
+  CHECK(file_size(d / "first.json") > 0 && file_size(d / "third.cs16") < 0);
+  r.bank(s, p.a, p.path_b);
+  r.bank(s, p.a, p.path_b);
+  r.request(1.0 / 1024, d / "fourth");  // waits
+  r.close();
+  CHECK(file_size(d / "second.cs16") < 0 && file_size(d / "third.json") < 0);
+  const long long two_banks = 2 * 4 * static_cast<long long>(kRecBank);
+  CHECK(file_size(d / "third.cs16") == two_banks && file_size(d / "third_b.cs16") == two_banks);
+  r.bank(s, p.a, p.path_b);  // the next watch takes the request up
+  CHECK(file_size(d / "fourth.cs16") >= 0);
+  r.close();
+  r.request(1, d / "fifth");
+  r.request(0, d / "fifth");
+  r.bank(s, p.a, p.path_b);
+  CHECK(file_size(d / "fifth.cs16") < 0);
+}
+
 // --------------------------------------------------------------------------------------------- Steps
 // A bank of n samples, each valued seq: what a capture holds says which banks went into it.
 static std::vector<cf> bank_of(uint64_t seq, size_t n = 100) {
@@ -832,6 +970,9 @@ int main() {
   gain_comes_back_up_with_room();
   gain_bounce_halves_the_margin();
   gain_is_the_apps_the_hands_or_the_chips();
+  recording_writes_both_paths_then_its_json();
+  recording_of_path_a_alone();
+  recording_requests_wait_and_close_cuts_short();
   std::fprintf(stderr, "kp_radio_tests: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

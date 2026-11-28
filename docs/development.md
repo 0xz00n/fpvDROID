@@ -175,7 +175,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   hardware.
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
   combining (`combine.cpp`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
-  screen (`frame_gate.cpp`); the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
+  screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
+  the retunes of a scan or sweep and each one's capture (`steps.cpp`); the scan's
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep

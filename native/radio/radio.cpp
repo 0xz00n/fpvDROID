@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -127,9 +126,7 @@ void Radio::close() {
   if (_decoder.joinable()) _decoder.join();
   _decq.clear();
   _fe.reset();
-  // a recording cut short by the close: what was written stays (no .json: kp_replay then needs --fs)
-  if (_rec) std::fclose(_rec), _rec = nullptr;
-  if (_rec_b) std::fclose(_rec_b), _rec_b = nullptr;
+  _rec.close();  // a recording cut short: what was written stays, without its .json
   // out of status_json()'s sight first, then closed: closing can take a while, and a status poll (the app's
   // main thread) must not wait for it
   std::unique_ptr<wsdr::Receiver> rx;
@@ -293,12 +290,6 @@ void Radio::set_fast_cores(bool on) { _fast_cores = on; }
 Radio::ComboStatus Radio::combine_status() {
   std::lock_guard<std::mutex> l(_m);
   return _comb_status;
-}
-
-void Radio::record(double seconds, const std::string &prefix) {
-  std::lock_guard<std::mutex> l(_m);
-  _rec_req_s = seconds;
-  _rec_req_prefix = prefix;
 }
 
 // One path's samples out of a bank's 64-bit words. Path A: I [11:0], Q [23:12] (la_i / la_q); path B the same
@@ -594,7 +585,9 @@ void Radio::handle_watch(Bank &b) {
   _iqb_fresh = false;
   watch_gain(b, t);
   measure_snr(_iq, b.fs, b.shift_hz);  // path A, as without combining
-  record_bank(b);                      // both paths as they came in
+  // both paths as they came in (path B unpacked only while a recording writes it)
+  _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, _iq,
+            [&]() -> const std::vector<cf> & { return path_b(b); });
   combine_antennas(b, gap, t);
   demod_for_decoder(gap, b.t_sampled);
 }
@@ -641,77 +634,6 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
   _fe->demod(_iq.data(), _iq.size(), blk.d, blk.bad);
   _decq.push(std::move(blk));
-}
-
-namespace {
-// Samples as int16 pairs, LA value << 4, as wsdr_probe writes .cs16.
-void write_cs16(FILE *f, const std::vector<cf> &iq, size_t ns, std::vector<int16_t> &buf) {
-  buf.resize(2 * ns);
-  for (size_t i = 0; i < ns; i++) {
-    buf[2 * i] = static_cast<int16_t>(static_cast<int>(iq[i].real()) * 16);
-    buf[2 * i + 1] = static_cast<int16_t>(static_cast<int>(iq[i].imag()) * 16);
-  }
-  std::fwrite(buf.data(), 4, ns, f);
-}
-}  // namespace
-
-// Debug recording: the watched IQ of both paths, whole banks, until the seconds asked for are written.
-void Radio::record_bank(const Bank &b) {
-  if (!_rec && !begin_recording(b)) return;
-  const size_t ns = std::min<uint64_t>(_iq.size(), _rec_left);
-  std::vector<int16_t> buf;
-  write_cs16(_rec, _iq, ns, buf);
-  if (_rec_b) write_cs16(_rec_b, path_b(b), ns, buf);
-  _rec_left -= ns;
-  _rec_samples += ns;
-  if (_rec_left == 0) end_recording();
-}
-
-// Takes up a request made with record(). False: there is none, or its file cannot be written.
-bool Radio::begin_recording(const Bank &b) {
-  double secs;
-  std::string prefix;
-  {
-    std::lock_guard<std::mutex> l(_m);
-    secs = _rec_req_s;
-    prefix = _rec_req_prefix;
-    _rec_req_s = 0;
-  }
-  if (secs <= 0) return false;
-  _rec = std::fopen((prefix + ".cs16").c_str(), "wb");
-  if (!_rec) {
-    KP_LOGE("record: cannot open %s.cs16", prefix.c_str());
-    return false;
-  }
-  std::setvbuf(_rec, nullptr, _IOFBF, 1 << 20);
-  _rec_b = std::fopen((prefix + "_b.cs16").c_str(), "wb");
-  if (_rec_b) std::setvbuf(_rec_b, nullptr, _IOFBF, 1 << 20);
-  _rec_prefix = prefix;
-  _rec_left = static_cast<uint64_t>(secs * b.fs);
-  _rec_samples = 0;
-  _rec_fs = b.fs;
-  _rec_centre = b.centre_hz;
-  _rec_shift = b.shift_hz;
-  KP_LOGI("record: %.1f s at %.0f MS/s -> %s.cs16", secs, b.fs / 1e6, prefix.c_str());
-  return true;
-}
-
-// Closes the files and writes PREFIX.json beside them (what kp_replay reads the rate and centre from).
-void Radio::end_recording() {
-  std::fclose(_rec);
-  _rec = nullptr;
-  const bool with_b = _rec_b != nullptr;
-  if (_rec_b) std::fclose(_rec_b), _rec_b = nullptr;
-  const std::string base = _rec_prefix.substr(_rec_prefix.find_last_of("/\\") + 1);
-  if (FILE *j = std::fopen((_rec_prefix + ".json").c_str(), "w")) {
-    std::fprintf(j, "{\"format\":\"cs16\",\"sample_rate\":%.0f,\"centre_hz\":%.0f,\"shift_hz\":%.0f,\"samples\":%llu,"
-                 "\"source\":\"fpvDROID watch\",\"gain_db\":%.0f", _rec_fs, _rec_centre, _rec_shift,
-                 (unsigned long long)_rec_samples, _gain.asked_db());
-    if (with_b) std::fprintf(j, ",\"path_b\":\"%s_b.cs16\"", base.c_str());  // beside it, as Play RX writes it
-    std::fprintf(j, "}\n");
-    std::fclose(j);
-  }
-  KP_LOGI("record: done, %llu samples -> %s.cs16", (unsigned long long)_rec_samples, _rec_prefix.c_str());
 }
 
 void Radio::decode_loop() {

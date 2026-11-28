@@ -26,6 +26,7 @@
 #include "frame_gate.h"
 #include "gain_control.h"
 #include "pilots.h"
+#include "recording.h"
 #include "scan.h"
 #include "spectrum.h"
 #include "steps.h"
@@ -115,8 +116,8 @@ public:
   // with the next decoder: at the next carrier or rate watched. False: name is not one of them.
   bool set_decoder_help(std::string_view name, bool on) { return _helps.set(name, on); }
   // Debug: save the next `seconds` of watched IQ as PREFIX.cs16 + PREFIX.json (kp_replay reads them), and path B
-  // as PREFIX_b.cs16.
-  void record(double seconds, const std::string &prefix);
+  // as PREFIX_b.cs16 (recording.h).
+  void record(double seconds, const std::string &prefix) { _rec.request(seconds, prefix); }
 
   std::string status_json();   // for the UI (polled); its "pilots" are the scan under way's, or the last one's
   // The band picture over lo..hi, for the spectrum page (polled while it is shown):
@@ -163,9 +164,6 @@ private:
   void watch_gain(const Bank &b, int64_t t_ms);
   const std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
-  void record_bank(const Bank &b);
-  bool begin_recording(const Bank &b);
-  void end_recording();
   void combine_antennas(const Bank &b, bool gap, int64_t t_ms);
   void demod_for_decoder(bool gap, double t_sampled);
 
@@ -201,13 +199,7 @@ private:
   bool _offset = false;      // off-centre tuning
   bool _dead = false;        // the DSP thread exited because the receiver stopped (cleared by open())
   bool _wedged = false;      // ... because the chip's C2H path wedged: only open() again recovers (RxGaveUp::Wedged)
-  // recording (DSP thread writes; the request is under _m)
-  double _rec_req_s = 0;
-  std::string _rec_req_prefix;
-  FILE *_rec = nullptr, *_rec_b = nullptr;  // path A (PREFIX.cs16) and B (PREFIX_b.cs16)
-  std::string _rec_prefix;
-  uint64_t _rec_left = 0, _rec_samples = 0;
-  double _rec_fs = 0, _rec_centre = 0, _rec_shift = 0;
+  Recording _rec;  // record(): the DSP thread writes it, the request is for any thread
   Pilots _pilots;  // what the scan under way, or the last one, found (begin_scan empties it)
   BandPicture _band;  // what scans and sweeps have seen, and what sweeps have recognised in it (sweep.h)
   Sweep _sweep;       // the span and the passes of the sweep asked for last
