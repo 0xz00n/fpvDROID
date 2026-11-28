@@ -80,8 +80,11 @@ class RadioStatus private constructor(s: JSONObject) {
     val streamDropped = s.optLong("stream_dropped")
     val queueDropped = s.optLong("dropped")
     val decodeDropped = s.optLong("decode_dropped")
-    /** How many of [streamDropped] the watch now running lost in its last few seconds (0 when not watching). */
-    val lateRecent = s.optLong("late_recent")
+    /**
+     * How many of [streamDropped] the watch now running lost in its last few seconds while a processing thread was
+     * busy: the radio's measure of the phone not keeping up (0 when not watching).
+     */
+    val lateBusy = s.optLong("late_busy")
     /** The busier of the two processing threads, 0..1 of its time. */
     val load = maxOf(s.num("dsp_load"), s.num("decode_load"))
 

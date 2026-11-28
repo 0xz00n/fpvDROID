@@ -139,8 +139,11 @@ stays up, dimmed, until the new one comes), and when it keeps happening the stat
 adapter may hold up better. The shorter stream restarts that some phones make every few seconds leave a hole
 of about 55 ms; the frame torn by one is not shown (the one before it stays up), at most twice a second. While watching it also says when the phone is not keeping up, and what to switch off: when
 a block of samples is lost in the app's own queues, when a processing thread has no time to spare, or when
-the adapter's stream gives up on three blocks within about five seconds (one now and then is normal and is
-only counted, under Signal). When the picture goes away for such a reason while the menu is closed (the adapter
+the adapter's stream gives up on three blocks within about five seconds while a processing thread is more than
+four fifths busy. Blocks the stream loses while the processing has time to spare are the adapter's link
+stalling by itself, as it does for a moment every few minutes on some phones (ten to forty blocks in one go):
+those are only counted, under Signal, since nothing the advice names would help. When the picture goes away
+for such a reason while the menu is closed (the adapter
 unplugged, the radio being started again), the menu opens by itself to say so, and closes again when the
 picture is back unless it was touched meanwhile. After 30 s in the background the adapter is let go; it is
 opened and tuned again when the app returns.

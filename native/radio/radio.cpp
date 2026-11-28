@@ -506,10 +506,16 @@ bool Radio::stream_restarted(const Bank &b, int64_t t_ms) {
   return _fb.stream_restarted(t_ms, b.fs);
 }
 
-// The receiver's count of the blocks its stream gave up on, read every FallbackPolicy::kPollMs. True: too many
-// lately for 40 MS/s.
+// The receiver's count of the blocks its stream gave up on, read every FallbackPolicy::kPollMs with the busier
+// processing thread's load. True: too many lately for 40 MS/s.
 bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
-  return _rx && _fb.poll_due(t_ms) && _fb.blocks_lost(t_ms, b.fs, _rx->status().mid_drops);
+  if (!_rx || !_fb.poll_due(t_ms)) return false;
+  double load;
+  {
+    std::lock_guard<std::mutex> l(_m);
+    load = std::max(_load, _dload);
+  }
+  return _fb.blocks_lost(t_ms, b.fs, _rx->status().mid_drops, load);
 }
 
 // The watch does not hold up at 40 MS/s (FallbackPolicy has it at 20 MS/s from here on): the bank in hand is
@@ -857,16 +863,17 @@ std::string Radio::status_json() {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   static const char *modes[] = {"idle", "scan", "watch", "test", "sweep"};
   const int64_t t = now_ms();
-  // late_recent: of stream_dropped (every block the adapter's stream gave up on since open()), those of the
-  // watch now running and of its last FallbackPolicy::kWindowMs: the host is not keeping up when they add up
-  const uint64_t late_recent = _mode == Mode::Watch ? _fb.late_recent(t) : 0;
+  // late_busy: of stream_dropped (every block the adapter's stream gave up on since open()), those of the watch
+  // now running and of its last FallbackPolicy::kWindowMs that were lost while a processing thread was busy: the
+  // host is not keeping up when they add up
+  const uint64_t late_busy = _mode == Mode::Watch ? _fb.late_busy(t) : 0;
   o << "{\"open\":" << (_open ? "true" : "false") << ",\"usb3\":" << (_superspeed ? "true" : "false")
     << ",\"chip\":" << jstr(_chip) << ",\"rx_state\":" << jstr(wsdr::rx_state_name(rs.state))
     << ",\"rx_error\":" << jstr(rs.error) << ",\"last_fault\":" << jstr(rs.last_fault)
     << ",\"mode\":\"" << modes[static_cast<int>(_mode)] << "\",\"freq_hz\":" << num(_req_hz)
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << _decq.dropped()
-    << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_recent\":" << late_recent
+    << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged << ",\"dsp_load\":" << num(_load)
     << ",\"decode_load\":" << num(_dload)
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)

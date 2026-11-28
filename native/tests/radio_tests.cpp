@@ -39,12 +39,14 @@ static int g_checks = 0, g_failed = 0;
 using FP = FallbackPolicy;
 static constexpr double k40 = 40e6, k20 = 20e6;
 static constexpr FP::Stopped kWedged = FP::Stopped::Wedged, kFailing = FP::Stopped::StreamFailing;
+// the busier processing thread's load at the polls: busy unless a test says otherwise
+static constexpr double kBusy = 0.9, kIdle = 0.6;
 
-// A watch from t0 to t1 with the receiver's count read whenever the policy asks: `total` at every poll. True
-// when a poll said to fall back.
-static bool poll(FP &p, int64_t t0, int64_t t1, double fs, uint64_t total) {
+// A watch from t0 to t1 with the receiver's count read whenever the policy asks: `total` at every poll, with the
+// processing at `load`. True when a poll said to fall back.
+static bool poll(FP &p, int64_t t0, int64_t t1, double fs, uint64_t total, double load = kBusy) {
   for (int64_t t = t0; t <= t1; t += 50)
-    if (p.poll_due(t) && p.blocks_lost(t, fs, total)) return true;
+    if (p.poll_due(t) && p.blocks_lost(t, fs, total, load)) return true;
   return false;
 }
 
@@ -218,85 +220,85 @@ static void fallback_not_held_after_giving_up() {
   CHECK(!q.active());
 }
 
-static void late_recent_counts_the_current_watch() {
+static void late_busy_counts_the_current_watch() {
   FP p;
-  CHECK(p.late_recent(0) == 0);  // no watch
+  CHECK(p.late_busy(0) == 0);  // no watch
   // what the count stood at before the watch (a scan, a stream test, an earlier watch) is not this watch's
   p.watch_started(1000);
   CHECK(!poll(p, 1000, 2000, k20, 50));
-  CHECK(p.late_recent(2000) == 0);
+  CHECK(p.late_busy(2000) == 0);
   // at any rate, and inside the grace: three more
   CHECK(!poll(p, 2050, 3000, k20, 53));
-  CHECK(p.late_recent(3000) == 3);
+  CHECK(p.late_busy(3000) == 3);
   // they stay for the window, then go
   CHECK(!poll(p, 3050, 2000 + FP::kWindowMs, k20, 53));
-  CHECK(p.late_recent(2000 + FP::kWindowMs) == 3);
+  CHECK(p.late_busy(2000 + FP::kWindowMs) == 3);
   CHECK(!poll(p, 2050 + FP::kWindowMs, 3000 + FP::kWindowMs, k20, 53));
-  CHECK(p.late_recent(3000 + FP::kWindowMs) == 0);
+  CHECK(p.late_busy(3000 + FP::kWindowMs) == 0);
   // another mode: nothing
   CHECK(!poll(p, 3050 + FP::kWindowMs, 20000, k20, 53));
   CHECK(!poll(p, 20050, 21000, k20, 60));
-  CHECK(p.late_recent(21000) == 7);
+  CHECK(p.late_busy(21000) == 7);
   p.watch_ended();
-  CHECK(p.late_recent(21000) == 0);
+  CHECK(p.late_busy(21000) == 0);
   // the next watch starts from the count as it then stands
   p.watch_started(30000);
   CHECK(!poll(p, 30000, 31000, k40, 90));
-  CHECK(p.late_recent(31000) == 0);
+  CHECK(p.late_busy(31000) == 0);
   CHECK(!poll(p, 31050, 32000, k40, 91));
-  CHECK(p.late_recent(32000) == 1);
+  CHECK(p.late_busy(32000) == 1);
 }
 
-// One poll at t: the receiver's count stands at `total`.
+// One poll at t: the receiver's count stands at `total`, the processing busy.
 static void count_at(FP &p, int64_t t, uint64_t total) {
   CHECK(p.poll_due(t));
-  CHECK(!p.blocks_lost(t, k40, total));
+  CHECK(!p.blocks_lost(t, k40, total, kBusy));
 }
 
-static void late_recent_leaves_out_a_streams_first_moments() {
+static void late_busy_leaves_out_a_streams_first_moments() {
   FP p;
   p.watch_started(0);
   // the stream's first block comes 100 ms into the watch; 11 ms later it loses four (a Pixel 8 Pro, every start)
   count_at(p, 100, 20);
-  CHECK(p.late_recent(100) == 0);
+  CHECK(p.late_busy(100) == 0);
   count_at(p, 300, 24);
-  CHECK(p.late_recent(300) == 0);
+  CHECK(p.late_busy(300) == 0);
   // settled: counted from here
   count_at(p, 500, 24);
-  CHECK(p.late_recent(500) == 0);
+  CHECK(p.late_busy(500) == 0);
   count_at(p, 700, 25);
-  CHECK(p.late_recent(700) == 1);
+  CHECK(p.late_busy(700) == 1);
   count_at(p, 900, 27);
-  CHECK(p.late_recent(900) == 3);
+  CHECK(p.late_busy(900) == 3);
   // long after, the start no longer matters: only the window does
   for (int64_t t = 1100; t <= 20000; t += FP::kPollMs) count_at(p, t, 27);
-  CHECK(p.late_recent(20000) == 0);
+  CHECK(p.late_busy(20000) == 0);
   count_at(p, 20200, 30);
-  CHECK(p.late_recent(20200) == 3);
+  CHECK(p.late_busy(20200) == 3);
   // and the same at the start of the next watch
   p.watch_ended();
   p.watch_started(30000);
   count_at(p, 30050, 30);
   count_at(p, 30250, 34);
-  CHECK(p.late_recent(30250) == 0);
+  CHECK(p.late_busy(30250) == 0);
   count_at(p, 30450, 34);
   count_at(p, 30650, 35);
-  CHECK(p.late_recent(30650) == 1);
+  CHECK(p.late_busy(30650) == 1);
 }
 
-static void late_recent_goes_when_the_stream_stops() {
+static void late_busy_goes_when_the_stream_stops() {
   FP p;
   p.watch_started(0);
   CHECK(!poll(p, 0, 1000, k40, 0));
   CHECK(!poll(p, 1050, 2000, k40, 4));
-  CHECK(p.late_recent(2000) == 4);
+  CHECK(p.late_busy(2000) == 4);
   // no more blocks, so no more polls: the last count ages out by the clock alone
-  CHECK(p.late_recent(1000 + FP::kWindowMs) == 4);
-  CHECK(p.late_recent(2100 + FP::kWindowMs) == 0);
-  CHECK(p.late_recent(60000) == 0);
+  CHECK(p.late_busy(1000 + FP::kWindowMs) == 4);
+  CHECK(p.late_busy(2100 + FP::kWindowMs) == 0);
+  CHECK(p.late_busy(60000) == 0);
 }
 
-static void late_recent_starts_over_at_a_fallback() {
+static void late_busy_starts_over_at_a_fallback() {
   FP p;
   p.watch_started(0);
   CHECK(!poll(p, 0, FP::kGraceMs + 500, k40, 0));
@@ -304,11 +306,33 @@ static void late_recent_starts_over_at_a_fallback() {
   CHECK(p.active());
   // the 20 MS/s stream is measured from its own first block
   const int64_t t = FP::kGraceMs + 2000;
-  CHECK(p.late_recent(t) == 0);
+  CHECK(p.late_busy(t) == 0);
   CHECK(!poll(p, t, t + 1000, k20, FP::kDrops + 5));
-  CHECK(p.late_recent(t + 1000) == 0);
+  CHECK(p.late_busy(t + 1000) == 0);
   CHECK(!poll(p, t + 1050, t + 2000, k20, FP::kDrops + 7));
-  CHECK(p.late_recent(t + 2000) == 2);
+  CHECK(p.late_busy(t + 2000) == 2);
+}
+
+static void late_busy_leaves_out_what_the_link_lost_by_itself() {
+  FP p;
+  p.watch_started(0);
+  CHECK(!poll(p, 0, 1000, k20, 0));
+  // the adapter's link stalls with the processing half idle: 38 lost at one go, none of them the host's doing
+  CHECK(!poll(p, 1050, 2000, k20, 38, kIdle));
+  CHECK(p.late_busy(2000) == 0);
+  // the processing busy from here on: what was lost before still does not count, what is lost now does
+  CHECK(!poll(p, 2050, 3000, k20, 38));
+  CHECK(p.late_busy(3000) == 0);
+  CHECK(!poll(p, 3050, 4000, k20, 41));
+  CHECK(p.late_busy(4000) == 3);
+  // exactly at the line is not busy
+  CHECK(!poll(p, 4050, 5000, k20, 45, FP::kBusyLoad));
+  CHECK(p.late_busy(5000) == 3);
+  // the fallback from 40 MS/s goes by every block lost, busy or not
+  FP q;
+  q.watch_started(0);
+  CHECK(!poll(q, 0, FP::kGraceMs + 500, k40, 0, kIdle));
+  CHECK(poll(q, FP::kGraceMs + 550, FP::kGraceMs + 1500, k40, FP::kDrops, kIdle));
 }
 
 // ---------------------------------------------------------------------------------------- FrameGate
@@ -953,10 +977,11 @@ int main() {
   fallback_disabled_by_a_wedge_at_20();
   fallback_when_40_never_streams();
   fallback_not_held_after_giving_up();
-  late_recent_counts_the_current_watch();
-  late_recent_leaves_out_a_streams_first_moments();
-  late_recent_goes_when_the_stream_stops();
-  late_recent_starts_over_at_a_fallback();
+  late_busy_counts_the_current_watch();
+  late_busy_leaves_out_a_streams_first_moments();
+  late_busy_goes_when_the_stream_stops();
+  late_busy_starts_over_at_a_fallback();
+  late_busy_leaves_out_what_the_link_lost_by_itself();
   gate_hides_the_frames_after_a_gap();
   gate_hides_at_most_so_often();
   gate_switched_off_and_reset();

@@ -31,13 +31,13 @@ void FallbackPolicy::watch_rate_set() {
   _fb = Fallback::None;
 }
 
-uint64_t FallbackPolicy::late_recent(int64_t now_ms) const {
+uint64_t FallbackPolicy::late_busy(int64_t now_ms) const {
   std::lock_guard<std::mutex> l(_m);
   if (!_watching || _first_ms < 0) return 0;
   // from the earliest count that is both past the stream's first moments and within the window: the polls have
   // kept only the last kWindowMs as of the latest one, and the time since then takes more out
   for (const auto &m : _marks)
-    if (m.first - _first_ms >= kSettleMs && now_ms - m.first <= kWindowMs) return _marks.back().second - m.second;
+    if (m.ms - _first_ms >= kSettleMs && now_ms - m.ms <= kWindowMs) return _marks.back().lost_busy - m.lost_busy;
   return 0;
 }
 
@@ -90,19 +90,25 @@ bool FallbackPolicy::poll_due(int64_t now_ms) {
   return true;
 }
 
-bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total) {
+bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load) {
   std::lock_guard<std::mutex> l(_m);
   if (_first_ms < 0) _first_ms = now_ms;
-  _marks.emplace_back(now_ms, lost_total);
-  while (now_ms - _marks.front().first > kWindowMs) _marks.pop_front();
+  // the blocks lost since the poll before are the host's doing only if it is busy (the stream's first poll: none)
+  uint64_t lost_busy = 0;
+  if (!_marks.empty()) {
+    const Mark &before = _marks.back();
+    lost_busy = before.lost_busy + (load > kBusyLoad && lost_total > before.lost ? lost_total - before.lost : 0);
+  }
+  _marks.push_back({now_ms, lost_total, lost_busy});
+  while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
   if (!counts(now_ms, fs)) return false;
   // from the first poll after the grace: what the grace itself lost is not held against the stream
   const auto from = std::find_if(_marks.begin(), _marks.end(),
-                                 [&](const auto &m) { return m.first - _t0_ms >= kGraceMs; });
-  const uint64_t lost = lost_total - from->second;
+                                 [&](const Mark &m) { return m.ms - _t0_ms >= kGraceMs; });
+  const uint64_t lost = lost_total - from->lost;
   if (lost < static_cast<uint64_t>(kDrops)) return false;
   KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: watching at 20 MS/s from now on",
-          static_cast<unsigned long long>(lost), (now_ms - from->first) / 1000.0);
+          static_cast<unsigned long long>(lost), (now_ms - from->ms) / 1000.0);
   fall_back(Fallback::Evidence);
   return true;
 }

@@ -69,8 +69,8 @@ class FakeEngine : Engine {
     var dropped = 0L
     /** Blocks lost on the USB link itself ("stream_dropped" in the status). */
     var streamDropped = 0L
-    /** How many of those the radio counts against the watch now running ("late_recent": its last 5 s). */
-    var lateRecent = 0L
+    /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
+    var lateBusy = 0L
     var dspLoad = 0.3
     val pilots = ArrayList<Pilot>()
     /**
@@ -314,7 +314,7 @@ class FakeEngine : Engine {
         o.put("banks", banks)
         o.put("dropped", dropped)
         o.put("stream_dropped", streamDropped)
-        o.put("late_recent", if (mode == "watch") lateRecent else 0)
+        o.put("late_busy", if (mode == "watch") lateBusy else 0)
         o.put("decode_dropped", 0)
         o.put("restarts", 0)
         o.put("dsp_load", dspLoad)

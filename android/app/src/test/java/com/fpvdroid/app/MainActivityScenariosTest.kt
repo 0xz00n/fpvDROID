@@ -227,7 +227,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals("", line)
         assertEquals(View.INVISIBLE, row.visibility)
         // the phone falling behind: said over it
-        fake.lateRecent = MainActivity.LATE_BLOCKS.toLong()
+        fake.lateBusy = KeepingUp.LATE_BLOCKS.toLong()
         advance(500)
         assertEquals(MainActivity.OVERLOAD_ADVICE, line)
 
@@ -240,7 +240,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(menu.isOpen)
 
         // open again: the menu's figures are back on the line
-        fake.lateRecent = 0
+        fake.lateBusy = 0
         click(hint)
         advance(500)
         assertTrue(menu.isOpen)

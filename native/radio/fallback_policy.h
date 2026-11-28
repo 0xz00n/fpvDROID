@@ -28,9 +28,12 @@ namespace kp {
 // wedge, nor once the falling back has been given up.
 // What these rules were measured against on the phones is in patches/c2h-wedge.md ("The app's fallback").
 //
-// The lost blocks are counted at every sample rate, for late_recent(): how many the current watch has lost
-// lately, which is what tells the app that the host is not keeping up. Not the ones a stream loses in its first
-// kSettleMs: on some hosts every fresh stream loses a few blocks about 55 blocks in (a Pixel 8 Pro: three or four,
+// The lost blocks are also counted at every sample rate, for late_busy(): how many the current watch has lost
+// lately while the host was busy, which is what tells that the host is not keeping up. Each poll gives the busier
+// processing thread's load, and the blocks lost since the poll before count only when it is over kBusyLoad. A link
+// that stalls by itself (the C2H wedge of patches/c2h-wedge.md: 10 to 40 at one go on a Pixel 8 Pro) loses them
+// with the processing idle, and that says nothing of the host. Not the ones a stream loses in its first kSettleMs
+// either: on some hosts every fresh stream loses a few blocks about 55 blocks in (a Pixel 8 Pro: three or four,
 // 11 ms after its first), which says nothing of how the host keeps up from there on.
 //
 // The clock is the caller's: every call that needs the time is given it, in ms of one steady clock.
@@ -43,6 +46,7 @@ public:
   static constexpr int64_t kGraceMs = 10000;
   static constexpr int64_t kPollMs = 200;  // how often the receiver's count of lost blocks is wanted
   static constexpr int64_t kSettleMs = 250;
+  static constexpr double kBusyLoad = 0.8;  // a processing thread busier than this: blocks lost count in late_busy()
 
   // Why the receiver stopped by itself (wifi-sdr's RxGaveUp, without its header: this builds with no radio).
   enum class Stopped {
@@ -60,11 +64,11 @@ public:
   void adapter_opened();
   // The watch rate was set anew: watches run at the rate asked for again, whatever the fallback came from.
   void watch_rate_set();
-  // Blocks the current watch's stream lost in the last kWindowMs, as of the last poll: counted from kSettleMs
-  // after that watch's first block (nothing from before its retune, nor the stream's first moments), and again
-  // so after the retune of a fallback. 0 outside a watch, and once the polls stop for kWindowMs (a stream that
-  // delivers nothing).
-  uint64_t late_recent(int64_t now_ms) const;
+  // Blocks the current watch's stream lost while the host was busy, in the last kWindowMs as of the last poll:
+  // counted from kSettleMs after that watch's first block (nothing from before its retune, nor the stream's first
+  // moments), and again so after the retune of a fallback. 0 outside a watch, and once the polls stop for
+  // kWindowMs (a stream that delivers nothing).
+  uint64_t late_busy(int64_t now_ms) const;
 
   // ---- the DSP thread
   void watch_started(int64_t now_ms);  // a new watch: nothing counted yet, the grace runs from now
@@ -73,8 +77,10 @@ public:
   bool stream_restarted(int64_t now_ms, double fs);
   // The receiver's count of lost blocks is due: read it and call blocks_lost(). Asked with every bank of a watch.
   bool poll_due(int64_t now_ms);
-  // lost_total: the receiver's count, which only ever rises. True: fall back now (active() from here on).
-  bool blocks_lost(int64_t now_ms, double fs, uint64_t lost_total);
+  // lost_total: the receiver's count, which only ever rises. load: the busier processing thread's share of its
+  // time, as last measured (for late_busy(); the fallback goes by every block lost, busy or not). True: fall back
+  // now (active() from here on).
+  bool blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load);
   // The receiver stopped by itself; watching: the radio was in a watch, asked for at fs.
   //  - Wedged after a fallback on evidence: 20 MS/s is the worse rate on this host, so no more falling back
   //    (disabled()). Not after a held fallback: there 20 MS/s is all the host has.
@@ -86,6 +92,13 @@ private:
   // Held: 40 MS/s never streamed (the receiver gave up); kept when the adapter is opened again.
   enum class Fallback { None, Evidence, Held };
 
+  // One poll's counts.
+  struct Mark {
+    int64_t ms;
+    uint64_t lost;       // the receiver's count
+    uint64_t lost_busy;  // the blocks lost while the host was busy, since this stream's first poll
+  };
+
   bool counts(int64_t now_ms, double fs) const;
   void fall_back(Fallback to);
 
@@ -96,7 +109,7 @@ private:
   int64_t _next_poll_ms = 0;
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)
   std::deque<int64_t> _restarts;                      // the restarts that count, the last kWindowMs of them
-  std::deque<std::pair<int64_t, uint64_t>> _marks;    // (ms, lost_total) at each poll, the last kWindowMs of them
+  std::deque<Mark> _marks;                            // each poll's, the last kWindowMs of them
 };
 
 }  // namespace kp

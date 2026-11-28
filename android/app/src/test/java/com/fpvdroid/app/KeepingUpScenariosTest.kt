@@ -12,8 +12,9 @@ import org.robolectric.annotation.Config
 
 /**
  * Is the phone keeping up: the blocks lost on the way, as counted on the Signal tab, and when they bring up the
- * advice. Against the fake native side. Which late blocks belong to the watch on screen, and for how long they
- * count, is the radio's to say ("late_recent" in its status: native/tests/radio_tests.cpp).
+ * advice. Against the fake native side. Which late blocks are held against the phone (lost while it was busy, by the
+ * watch on screen), and for how long they count, is the radio's to say ("late_busy" in its status:
+ * native/tests/radio_tests.cpp); the rule itself is KeepingUpTest's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
@@ -81,27 +82,29 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
-    fun lateUsbBlocksSayItOnlyWhileTheRadioCountsEnoughOfThemInThisWatch() {
+    fun lateUsbBlocksSayItOnlyWhileTheRadioHoldsEnoughOfThemAgainstThePhone() {
         running()
         advance(6000)
-        // one block the adapter's stream gave up on, now and then: any phone stalls for a moment
-        fake.streamDropped = 1; fake.lateRecent = 1
+        // a spell of blocks the adapter's stream gave up on with the processing idle (the link stalling by itself:
+        // the radio holds none of them against the phone), then one now and then while busy: counted, nothing said
+        fake.streamDropped = 38
         advance(500)
-        assertTrue("it is counted: ${statsText()}", statsText().contains(" 1 dropped"))
+        assertTrue("it is counted: ${statsText()}", statsText().contains(" 38 dropped"))
         assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
-        fake.streamDropped = 2; fake.lateRecent = 2
+        fake.streamDropped = 40; fake.lateBusy = KeepingUp.LATE_BLOCKS - 1L
         advance(500)
         assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
 
-        // several close together are another matter, for as long as the radio's window holds them
-        fake.streamDropped = 3; fake.lateRecent = MainActivity.LATE_BLOCKS.toLong()
+        // several close together while busy are another matter, for as long as the radio's window holds them
+        fake.streamDropped = 41; fake.lateBusy = KeepingUp.LATE_BLOCKS.toLong()
         advance(500)
         assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
         advance(3000)
         assertEquals(MainActivity.OVERLOAD_ADVICE, detail)
-        fake.lateRecent = 1   // the others have left the window
+        fake.lateBusy = 1   // the others have left the window
         advance(500)
         assertNotEquals(MainActivity.OVERLOAD_ADVICE, detail)
-        assertTrue("still counted: ${statsText()}", statsText().contains(" 3 dropped"))
+        assertTrue("still counted: ${statsText()}", statsText().contains(" 41 dropped"))
+        assertEquals(State.RUNNING, link.state)
     }
 }
