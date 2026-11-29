@@ -26,8 +26,9 @@ namespace kp {
 
 // A line's burst, as whatever made the line's colour measured it (the notch chain: PictureFilters::burst; the
 // whole-line separator: LineSeparator::take): its mean against a free-running oscillator at the nominal
-// subcarrier, the same one for every line, MHz; and the colour path's noise over it, a sample (mean square: how
-// far the burst's samples lie from their mean).
+// subcarrier, the same one for every line, MHz, at its size in the signal (the colour killer weighs it against the
+// sync depth); and the colour path's noise over it, a sample (mean square: how far the burst's samples lie from
+// their mean), on the same scale.
 struct Burst {
   std::complex<float> mean;
   float noise;

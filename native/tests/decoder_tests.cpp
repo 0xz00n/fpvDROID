@@ -554,17 +554,19 @@ static void smooth_lines_stay_between_their_neighbours() {
 // The clean signal in colour, every line alike: a burst on the back porch, and across the picture what paint(us)
 // gives for the place us microseconds after the hsync's edge: brightness (MHz), and U and V on the subcarrier (MHz
 // each way), against the burst. NTSC's subcarrier makes 227.5 cycles a line, PAL's 283.75, with V the other way
-// round on every second line and the burst 45 degrees either side of the reference to say which.
+// round on every second line and the burst 45 degrees either side of the reference to say which. burst_share: the
+// burst's size, of a whole one's.
 struct Yuv {
   double y, u, v;
 };
-static Signal colour_video(const Tv &tv, double seconds, const std::function<Yuv(double)> &paint) {
+static Signal colour_video(const Tv &tv, double seconds, const std::function<Yuv(double)> &paint,
+                           double burst_share = 1) {
   const double sub = 2 * M_PI * tv.sub_hz / kFs;  // the subcarrier, rad a sample
+  const double burst = burst_share * 0.5 * (kBlank - kTip);  // (a whole one: half the sync depth each way)
   return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
     const auto at = [&](double us) {
       return std::min(static_cast<int64_t>(s.d.size()), static_cast<int64_t>(std::llround(start + us * kUs)));
     };
-    const double burst = 0.5 * (kBlank - kTip);  // half the sync depth each way
     const double sw = tv.v_switch && line % 2 ? -1 : 1;  // V's sign on this line
     const double swing = tv.v_switch ? sw * M_PI / 4 : 0;
     for (int64_t i = at(tv.burst0); i < at(tv.burst1); i++)
@@ -637,8 +639,17 @@ static void stripes_at_the_subcarrier_stay_brightness() {
 // Five bars of flat colour, the last one white, on every line.
 constexpr Yuv kBars[] = {{3.0, 0.5, 0}, {2.0, 0, 0.5}, {2.5, -0.4, -0.4}, {1.0, 0.3, -0.3}, {3.5, 0, 0}};
 constexpr double kBarUs = 10, kBar0 = 10;  // each this wide, the first from here, microseconds after the hsync's edge
-// ... 0.4 s of them in a standard, and what a decoder makes of that with the comb filter and with the notch chain
-// (made once for each standard)
+// ... so many seconds of them in a standard, with the burst and the colours at a share of their size (the same
+// colours: colour is drawn against the burst)
+static Signal bar_video(const Tv &tv, double seconds, double share = 1) {
+  return colour_video(tv, seconds, [share](double us) {
+    const int bar = static_cast<int>((us - kBar0) / kBarUs);
+    if (us < kBar0 || bar >= 5) return Yuv{0.4, 0, 0};
+    return Yuv{kBars[bar].y, share * kBars[bar].u, share * kBars[bar].v};
+  }, share);
+}
+// ... 0.4 s of them, and what a decoder makes of that with the comb filter and with the notch chain (made once for
+// each standard)
 struct Bars {
   Signal s;
   Watched comb, notch;
@@ -647,41 +658,73 @@ static const Bars &bars(const Tv &tv) {
   static std::map<const Tv *, Bars> made;
   auto at = made.find(&tv);
   if (at == made.end()) {
-    Signal s = colour_video(tv, 0.4, [](double us) {
-      const int bar = static_cast<int>((us - kBar0) / kBarUs);
-      return us >= kBar0 && bar < 5 ? kBars[bar] : Yuv{0.4, 0, 0};
-    });
+    Signal s = bar_video(tv, 0.4);
     Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
     at = made.emplace(&tv, Bars{std::move(s), std::move(comb), std::move(notch)}).first;
   }
   return at->second;
 }
+// ... a bar of a picture of them (its middle, clear of its edges): as drawn, the colour sent, and how far the one's
+// red, green or blue is from the other's. (Brightness: blanking to white is 2.5 sync depths. Colour: U and V against
+// the burst, which is 0.215 of black to white.)
+struct BarDrawn {
+  Stretch m;
+  double r, g, b, off;
+};
+static BarDrawn bar_drawn(const Picture &p, const Tv &tv, int bar) {
+  const double depth = kBlank - kTip, white = 2.5 * depth, burst = 0.5 * depth;
+  const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
+  const Stretch m = stretch(p, from, to, tv.std);
+  const Yuv &sent = kBars[bar];
+  const double y = (sent.y - kBlank) / white, u = 0.215 * sent.u / burst, v = 0.215 * sent.v / burst;
+  const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
+  return {m, r, g, b, std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)})};
+}
 
 // Flat colours come out at the colours that were sent, flat, with the comb filter and without: the comb is another
-// way to the same picture, not another picture. (Brightness: blanking to white is 2.5 sync depths. Colour: U and V
-// against the burst, which is 0.215 of black to white.)
+// way to the same picture, not another picture.
 static void flat_colours_come_out_as_sent() {
-  const double depth = kBlank - kTip, white = 2.5 * depth, burst = 0.5 * depth;
   for (const Tv *tv : kBothTv)
     for (const bool on : {true, false}) {
       const Watched &w = on ? bars(*tv).comb : bars(*tv).notch;
       CHECK(w.st.colour && w.st.losses == 0);
       if (w.pics.empty()) continue;
       for (int bar = 0; bar < 5; bar++) {
-        // (the middle of the bar, clear of its edges)
-        const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
-        const Stretch m = stretch(w.pics.back(), from, to, tv->std);
-        const Yuv &sent = kBars[bar];
-        const double y = (sent.y - kBlank) / white, u = 0.215 * sent.u / burst, v = 0.215 * sent.v / burst;
-        const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
-        const double off = std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)});
-        const bool ok = off < 2 && m.ripple < 2;
+        const BarDrawn d = bar_drawn(w.pics.back(), *tv, bar);
+        const bool ok = d.off < 2 && d.m.ripple < 2;
         CHECK(ok);
         if (shown(ok))
           std::fprintf(stderr, "  %s bar %d, comb filter %s: drawn %.0f %.0f %.0f (ripple %.1f), sent %.0f %.0f %.0f: "
-                       "off by %.1f\n", tv->std.name, bar, on ? "on" : "off", m.r, m.g, m.b, m.ripple, r, g, b, off);
+                       "off by %.1f\n", tv->std.name, bar, on ? "on" : "off", d.m.r, d.m.g, d.m.b, d.m.ripple, d.r, d.g,
+                       d.b, d.off);
       }
     }
+}
+
+// Behind the front end's channel filter a weak signal's burst comes out smaller, and its colours with it. The filter
+// is 6 sync depths wide round the middle of the signal's swing, and of PAL's subcarrier on the burst it cuts most of
+// the side below blanking: at 8 MHz (a sync 1.31 MHz deep, as shallow as a PAL transmitter's comes) a third of the
+// burst is left. The colour killer still takes that for a burst (more than 0.08 of the sync depth; a whole one is a
+// quarter), and the comb filter keeps the colour on as the notch chain does, at the colours sent. (The comb filter's
+// way to the burst has the resampler onto the pixel grid in it, whose edge is not far above PAL's subcarrier: it
+// keeps 0.92 of the burst, and of the picture's colour as much. The killer goes by the burst's size in the signal,
+// which the separator gives back: LineSeparator::burst_of.)
+static void a_third_of_the_burst_keeps_the_colour() {
+  for (const Tv *tv : kBothTv) {
+    const Signal s = bar_video(*tv, 0.3, 1.0 / 3);
+    for (const bool on : {true, false}) {
+      const Watched w = watched(s, on ? kComb : PictureOpts{});
+      CHECK(w.st.acquisitions == 1 && w.st.losses == 0 && !w.pics.empty());
+      if (w.pics.empty()) continue;
+      double off = 0;
+      for (int bar = 0; bar < 5; bar++) off = std::max(off, bar_drawn(w.pics.back(), *tv, bar).off);
+      const bool ok = w.st.colour && off < 2;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, a third of the burst, comb filter %s: colour %s, the bars at most %.1f off the "
+                     "colours sent\n", tv->std.name, on ? "on" : "off", w.st.colour ? "on" : "off", off);
+    }
+  }
 }
 
 // The comb filter switched on and off again while the decoder runs: the lock is kept, no picture is lost, the
@@ -747,6 +790,7 @@ int main() {
   smooth_lines_stay_between_their_neighbours();
   stripes_at_the_subcarrier_stay_brightness();
   flat_colours_come_out_as_sent();
+  a_third_of_the_burst_keeps_the_colour();
   the_comb_comes_and_goes_while_decoding();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

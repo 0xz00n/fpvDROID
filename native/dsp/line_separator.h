@@ -154,6 +154,7 @@ private:
   double _a0 = 0, _step = 1, _wsc = 0;  // picture start after the line's (samples; less kLateUs), samples a pixel,
                                         // rad a sample
   int _b0 = 0, _b1 = 0;                 // the burst, pixels [_b0, _b1) of a line
+  float _kept = 1;                      // how much of the subcarrier the resampler keeps (burst_of, refer)
   std::vector<float> _h;                // (kPhases + 1) x kTaps
   std::vector<float> _ec, _es;          // the subcarrier along a line: cos, sin of _wsc * _step * x
   float _hc[kCT] = {}, _hy[kYT] = {}, _hl[kLT] = {}, _h3[kLT] = {};
