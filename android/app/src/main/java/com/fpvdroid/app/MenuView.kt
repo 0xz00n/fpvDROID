@@ -173,7 +173,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val eyeViews = mutableListOf<View>()   // goggles only: their rows, each after the line above it
 
     // picture page
-    private lateinit var cleanOsdRow: SettingRow
     private lateinit var maxHzRow: SettingRow
     private lateinit var vsyncRow: SettingRow
 
@@ -651,20 +650,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 set(v)
                 on.onPicture()
             })
-        p.addView(toggle("Comb filter", "A sharper picture with no echo after edges (NTSC cameras)", s.lumaComb) {
-            s.lumaComb = it
-            cleanOsdRow.setAvailable(it)
-        })
-        p.addView(divider(context))
-        cleanOsdRow = toggle("Clean OSD edges", "No rainbow fringe or halo around text and sharp edges. Needs the comb filter", s.cleanOsd) { s.cleanOsd = it }
-        cleanOsdRow.setAvailable(s.lumaComb)
-        p.addView(cleanOsdRow)
+        p.addView(toggle("Comb filter", "A sharper picture with no rainbow fringes on text. Off saves processing (NTSC cameras)",
+            s.comb) { s.comb = it })
         p.addView(divider(context))
         p.addView(toggle("Smooth lines", "A steady picture with clean diagonals instead of stair steps", s.smoothLines) { s.smoothLines = it })
-        p.addView(divider(context))
-        p.addView(toggle("Sparkle repair", "Patches the white and black sparkles of a weak signal", s.sparkleRepair) { s.sparkleRepair = it })
-        p.addView(divider(context))
-        p.addView(toggle("Colour comb", "Fewer rainbows on fine detail, at the cost of more processing (NTSC cameras)", s.colourComb) { s.colourComb = it })
         p.addView(divider(context))
         maxHzRow = toggle("Max screen Hz", MAX_HZ_WORDS, s.maxScreenHz) { s.maxScreenHz = it }
         p.addView(maxHzRow)

@@ -53,8 +53,6 @@ struct DecoderStats {
   uint64_t level_jumps = 0;               // sync levels moved onto a signal that jumped up or down, likewise
   uint64_t fields_coasted = 0;            // fields begun by the flywheel, their vertical sync not found ...
   uint64_t starts_put_right = 0;          // ... and field starts found a line or two off, begun where it said
-  uint64_t clicks_repaired = 0;           // sparkle repair: FM clicks patched over ...
-  uint64_t lines_mended = 0;              // ... and badly hit lines redrawn from the lines above and below
   double line_us = 0;                     // tracked line period
   float lock_recent = 0;                  // locked fraction over the last ~2 fields
   bool colour = false;                    // colour is being decoded (burst present and steady)
@@ -101,38 +99,28 @@ struct DecoderOpts {
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set
 // takes effect within a line of video, without rebuilding the decoder, and none of the switches holds the
-// picture back (no added delay). All off by default. The first four are from Play RX
-// (github.com/scerstt/PlayRX, GPL-2.0), where they were tuned on RTL8812BU adapters.
+// picture back (no added delay). All off by default. Smooth lines is from Play RX (github.com/scerstt/PlayRX,
+// GPL-2.0), where it was tuned on RTL8812BU adapters.
 // One byte, so that a set is stored and read whole (std::atomic<PictureOpts>).
 struct PictureOpts {
-  // Luma comb (NTSC; PAL always uses the notch): how colour is kept out of the picture's brightness.
-  //  off: a 3 MHz 4th-order low-pass + a notch at the subcarrier (rings ~4 px after every edge)
-  //  on:  a gentle 4.8 MHz low-pass, colour cancelled with the line before (no ringing, sharper)
-  bool luma_comb : 1 = false;
-  // Adaptive comb (NTSC, with the luma comb on). The comb separates colour from brightness by comparing each
-  // line with the one before; where that line is clearly different (OSD text, horizons) it leaves a halo and
-  // false colour. There the brightness falls back to the notch filter and the colour is faded out. With the
-  // chroma comb the colour is only faded where that comb finds no matching line below either.
-  bool adaptive_comb : 1 = false;
-  // Sparkle repair. The white / black sparkles of a weak signal are FM "clicks": the carrier's envelope
-  // collapses for a moment and its phase slips a turn. The front end marks those instants (a longer dip of the
-  // envelope, as an echo makes at one brightness, is not one); the decoder, which draws each line about a line
-  // after it arrives, patches the picture over each mark (a straight line between the good points either side;
-  // sync is left alone) and redraws a badly hit line from the lines above and below it.
-  bool repair : 1 = false;
+  // Comb filter (NTSC): how colour is kept out of the picture's brightness.
+  //  on:  the whole-line separator (line_separator.h): one 3-line comb for brightness and colour. The fine
+  //       detail is kept, with no rainbow fringes on it or on OSD text. Each line is drawn one line late.
+  //  off: a 3 MHz low-pass and a notch at the subcarrier (picture_filters.h, line_draw.h): softer, with
+  //       fringes, for less of the decoder's time (on a Pixel 8 Pro an eighth less on a clean signal, a
+  //       fifth less on a weak one). A PAL line, whose colour repeats over two lines and not one, always
+  //       goes this way.
+  bool comb : 1 = false;
   // Smooth lines (DecoderOpts::fields). A field is every other line of the picture; shown with each line twice
   // it has stair-stepped edges, and the two fields sit half a line apart, so the picture shimmers up and down.
   // On: each field's lines go in their own place and the lines between are interpolated along edges (edge-based
   // line averaging), as each field ends.
   bool smooth_lines : 1 = false;
-  // Chroma comb (NTSC): an adaptive 3-line comb for the colour: fewer rainbows on fine detail and OSD text, for
-  // ~15 % more decode CPU. Each line is then drawn one line late, combed with the lines above and below it.
-  bool chroma_comb : 1 = false;
   // Low latency (DecoderOpts::fields): each field goes out in strips, frames with about kStripRows of its lines new
   // (Frame::y0, y1), each as soon as those are drawn, instead of as one frame once the field has ended: the top of
-  // the picture reaches the screen a field earlier. Lines sparkle repair may still redraw, and with smooth lines the
-  // line below the newest one, wait for the next strip. Takes effect at the next field. Only for a sink that takes
-  // a picture in parts (one that wants whole pictures would have to wait for Frame::finished()).
+  // the picture reaches the screen a field earlier. With smooth lines the line below the newest one waits for the
+  // next strip. Takes effect at the next field. Only for a sink that takes a picture in parts (one that wants whole
+  // pictures would have to wait for Frame::finished()).
   // From the Play RX fork's line sink (github.com/scerstt/PlayRX).
   bool strips : 1 = false;
 };
@@ -142,7 +130,6 @@ struct PictureOpts {
 constexpr int kStripRows = 32;
 
 class Decoder;
-class ClickDetector;
 class ChannelFilter;
 
 // IQ (at fs_in) -> DC removal -> NCO -> [halfband /2 when fs_in >= 40e6] -> [channel filter, while the sync is
@@ -153,16 +140,14 @@ public:
   ~FrontEnd();
   void set_shift(double shift_hz);  // carrier offset from the stream centre (Hz) to bring to 0
   double shift() const { return _shift; }
-  // Any thread. demod() takes the new set at its next call, decode() at the next line of video.
+  // Any thread. decode() takes the new set at the next line of video.
   void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
   void feed(const cf *x, size_t n);  // demod + decode
   // The two halves, for running them on two threads: demod() -> discriminator output (MHz at fs_demod),
   // decode() -> frames. Each half is single-threaded.
-  // bad (sparkle repair): per output sample, 1 = the carrier collapsed there (a click). demod() leaves it empty
-  // while sparkle repair is off, and decode() takes an empty one as no marks.
   // t_end: when the adapter took the last sample of d (steady clock, s; 0: not known), for the frames' LineTimes.
-  void demod(const cf *x, size_t n, std::vector<float> &out, std::vector<uint8_t> &bad);
-  void decode(const std::vector<float> &d, const std::vector<uint8_t> &bad, double t_end = 0);
+  void demod(const cf *x, size_t n, std::vector<float> &out);
+  void decode(const std::vector<float> &d, double t_end = 0);
   DecoderStats stats() const;
   double fs_demod() const { return _fs_out; }
 
@@ -178,11 +163,9 @@ private:
   std::vector<float> _yr, _yi;     // decimated
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
-  std::vector<uint8_t> _badbuf;
-  std::atomic<PictureOpts> _picture;  // set_picture(): read by demod() at each call, by the decoder at each line
+  std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line
   void tune(double hz);
   Decoder *_dec;
-  ClickDetector *_clicks;  // sparkle repair's half of demod() (sparkle.h)
   ChannelFilter *_chan = nullptr;  // the channel filter (channel_filter.h); null: none (DecoderOpts::channel_filter)
 };
 

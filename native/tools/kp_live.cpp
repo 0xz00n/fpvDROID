@@ -4,8 +4,7 @@
 //   kp_live --test 1 60                     stream test: rate_sel (1 = 40 MS/s, 2 = 20 MS/s), seconds
 //   kp_live --sweep 5635 5955               the spectrum page's sweep (MHz): the band picture every second
 //   options: --offset-tune (hardware centre beside the pilot), --diversity (antennas A + B combined; their numbers
-//   printed every second), --msps 20 (watch at 20 MS/s instead of 40), --repair (sparkle repair), --luma-comb,
-//   --adaptive (comb), --smooth (lines), --comb (the 3-line colour comb)
+//   printed every second), --msps 20 (watch at 20 MS/s instead of 40), --comb (comb filter), --smooth (lines)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
 #include <atomic>
 #include <chrono>
@@ -37,16 +36,12 @@ int main(int argc, char **argv) {
     else if (k == "--offset-tune") offset = true;
     else if (k == "--diversity") diversity = true;
     else if (k == "--msps" && i + 1 < argc) watch_rate = std::atoi(argv[++i]) == 20 ? 2 : 1;
-    else if (k == "--repair") pic.repair = true;
-    else if (k == "--luma-comb") pic.luma_comb = true;
-    else if (k == "--adaptive") pic.adaptive_comb = true;
+    else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
-    else if (k == "--comb") pic.chroma_comb = true;
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan | --watch MHZ | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
-                   "        [--offset-tune] [--diversity] [--msps 20|40] [--repair] [--luma-comb] [--adaptive]\n"
-                   "        [--smooth] [--comb]\n");
+                   "        [--offset-tune] [--diversity] [--msps 20|40] [--comb] [--smooth]\n");
       return 2;
     }
   }

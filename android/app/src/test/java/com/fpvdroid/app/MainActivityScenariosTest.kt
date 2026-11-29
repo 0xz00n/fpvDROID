@@ -49,8 +49,8 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(State.NO_ADAPTER, link.state)
         val c = changes()
         assertTrue(c.toString(), call("setBackdrop", true, true) in c)
-        // luma comb, clean OSD, smooth lines; no repair, no colour comb
-        assertTrue(c.toString(), call("setPicture", true, true, true, false, false, true) in c)
+        // comb filter, smooth lines, strips
+        assertTrue(c.toString(), call("setPicture", true, true, true) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
         assertTrue(c.toString(), call("setWatchRate", 1) in c)
         assertTrue(c.toString(), call("setDiversity", false) in c)
@@ -281,33 +281,20 @@ class MainActivityScenariosTest : AppHarness() {
     fun pictureSwitchesReachTheEngine() {
         running()
         showTab("Picture")
-        val comb = control("Comb filter")
-        val clean = control("Clean OSD edges")
-        assertTrue(clean.isEnabled)
+        assertTrue("on unless it was set", savedSettings().comb)
+        fake.clearCalls()
+        click(control("Comb filter"))    // off
+        assertChanges(call("setPicture", false, true, true))
+        assertFalse(savedSettings().comb)
 
         fake.clearCalls()
-        click(comb)   // off
-        assertChanges(call("setPicture", false, false, true, false, false, true))
-        assertFalse(savedSettings().lumaComb)
-        assertFalse("Clean OSD edges needs the comb filter", clean.isEnabled)
+        click(control("Smooth lines"))   // off
+        assertChanges(call("setPicture", false, false, true))
+        assertFalse(savedSettings().smoothLines)
 
         fake.clearCalls()
-        click(comb)   // on again: clean OSD (still on) counts again
-        assertChanges(call("setPicture", true, true, true, false, false, true))
-
-        fake.clearCalls()
-        click(clean)  // off
-        assertChanges(call("setPicture", true, false, true, false, false, true))
-        assertFalse(savedSettings().cleanOsd)
-
-        fake.clearCalls()
-        click(control("Smooth lines"))
-        assertChanges(call("setPicture", true, false, false, false, false, true))
-
-        fake.clearCalls()
-        click(control("Sparkle repair"))
-        assertChanges(call("setPicture", true, false, false, true, false, true))
-        assertTrue(savedSettings().sparkleRepair)
+        click(control("Comb filter"))    // on again
+        assertChanges(call("setPicture", true, false, true))
     }
 
     @Test
@@ -317,11 +304,11 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse("off unless it was set", savedSettings().vsync)
         fake.clearCalls()
         click(control("Vsync"))
-        assertChanges(call("setPicture", true, true, true, false, false, false))   // no strips
+        assertChanges(call("setPicture", true, true, false))   // no strips
         assertTrue(savedSettings().vsync)
         fake.clearCalls()
         click(control("Vsync"))
-        assertChanges(call("setPicture", true, true, true, false, false, true))
+        assertChanges(call("setPicture", true, true, true))
         assertFalse(savedSettings().vsync)
     }
 
@@ -376,16 +363,6 @@ class MainActivityScenariosTest : AppHarness() {
         controller.restart().resume()
         advance(100)
         assertEquals("not again while it is the same", emptyList<Call>(), fake.calls("setDisplayRefresh"))
-    }
-
-    @Test
-    fun colourCombIsSetWithoutWatchingTheChannelAgain() {
-        running()
-        showTab("Picture")
-        fake.clearCalls()
-        click(control("Colour comb"))
-        assertChanges(call("setPicture", true, true, true, false, true, true))
-        assertTrue(savedSettings().colourComb)
     }
 
     @Test

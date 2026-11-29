@@ -92,14 +92,22 @@ inline Signal video(double seconds, const std::function<double(int64_t)> &late,
 
 inline double on_the_grid(int64_t) { return 0; }
 
-inline DecoderStats decode(const Signal &s, const DecoderOpts &o = DecoderOpts{}) {
-  FrontEnd fe(kFs, 0, [](const Frame &) {}, o);
-  const std::vector<uint8_t> no_marks;
+constexpr double kT0 = 1000.0;  // when sample 0 was taken, as the decoder is told (sample i at kT0 + i / kFs)
+
+// The signal into a decoder in blocks of 4096, each with the time its last sample was taken. before(at): called
+// ahead of each block, with the sample the block begins at.
+inline void feed(FrontEnd &fe, const Signal &s, const std::function<void(size_t)> &before = nullptr) {
   std::vector<float> block;
   for (size_t at = 0; at < s.d.size(); at += 4096) {
+    if (before) before(at);
     block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + 4096));
-    fe.decode(block, no_marks);
+    fe.decode(block, kT0 + static_cast<double>(at + block.size() - 1) / kFs);
   }
+}
+
+inline DecoderStats decode(const Signal &s, const DecoderOpts &o = DecoderOpts{}) {
+  FrontEnd fe(kFs, 0, [](const Frame &) {}, o);
+  feed(fe, s);
   return fe.stats();
 }
 
@@ -134,11 +142,9 @@ struct Watched {
   float widest = 0;  // the channel filter at its widest (a stream through the whole front end, the discriminator too)
 };
 
-constexpr double kT0 = 1000.0;  // when sample 0 was taken, as the decoder is told (sample i at kT0 + i / kFs)
-
-// The signal through a decoder with the switches p, in blocks of 4096, each with the time its last sample was
-// taken: its finished pictures and its counts. Checks as it goes that a picture's frames (several with strips) run
-// down the picture without gaps or overlaps, and come out a strip's worth at a time as the lines are decoded.
+// The signal through a decoder with the switches p (feed): its finished pictures and its counts. Checks as it goes
+// that a picture's frames (several with strips) run down the picture without gaps or overlaps, and come out a
+// strip's worth at a time as the lines are decoded.
 // (late: how many lines after its newest line a frame may come out. kLateCoasted: where a field's vertical sync
 // does not show, the field is waited on for two lines more, and a start that is found waits a line itself.)
 constexpr double kLateCoasted = 13;
@@ -153,8 +159,8 @@ inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = n
     order_ok &= f.y0 == next_y && f.y1 > f.y0 && f.y1 <= f.height && (p.strips || f.finished());
     next_y = f.finished() ? 0 : f.y1;
     if (f.y0 == 0) t_top = f.times.t_first;
-    // drawn in order; out within a few lines of the newest of them being drawn (sparkle repair holds the last 3
-    // lines back, a field's last lines wait for the field to end)
+    // drawn in order; out within a few lines of the newest of them being drawn (a field's last lines wait for the
+    // field to end)
     early_ok &= f.times.t_first >= kT0 && f.times.t_first <= f.times.t_last && f.times.t_last + late * kT / kFs > t_block;
     strips++;
     if (!f.finished()) return;
@@ -163,13 +169,7 @@ inline Watched watched(const Signal &s, PictureOpts p, int *strips_per_frame = n
     most = std::max(most, strips);
     strips = 0;
   }, o, p);
-  const std::vector<uint8_t> no_marks;
-  std::vector<float> block;
-  for (size_t at = 0; at < s.d.size(); at += 4096) {
-    block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + 4096));
-    t_block = kT0 + static_cast<double>(at) / kFs;
-    fe.decode(block, no_marks, kT0 + static_cast<double>(at + block.size() - 1) / kFs);
-  }
+  feed(fe, s, [&](size_t at) { t_block = kT0 + static_cast<double>(at) / kFs; });
   w.st = fe.stats();
   CHECK(order_ok);
   CHECK(early_ok);

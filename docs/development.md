@@ -9,9 +9,8 @@ streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) 
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 
-The picture processing (comb filter, clean OSD edges, smooth lines, sparkle repair), two-antenna diversity,
-tuning beside the channel and the sturdier USB streaming come from [Play RX](https://github.com/scerstt/PlayRX),
-which built them on top of kepyur for Windows.
+Smooth lines, two-antenna diversity, tuning beside the channel and the sturdier USB streaming come from
+[Play RX](https://github.com/scerstt/PlayRX), which built them on top of kepyur for Windows.
 
 The TP-Link Archer T3U (`2357:012d`) and T3U Plus (`2357:0138`) carry the same chip and should work the same
 way, but are untested so far: reports welcome.
@@ -99,11 +98,12 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** — comb filter (sharper, no echo after edges), clean OSD edges (no rainbow fringe around text),
-  smooth lines (no stair steps, no shimmer), sparkle repair (for a weak signal), colour comb (fewer rainbows
-  on fine detail). The first three are on by default. Smooth lines and sparkle repair work on every camera;
-  the other three only change an NTSC picture. None adds delay. Two more are about the delay itself. **Max screen
-  Hz** (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
+- **Picture** — comb filter (an NTSC picture's colour told from its brightness by one 3-line comb over whole
+  lines, `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; off, a 3 MHz
+  low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone) and smooth lines (no
+  stair steps, no shimmer). Both are on by default, and neither adds delay. Smooth lines works on every camera;
+  the comb filter only changes an NTSC picture. Two more are about the delay itself. **Max screen Hz**
+  (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
   mode. **Vsync** (off by default) shows each picture whole, once its field has ended; off, each part of the
@@ -174,8 +174,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 
 - `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, the
   hold and channel filter for a weak signal, the colour reference, the luma and colour filters,
-  line drawing, sparkle repair and deinterlacing in files of their own), the adapter's DC filter undone ahead of it
-  (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
+  line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
+  filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware.
@@ -301,7 +301,7 @@ picture's delay.
 build/desktop/kp_gen rec/r4 --mhz 5769 --label R4 --cnr 12   # a synthetic transmitter: rec/r4.cs16 + .json
 build/desktop/kp_gen rec/cp --mhz 5764 --centre 5770 --dev 5 --cnr 35 --copy 5776 4   # + a copy at 5776, 4 dB under (--mirror DB: its mirror image)
 KP_SIM_FILE=rec/cp.cs16 build/desktop/kp_sim --scan   # "5776.2 MHz taken as a copy of 5764.2 MHz": one pilot found
-build/desktop/kp_replay rec/r4.cs16 --luma-comb --adaptive --smooth --repair   # the picture switches (--comb: colour comb)
+build/desktop/kp_replay rec/r4.cs16 --comb --smooth   # the picture switches
 build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings as the chip gave it (its DC filter is undone by default, as in the app; --undc: for any other recording too)
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_LEAD_NS=146 build/desktop/kp_sim --watch 5769 --diversity   # path B 146 ns ahead of A: the combiner measures and undoes it

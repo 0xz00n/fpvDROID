@@ -24,8 +24,8 @@ add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/
             ${ROOT}/native/dsp/burst_lock.cpp ${ROOT}/native/dsp/channel_filter.cpp ${ROOT}/native/dsp/dc_restore.cpp
             ${ROOT}/native/dsp/deinterlace.cpp
             ${ROOT}/native/dsp/demod.cpp ${ROOT}/native/dsp/field_rhythm.cpp ${ROOT}/native/dsp/fold.cpp
-            ${ROOT}/native/dsp/line_draw.cpp ${ROOT}/native/dsp/line_hold.cpp
-            ${ROOT}/native/dsp/picture_filters.cpp ${ROOT}/native/dsp/sparkle.cpp ${ROOT}/native/dsp/spectrum.cpp
+            ${ROOT}/native/dsp/line_draw.cpp ${ROOT}/native/dsp/line_hold.cpp ${ROOT}/native/dsp/line_separator.cpp
+            ${ROOT}/native/dsp/picture_filters.cpp ${ROOT}/native/dsp/spectrum.cpp
             ${ROOT}/native/dsp/step_grid.cpp ${ROOT}/native/dsp/digital.cpp ${ROOT}/native/dsp/wifi.cpp
             ${ROOT}/native/dsp/sync_levels.cpp ${ROOT}/native/dsp/vert_sync.cpp ${ROOT}/native/dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC ${ROOT}/native/dsp)

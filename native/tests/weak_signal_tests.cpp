@@ -332,7 +332,7 @@ static void a_clean_signal_reads_clean() {
 // last ten judgements or so: one noisy one does not blur a clean signal's colour. NTSC only.
 static void a_moderately_noisy_signal_has_calm_colour() {
   const auto at = [](std::initializer_list<float> snrs, bool pal = false) {
-    BurstLock b(kFs, true);
+    BurstLock b(true);
     b.set_std(pal);
     for (const float snr : snrs) b.sync_snr(snr);
     return b.calm();
@@ -410,11 +410,10 @@ static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &
     w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
   }, o);
   std::vector<float> d;
-  std::vector<uint8_t> bad;
   for (size_t at = 0; at < x.size(); at += 4096) {
     const size_t n = std::min<size_t>(4096, x.size() - at);
-    fe.demod(x.data() + at, n, d, bad);
-    fe.decode(d, bad, kT0 + static_cast<double>(at + n - 1) / kFs);
+    fe.demod(x.data() + at, n, d);
+    fe.decode(d, kT0 + static_cast<double>(at + n - 1) / kFs);
     w.widest = std::max(w.widest, fe.stats().filter_mhz);
   }
   w.st = fe.stats();

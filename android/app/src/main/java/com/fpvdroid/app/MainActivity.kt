@@ -256,8 +256,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- settings -> native
     private fun applyPicture() {
-        engine.setPicture(settings.lumaComb, settings.lumaComb && settings.cleanOsd, settings.smoothLines,
-            settings.sparkleRepair, settings.colourComb, !settings.vsync)
+        engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         // Max screen Hz asks the display for another refresh rate
         if (::video.isInitialized) matchDisplayTo(displayStd)
     }
@@ -843,7 +842,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
         /** Said while [KeepingUp] has the phone falling behind. */
-        const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Clean OSD edges, Colour comb or Diversity."
+        const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter, Smooth lines or Diversity."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

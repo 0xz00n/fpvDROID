@@ -276,9 +276,8 @@ class FakeEngine : Engine {
         return (offset != on).also { offset = on }
     }
 
-    @Synchronized override fun setPicture(lumaComb: Boolean, adaptiveComb: Boolean, smoothLines: Boolean, repair: Boolean,
-                                          colourComb: Boolean, strips: Boolean) =
-        rec("setPicture", lumaComb, adaptiveComb, smoothLines, repair, colourComb, strips)
+    @Synchronized override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean) =
+        rec("setPicture", comb, smoothLines, strips)
 
     @Synchronized override fun setView(view: ViewOpts) = rec("setView", view)
 
@@ -332,7 +331,7 @@ class FakeEngine : Engine {
         o.put("video", JSONObject().apply {
             put("locked", locked); put("lock", if (locked) 0.95 else 0.0); put("std", if (locked) videoStd else "")
             put("fps", if (locked) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
-            put("clicks_repaired", 0); put("lines_mended", 0); put("colour", locked)
+            put("colour", locked)
         })
         o.put("antennas", JSONObject().apply {
             put("combine", false); put("snr_a", 0); put("snr_b", 0); put("snr_c", 0); put("b_share", 0)

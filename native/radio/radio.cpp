@@ -641,7 +641,7 @@ void Radio::demod_for_decoder(bool gap, double t_sampled) {
   blk.gap = gap;
   blk.t_sampled = t_sampled;
   _fe->set_picture(_picture.load(std::memory_order_relaxed));  // whatever set_picture() last said, block by block
-  _fe->demod(_iq.data(), _iq.size(), blk.d, blk.bad);
+  _fe->demod(_iq.data(), _iq.size(), blk.d);
   _decq.push(std::move(blk));
 }
 
@@ -661,7 +661,7 @@ void Radio::decode_loop() {
       _fps_t0_ms = now_ms();
     }
     if (blk.gap) _gate.gap(now_ms());  // the frame this block is in is torn, and the next while the decoder re-phases
-    cur->decode(blk.d, blk.bad, blk.t_sampled);
+    cur->decode(blk.d, blk.t_sampled);
     busy += std::chrono::duration<double>(std::chrono::steady_clock::now() - ta).count();
     _decq.recycle(std::move(blk));
     const int64_t t = now_ms();
@@ -893,8 +893,7 @@ std::string Radio::status_json() {
     << ",\"holding\":" << (_vstats.holding ? "true" : "false")
     << ",\"lock\":" << num(_vstats.lock_recent) << ",\"std\":" << jstr(_vstats.std_name) << ",\"fps\":" << num(_fps)
     << ",\"acquisitions\":" << _vstats.acquisitions << ",\"losses\":" << _vstats.losses
-    << ",\"rephases\":" << _vstats.rephases << ",\"clicks_repaired\":" << _vstats.clicks_repaired
-    << ",\"lines_mended\":" << _vstats.lines_mended << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
+    << ",\"rephases\":" << _vstats.rephases << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
   {
     const auto &d = _comb_status.s;
     o << ",\"antennas\":{\"combine\":" << (_comb_status.on ? "true" : "false") << ",\"snr_a\":" << num(d.snr_a_db)

@@ -17,10 +17,10 @@
 #include "field_rhythm.h"
 #include "line_draw.h"
 #include "line_hold.h"
+#include "line_separator.h"
 #include "log.h"
 #include "picture_filters.h"
 #include "rings.h"
-#include "sparkle.h"
 #include "sync_levels.h"
 #include "sync_noise.h"
 #include "vert_sync.h"
@@ -33,15 +33,15 @@ namespace kp {
 // (sync_levels.h); for a weak signal the fold of the lines that holds the grid (line_hold.h), its vertical sync
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the luma and colour paths behind the pulse tracking into the sample rings (picture_filters.h,
-// rings.h), and as each line ends, its burst (burst_lock.h), sparkle repair (sparkle.h), the line into a row
-// (line_draw.h) and, as each field ends, the frame (deinterlace.h); with strips (PictureOpts::strips), the frame a
-// strip at a time as the rows come in.
+// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row (line_draw.h; NTSC with the comb
+// filter: the whole-line separator in place of those paths, line_separator.h) and, as each field ends, the frame
+// (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
       : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
-        burst(fs, o.hold), filt(fs, o.colour), spark(fs), hold(fs, o.coast ? o.coast_s : 0) {
+        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -68,8 +68,6 @@ public:
     s.starts_put_right = starts_put_right;
     s.colour = burst.on();
     s.burst_err = burst.err();
-    s.clicks_repaired = spark.clicks_repaired;
-    s.lines_mended = spark.lines_mended;
     s.holding = hold.holding();
     s.holds = hold.holds();
     s.sync_snr = sync_snr();
@@ -85,7 +83,7 @@ public:
   // The sync as the front end's channel filter steers by it (channel_filter.h).
   ChannelFilter::Sync sync() const { return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref}; }
 
-  // A block of discriminator output, MHz; bad: the front end's click marks for it (sparkle repair), or null.
+  // A block of discriminator output, MHz.
   // Each piece of up to kPiece samples goes through in two passes. First the sync path (a 1 MHz low-pass and a
   // 3-point median), whose filter never changes, over the whole piece. Then the pulse tracking, a sample at a
   // time (track), with the luma and colour paths following behind (filter_to): they are brought up to the
@@ -95,14 +93,13 @@ public:
   // sample: a third of the decode thread on a Pixel 8 Pro), and every sample still gets the same arithmetic,
   // in the same order, with the switches as they were when it came.
   // t_end: when the block's last sample was taken (steady clock, s; 0: not known), for the frames' LineTimes.
-  void push_block(const float *d, const uint8_t *bad, size_t cnt, double t_end) {
+  void push_block(const float *d, size_t cnt, double t_end) {
     blk_end = n + cnt;
     blk_t = t_end;
     float mb[kPiece];
     while (cnt > 0) {
       const size_t pn = std::min(cnt, kPiece);
       piece_d = d;
-      piece_bad = bad;
       piece_n0 = n;
       {
         Biquad ls = lp_sync;
@@ -124,7 +121,6 @@ public:
       }
       filter_to(n);
       d += pn;
-      if (bad) bad += pn;
       cnt -= pn;
     }
   }
@@ -141,7 +137,6 @@ private:
   // push_block: the piece in hand (piece_n0: n at its first sample)
   static constexpr size_t kPiece = 512;
   const float *piece_d = nullptr;
-  const uint8_t *piece_bad = nullptr;
   uint64_t piece_n0 = 0;
   // ... and the block: n after its last sample, and when that one was taken (0: not known)
   uint64_t blk_end = 0;
@@ -151,22 +146,17 @@ private:
   double od_ls = 0, od_T = 0;
   uint64_t od_at = UINT64_MAX;
   SampleRings R;  // what the filters below have made of the samples so far (R.n <= n: filter_to)
-  LineDrawer drawer;
-  // NTSC chroma comb (PictureOpts::chroma_comb; LineDrawer::draw does the combing): each line is drawn one line late,
-  // once the line below is in, and combed with both neighbours (centred, so chroma stays on luma's line).
-  // Luma keeps the notch. PAL (its subcarrier pattern repeats over two lines) is not combed.
-  static constexpr float kCombMaxErr = 0.35f;  // rad: a burst further off means the stream jumped
-  bool comb = false;
-  uint64_t comb_epoch = 0;     // bumped where the sample stream may have jumped: lines across it don't mix
-  LineInfo comb_up, comb_mid;  // the two lines before the current one
+  LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
+  // NTSC with the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the
+  // notch chain and LineDrawer, off the discriminator's output as it is. It draws each line one line late, once
+  // the line below is in, combed with both neighbours.
+  LineSeparator sep;
+  bool comb = false;          // the lines go through it (refresh_switches)
+  uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
   BurstLock burst;  // fpvDROID: colour. The reference the lines' bursts give (PAL: and each line's V switch)
   float med_a = 0, med_b = 0;
   Biquad lp_sync;  // the sync path: a 1 MHz low-pass, then a 3-point median (med_a, med_b)
-  // The luma and colour paths, which follow behind the pulse tracking (filter_to). Their switches are set once
-  // per line (refresh_switches).
-  PictureFilters filt;
-  float inv_depth = 1;  // 1 / sync depth, as of the line's start
-  SparkleRepair spark;  // sparkle repair (PictureOpts::repair), on the click marks in R.bad
+  PictureFilters filt;  // the notch chain: the luma and colour paths, which follow behind the pulse tracking
   bool low = false, longrun = false;
   uint64_t low_start = 0;
   static constexpr double kHsMinUs = 3.0, kHsMaxUs = 6.5;  // an hsync: a pulse this long (4.7 us nominal)
@@ -336,12 +326,13 @@ private:
     return od_at;
   }
 
-  // The luma and colour paths (and the click marks' ring) up to sample `to`, not included (see push_block).
+  // The luma and colour paths up to sample `to`, not included (see push_block): through the notch chain, or for
+  // the whole-line separator as they are.
   void filter_to(uint64_t to) {
     if (R.n >= to) return;
     const size_t k0 = static_cast<size_t>(R.n - piece_n0), cnt = static_cast<size_t>(to - R.n);
-    const uint8_t *bd = piece_bad ? piece_bad + k0 : nullptr;
-    filt.run(R, piece_d + k0, bd, cnt);
+    if (comb) R.put_raw(piece_d + k0, cnt);
+    else filt.run(R, piece_d + k0, cnt);
   }
 
   void set_std(const VideoStd &s) {
@@ -355,27 +346,25 @@ private:
     row_t.assign(s.window.lines, 0);
     part_y = 0;
     filt.set_std(s);
+    sep.set_std(s);
     refresh_switches();
-    comb_epoch++;
-    drawer.set_std(s, filt.comb_w());
+    stream_epoch++;
+    drawer.set_std(s);
     burst.set_std(&s == &kPal);
   }
 
-  // The picture switches as they now stand, and the timing, for the line that begins. PAL's colour repeats over
-  // two lines, not one: it keeps the notch and is not combed.
+  // The picture switches as they now stand, for the line that begins. PAL's colour repeats over two lines, not
+  // one: it keeps the notch chain whatever the comb filter's switch says.
   void refresh_switches() {
     pic = picture.load(std::memory_order_relaxed);
-    const bool ntsc = std_ != &kPal;
-    const bool luma_comb = pic.luma_comb && ntsc;
-    if (comb != (pic.chroma_comb && ntsc)) {
-      // The chroma comb comes on or goes off. Lines either side of the change do not mix, and the line the comb
-      // was holding back (it draws each a line late) is not drawn: its row keeps what the frame before had.
-      comb = !comb;
-      comb_epoch++;
-      comb_up = comb_mid = LineInfo{};
-    }
-    inv_depth = 1.f / std::max(levels.blank - levels.tip, 0.2f);
-    filt.set_line(luma_comb, luma_comb && pic.adaptive_comb, comb, T, inv_depth);
+    const bool want = pic.comb && std_ != &kPal;
+    if (comb == want) return;
+    // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
+    // (filter_to), which no line across the change may be drawn from; and the line the separator was holding back
+    // (it draws each a line late) is not drawn: its row keeps what the frame before had.
+    comb = want;
+    stream_epoch++;
+    sep.forget();
   }
 
   void count_line(bool locked) {
@@ -428,7 +417,7 @@ private:
     miss_run = stray_run = 0;
     last_stray = -1;
     hs_len = 0;
-    comb_epoch++;
+    stream_epoch++;
     hold.restart();
     vert.reset();
     noise.restart();
@@ -494,133 +483,73 @@ private:
 
   bool in_picture(int64_t k) const { return k >= 0 && k < std_->window.lines; }
 
-  // The line that has just ended (ls: its start; k: its row; locked: its hsync was found; own: the levels of its
-  // sync, where they are not the kept ones), ready to be drawn: levels measured on it, then its picture put right
-  // in the rings (the top line with the luma comb, sparkle repair), then its burst. In that order: each reads what
-  // the one before left.
-  LineInfo measure(double ls, int64_t k, bool locked, const std::optional<LevelPair> &own) {
+  // A line has ended (ls: its start; locked: its hsync was found; own: the levels of its sync, where they are not
+  // the kept ones). Levels are measured on it, then its burst, and it is drawn: through the notch chain, or with
+  // the comb filter through the whole-line separator.
+  void render_line(double ls, bool locked, const std::optional<LevelPair> &own) {
+    if (cur_field < 0) return;
     LineInfo l;
     l.ls = ls;
-    l.k = k;
+    l.k = line_idx - field_line0 - std_->window.first_line;
     l.field = cur_field;
-    l.epoch = comb_epoch;
     l.own = own;
-    if (!in_picture(k)) return l;
-    if (locked && !own && !hold.holding()) levels.measure(R, ls);
-    if (filt.luma_comb()) top_line(ls, k);
-    l.hit = pic.repair && patch_line(ls);
+    const bool picture = in_picture(l.k);
+    if (picture && locked && !own && !hold.holding()) levels.measure(R, ls);
+    if (comb) comb_line(l, picture, locked);
+    else if (picture) notch_line(l, locked);
+  }
+
+  // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
+  void notch_line(LineInfo &l, bool locked) {
+    colour(l, filt.burst(R, l.ls), locked);
+    const LevelPair lv = drawn_against(l);
+    drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
+    row_drawn(l.k);
+  }
+
+  // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
+  // there. Then the line before it is drawn, now that this one, the line below it, is in. (picture: the line is one
+  // of the picture's. The separator is told of the others too: the line after the picture's last brings that one's
+  // row.)
+  void comb_line(LineInfo &l, bool picture, bool locked) {
+    const LineSeparator::Place at{l.field, l.k, stream_epoch};
+    if (picture) {
+      colour(l, sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked);
+      sep.refer(l.phase, l.mag, l.col, l.calm);
+    } else {
+      sep.pass(at);
+    }
+    const int64_t above = l.k - 1;
+    if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
+  }
+
+  // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
+  // colour, and the reference its colour is drawn against.
+  void colour(LineInfo &l, const std::optional<Burst> &b, bool locked) {
     // (in colour: a line whose hsync was found, or one the hold has the start of, for a noisy signal's colour)
-    l.col = o.colour && (locked || (hold.holding() && burst.averaging())) &&
-            burst.line(R, ls, line_idx, levels.blank - levels.tip, l.pal_v);
-    l.ok = l.col && burst.last_err() < kCombMaxErr;
+    const bool wanted = o.colour && (locked || (hold.holding() && burst.averaging()));
+    l.col = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, l.pal_v);
     l.phase = burst.phase();
     l.mag = burst.size();
     l.calm = l.col ? burst.calm() : Calm{};
-    l.fade = filt.fade_noted();
-    return l;
   }
 
-  // A line has ended: it is drawn, or with the 3-line comb the one before it is.
-  void render_line(double ls, bool locked, const std::optional<LevelPair> &own) {
-    if (cur_field < 0) return;
-    const LineInfo cur = measure(ls, line_idx - field_line0 - std_->window.first_line, locked, own);
-    if (comb) {
-      comb_line(cur);
-    } else if (in_picture(cur.k)) {
-      draw_line(cur, false, false);
-      if (pic.repair) mend_rows(cur.k, cur.hit);
-      row_drawn(cur.k);
-    }
+  // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.
+  LevelPair drawn_against(const LineInfo &l) const { return l.own.value_or(LevelPair{levels.tip, levels.blank}); }
+
+  // Row k of the field being built, as pixels.
+  uint32_t *field_row(int64_t k) {
+    return reinterpret_cast<uint32_t *>((cur_field == 0 ? fieldA : fieldB).data()) + static_cast<size_t>(k) * o.width;
   }
 
-  // NTSC comb: the line before cur, k - 1, is drawn, combed with k - 2 and k. A neighbour is used only if both
-  // lines are locked and in colour, in the same field and on the same side of any jump in the stream
-  // (comb_epoch, and a burst on its predicted phase).
-  void comb_line(const LineInfo &cur) {
-    const LineInfo &m = comb_mid;
-    if (m.field == cur_field && m.k == cur.k - 1 && in_picture(m.k)) {
-      const auto pair = [&](const LineInfo &x, int64_t dk) {
-        return m.ok && x.ok && x.field == m.field && x.k == m.k + dk && x.epoch == m.epoch;
-      };
-      draw_line(m, pair(comb_up, -1), pair(cur, 1));
-      if (pic.repair) mend_rows(m.k, m.hit);
-      row_drawn(m.k);
-    }
-    comb_up = comb_mid;
-    comb_mid = cur;
-  }
-
-  // The line into its row of the field being built (line_draw.h). up / dn: comb its chroma with the line above /
-  // below (comb_line).
-  void draw_line(const LineInfo &l, bool up, bool dn) {
-    uint32_t *row = reinterpret_cast<uint32_t *>((cur_field == 0 ? fieldA : fieldB).data()) + static_cast<size_t>(l.k) * o.width;
-    const LevelPair lv = l.own.value_or(LevelPair{levels.tip, levels.blank});
-    drawer.draw(row, R, l, up, dn, DrawParams{levels.sign, lv.tip, lv.blank, T, filt.cdel()});
-  }
-
-  // The top of the picture with the luma comb. The first picture line of a field has blanking above it, not
-  // picture, and the luma comb works each line out against the line before. Against blanking it leaves half of
-  // the colour in the brightness as dots, and the adaptive comb, which sees a line that differs all the way
-  // along, fades the colour out as it does under any horizontal edge: the top rows of every frame would be grey.
-  // There is nothing above that line to keep rainbows off, so its picture is worked out again, the way the
-  // decoder does without the luma comb (PictureFilters::redo_without_comb). Only the picture's own stretch of
-  // that one line is replaced: levels, burst and every other line are as the comb left them.
-  // Which line that is depends on the camera and on where the field was found to start: the first drawn row
-  // (k = 0) or one of the next few, with blank rows above it. So it is looked for: the first of rows 0..kTopRows
-  // that has picture (it averages kTopPicture sync depths above blanking or more: the level from which the
-  // adaptive comb starts to see a difference) while every row above it, and the line before row 0, averages
-  // within kTopBlank sync depths of blanking. The second limit is the tighter one on purpose: black picture
-  // sits 7.5 IRE (0.19 sync depths) above blanking, and a row under black rows of picture is a line inside the
-  // picture, which keeps the comb's fade. (A camera that sends black at the blanking level cannot be told
-  // apart this way: under up to kTopRows black rows at the top of its picture, the first brighter row is taken
-  // for the top line and drawn as without the luma comb.) A field that begins with the standard's half line has
-  // it just above row 0 here: then row 0 has blanking above its left half only, and only that half is done (to
-  // the middle, where the half line's picture has begun and the comb is right again). A line further down that
-  // follows a dark line is not touched: there the fade is Play RX's trade.
-  static constexpr int kTopRows = 4;
-  static constexpr float kTopPicture = 0.25f, kTopBlank = 0.10f;
-  void top_line(double ls, int64_t k) {
-    if (k > kTopRows) return;
-    const double a0 = std_->window.start_us * 1e-6 * fs, aw = std_->window.width_us * 1e-6 * fs;
-    // no picture over the part [x0, x1) of the width of the line that starts at l?
-    const auto blanking = [&](double l, double x0, double x1, float limit = kTopBlank) {
-      float m;
-      return levels.mean(R, l + a0 + aw * x0, l + a0 + aw * x1, m) && (m - levels.blank) * inv_depth < limit;
-    };
-    if (blanking(ls, 0, 1, kTopPicture)) return;
-    for (int64_t up = 2; up <= k + 1; up++)  // the rows above the line before, and the line before row 0
-      if (!blanking(ls - static_cast<double>(up) * T, 0, 1)) return;
-    const bool whole = blanking(ls - T, 0, 1);
-    if (!whole && (k > 0 || !blanking(ls - T, 0, 0.4))) return;
-    filt.redo_without_comb(R, ls + a0, aw, fix_end(ls), whole);
-  }
-
-  // Sparkle repair (sparkle.h): the picture of the line that starts at ls patched in the rings, before it is
-  // drawn; true when it is still badly hit, which mend_rows is told once the row (k) is drawn.
-  bool patch_line(double ls) {
-    const double a0 = std_->window.start_us * 1e-6 * fs, aw = std_->window.width_us * 1e-6 * fs;
-    return spark.patch_line(R, ls + a0, aw, fix_end(ls), T, filt.luma_comb(), filt.colour_fades());
-  }
-
-  // How far the picture's fixes (top_line's redo, sparkle repair) may change the luma of the line that starts at
-  // ls: short of the next line's sync, by as much as SyncLevels stops reading that line's front porch ahead of
-  // its hsync. The window ends close to that hsync, and a patch that ramped onto its edge would tilt the reading.
-  double fix_end(double ls) const { return ls + T - SyncLevels::kFrontUs[1] * 1e-6 * fs; }
-  void mend_rows(int64_t k, bool hit) {
-    spark.mend_rows((cur_field == 0 ? fieldA : fieldB).data(), o.width, fields_seen, cur_field, k, hit);
-  }
-
-  // Row k of the field has been drawn, and sparkle repair has done what it can with it so far. With strips, the frame
-  // lines that are now final go out once there are a strip's worth of them. Final: sparkle repair may yet redraw
-  // this row and the two above it (a run of badly hit rows, mended once a good row comes below it: mend_rows), and
-  // with smooth lines the frame line below an upper field's row is made with the row after it too.
+  // Row k of the field has been drawn. With strips, the frame lines that are now final go out once there are a
+  // strip's worth of them. Final: with smooth lines the frame line below an upper field's row is made with the
+  // row after it too.
   void row_drawn(int64_t k) {
     // the newest sample it was drawn from is the newest taken: that far before the end of the block in hand
     row_t[k] = blk_t > 0 ? blk_t - static_cast<double>(blk_end - n) / fs : 0;
     if (!field_strips) return;
-    const int64_t fin = pic.repair ? k - 3 : k;
-    if (fin < 0) return;
-    const int y1 = static_cast<int>(pic.smooth_lines && cur_field == 1 ? 2 * fin + 1 : 2 * fin + 2);
+    const int y1 = static_cast<int>(pic.smooth_lines && cur_field == 1 ? 2 * k + 1 : 2 * k + 2);
     if (y1 - part_y >= 2 * kStripRows) put_part(y1);
   }
 
@@ -750,7 +679,10 @@ private:
     if (noise.line(s, line_start, fs, std_->fsc)) {
       const float depth = levels.blank - levels.tip;
       if (noise.round()) {
-        if (const float snr = noise.snr(depth); snr > 0) burst.sync_snr(snr);  // (colour goes by it)
+        if (const float snr = noise.snr(depth); snr > 0) {
+          burst.sync_snr(snr);  // (colour goes by it ...
+          sep.sync_snr(snr);    // ... and how much fine detail the whole-line separator keeps)
+        }
         snr_now = noise.snr(depth, SyncNoise::kEvery);
       }
       // (lines >= 128: the first 64 lines after an acquisition count as found before they are)
@@ -762,7 +694,7 @@ private:
     if (v.levels) levels.set(v.levels->tip, v.levels->blank);
     if (v.rephased) {  // the signal had moved, and the grid is on it again
       rephases++;
-      comb_epoch++;
+      stream_epoch++;
       rhythm.doubt();
       vert.reset();
     }
@@ -843,7 +775,7 @@ private:
     last_stray = edge;
     if (stray_run >= 6 && miss_run >= 4) {
       rephases++;
-      comb_epoch++;
+      stream_epoch++;
       if (faint()) rhythm.doubt();
       else rhythm.forget();
       // In the log every time, with how far the grid moved (the shorter way round), because that says why. A
@@ -875,7 +807,6 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _wr.assign(kHb - 1 + kTab, 0.f);
   _wi.assign(kHb - 1 + kTab, 0.f);
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
-  _clicks = new ClickDetector(_fs_out);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out);
   set_shift(shift_hz);
@@ -883,7 +814,6 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
 
 FrontEnd::~FrontEnd() {
   delete _chan;
-  delete _clicks;
   delete _dec;
 }
 
@@ -896,14 +826,14 @@ DecoderStats FrontEnd::stats() const {
   return s;
 }
 
-void FrontEnd::decode(const std::vector<float> &d, const std::vector<uint8_t> &bad, double t_end) {
-  _dec->push_block(d.data(), bad.size() == d.size() ? bad.data() : nullptr, d.size(), t_end);
+void FrontEnd::decode(const std::vector<float> &d, double t_end) {
+  _dec->push_block(d.data(), d.size(), t_end);
   if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
 }
 
 void FrontEnd::feed(const cf *xs, size_t n) {
-  demod(xs, n, _dbuf, _badbuf);
-  decode(_dbuf, _badbuf);
+  demod(xs, n, _dbuf);
+  decode(_dbuf);
 }
 
 }  // namespace kp

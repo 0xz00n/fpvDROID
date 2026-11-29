@@ -240,15 +240,11 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setOffsetTuning(JNIEnv *
   return g_radio && g_radio->set_offset_tuning(on);
 }
 
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass, jboolean luma_comb, jboolean adaptive,
-                                                             jboolean smooth, jboolean repair, jboolean colour_comb,
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass, jboolean comb, jboolean smooth,
                                                              jboolean strips) {
   PictureOpts p;
-  p.luma_comb = luma_comb;
-  p.adaptive_comb = adaptive;
+  p.comb = comb;
   p.smooth_lines = smooth;
-  p.repair = repair;
-  p.chroma_comb = colour_comb;
   p.strips = strips;
   if (g_radio) g_radio->set_picture(p);
   if (g_screen) g_screen->set_strips(p.strips);

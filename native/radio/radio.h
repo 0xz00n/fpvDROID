@@ -4,7 +4,7 @@
 //   test   - stream at a given rate and only count banks (USB/controller soak, no DSP)
 //   sweep  - the spectrum page: step across a span over and over for its spectrum alone (no sync check, no picture)
 // The Receiver's sink only copies banks into a queue (wifi-sdr rule); everything else runs on the DSP thread.
-// Two-antenna combining, off-centre tuning and the sparkle repair plumbing come from Play RX
+// Two-antenna combining and off-centre tuning come from Play RX
 // (github.com/scerstt/PlayRX, GPL-2.0), a Windows receiver built on kepyur.
 #pragma once
 #include <atomic>

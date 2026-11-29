@@ -8,13 +8,8 @@ namespace kp {
 
 using cf = std::complex<float>;
 
-bool BurstLock::line(const SampleRings &R, double ls, int64_t li, float depth, bool &pal_v) {
-  const double us = 1e-6 * _fs;
-  const int64_t i0 = static_cast<int64_t>(ls + 6.0 * us), i1 = static_cast<int64_t>(ls + 7.8 * us);
-  if (!R.has(i0, i1)) return false;
-  cf b{};
-  for (int64_t i = i0; i < i1; i++) b += R.chroma[i & R.mask];
-  b /= static_cast<float>(i1 - i0);
+bool BurstLock::line(const Burst &burst, int64_t li, float depth, bool &pal_v) {
+  const cf b = burst.mean;
   const float mag = std::abs(b);
   const double pred = _last_line < 0 ? std::arg(b) : _phase + _dphi * (li - _last_line);
   const Way now = way();
@@ -26,12 +21,7 @@ bool BurstLock::line(const SampleRings &R, double ls, int64_t li, float depth, b
     _zmag = _nvar = 0;
   }
   pal_v = false;
-  if (mean) {
-    // (how far the burst's samples lie from their mean: the colour path's noise, a sample)
-    float nv = 0;
-    for (int64_t i = i0; i < i1; i++) nv += std::norm(R.chroma[i & R.mask] - b);
-    return follow_mean(b, mag, nv / static_cast<float>(i1 - i0), pred, li);
-  }
+  if (mean) return follow_mean(b, mag, burst.noise, pred, li);
   double e = std::arg(b * std::polar(1.f, static_cast<float>(-pred)));
   if (_pal) {
     // The burst sits 45 degrees either side of the reference: at baseband a normal line's burst (135 deg
@@ -86,7 +76,6 @@ Calm BurstLock::calm() const {
 // A burst has been followed: e, its |phase error| against the reference as it was predicted.
 void BurstLock::note(int64_t li, float mag, float e) {
   _last_line = li;
-  _e = e;
   _mag += 0.05f * (mag - _mag);
   _err += 0.05f * (e - _err);
 }

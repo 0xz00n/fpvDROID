@@ -8,7 +8,6 @@
 #include <cstring>
 
 #include "channel_filter.h"
-#include "sparkle.h"
 #include "video.h"
 
 namespace kp {
@@ -46,15 +45,12 @@ inline float atan2_bf(float y, float x) {
 }
 }  // namespace
 
-void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out, std::vector<uint8_t> &bad) {
+void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   out.clear();
   // the channel filter as decode() last wanted it: its middle goes to 0 (the mixer), and comes back onto the
   // discriminator's output below
   if (_chan && _chan->retune()) tune(_shift + _chan->centre() * 1e6);
   const float centre = _chan ? _chan->centre() : 0.f;
-  const bool rep = _picture.load(std::memory_order_relaxed).repair;
-  _clicks->begin(rep);
-  bad.clear();
   const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
   constexpr int H = kHb - 1;
   const int pad = _chan ? ChannelFilter::kHistory : 0;  // room for its history, in front of each chunk's samples
@@ -132,11 +128,9 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out, std::vecto
       if (centre != 0)
         for (int j = 0; j < ny; j++) d[j] += centre;
     }
-    if (rep) _clicks->envelope(yr, yi, ny);
     xs += m;
     n -= m;
   }
-  if (rep) _clicks->mark(out, bad);
 }
 
 }  // namespace kp

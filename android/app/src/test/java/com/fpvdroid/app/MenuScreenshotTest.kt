@@ -187,9 +187,6 @@ class MenuScreenshotTest {
     fun picture() = shoot("picture", Tab.PICTURE, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
-    fun pictureNoComb() = shoot("picture_nocomb", Tab.PICTURE, live, 2400, 1080, { tuned(); lumaComb = false })
-
-    @Test @Config(qualifiers = PHONE)
     fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)

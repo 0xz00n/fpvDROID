@@ -456,14 +456,13 @@ static void queue_buffers_go_round() {
   const std::atomic<bool> stop{false};
   DemodBlock b = q.blank();
   b.d.reserve(5000);
-  b.bad.reserve(6000);
   q.push(std::move(b));
   DemodBlock got;
   CHECK(q.pop(got, 1, stop));
   q.recycle(std::move(got));
-  // the pair comes back together, with the room it had
+  // the buffer comes back, with the room it had
   const DemodBlock again = q.blank();
-  CHECK(again.d.capacity() >= 5000 && again.bad.capacity() >= 6000 && !again.fe && !again.gap);
+  CHECK(again.d.capacity() >= 5000 && !again.fe && !again.gap);
   CHECK(q.blank().d.capacity() == 0);
 }
 

@@ -9,15 +9,14 @@ DemodBlock DecodeQueue::blank() {
   DemodBlock b;
   std::lock_guard<std::mutex> l(_m);
   if (!_pool.empty()) {
-    b.d = std::move(_pool.back().d);
-    b.bad = std::move(_pool.back().bad);
+    b.d = std::move(_pool.back());
     _pool.pop_back();
   }
   return b;
 }
 
 void DecodeQueue::keep(DemodBlock &b) {
-  if (_pool.size() < kPool) _pool.push_back(Buffers{std::move(b.d), std::move(b.bad)});
+  if (_pool.size() < kPool) _pool.push_back(std::move(b.d));
 }
 
 void DecodeQueue::push(DemodBlock &&b) {
