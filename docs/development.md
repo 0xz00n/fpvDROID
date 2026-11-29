@@ -98,11 +98,11 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
   vertical offset that move both together.
-- **Picture** — comb filter (an NTSC picture's colour told from its brightness by one 3-line comb over whole
-  lines, `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; off, a 3 MHz
-  low-pass and a notch, for an eighth to a fifth less of the decoder's time on a phone) and smooth lines (no
-  stair steps, no shimmer). Both are on by default, and neither adds delay. Smooth lines works on every camera;
-  the comb filter only changes an NTSC picture. Two more are about the delay itself. **Max screen Hz**
+- **Picture** — comb filter (the picture's colour told from its brightness by one 3-line comb over whole lines,
+  `native/dsp/line_separator.h`: sharper, no rainbow fringes on text and fine detail; NTSC is combed with the
+  lines next to each line, PAL with the lines two away; off, a 3 MHz low-pass and a notch, for an eighth to a
+  fifth less of the decoder's time on a phone) and smooth lines (no stair steps, no shimmer). Both are on by
+  default, work on every camera, and neither adds delay. Two more are about the delay itself. **Max screen Hz**
   (on by default) holds the display in its fastest mode while the app is in front, with or without a picture
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a

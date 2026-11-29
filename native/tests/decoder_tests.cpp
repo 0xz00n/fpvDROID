@@ -7,7 +7,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <optional>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "decoder_tests.h"
@@ -71,31 +74,39 @@ static void a_step_in_the_line_timing() {
 // ---------------------------------------------------------------------------------------- strips
 
 // With strips on, the pictures are the same as without them, lines and times, and every field goes out in strips
-// that add up to it: whatever smooth lines and the comb filter (which draws each line a line late) do.
+// that add up to it: whatever smooth lines and the comb filter (which draws each line a line late, a PAL line two
+// lines late) do.
 static void strips_add_up_to_the_frames() {
-  const Signal s = moving_stripes(0.3);
-  for (int combo = 0; combo < 4; combo++) {
-    PictureOpts p;
-    p.smooth_lines = combo & 1;
-    p.comb = combo & 2;
-    const std::vector<Picture> plain = frames_of(s, p);
-    p.strips = true;
-    int per_frame = 0;
-    const std::vector<Picture> in_strips = frames_of(s, p, &per_frame);
-    CHECK(plain.size() >= 12 && plain.size() == in_strips.size());
-    bool same = plain.size() == in_strips.size(), same_times = same;
-    for (size_t i = 0; same && i < plain.size(); i++) {
-      same = plain[i].px == in_strips[i].px;
-      const LineTimes &a = plain[i].times, &b = in_strips[i].times;
-      same_times &= a.t_first == b.t_first && a.t_last == b.t_last;
+  // (each signal ends in the middle of a field: in strips a field is done with its last line, whole when the next
+  // one begins, so at a field's end the strips would be a picture ahead)
+  for (const auto &[tv, seconds] : {std::pair{&kNtscTv, 0.3}, std::pair{&kPalTv, 0.31}}) {
+    const Signal s = moving_stripes(seconds, *tv);
+    // a field's lines, kStripRows to a strip (a strip may wait a line for smooth lines): 8 for NTSC's 242, 9 for
+    // PAL's 288
+    const int strips = (tv->std.window.lines + kStripRows - 1) / kStripRows;
+    for (int combo = 0; combo < 4; combo++) {
+      PictureOpts p;
+      p.smooth_lines = combo & 1;
+      p.comb = combo & 2;
+      const std::vector<Picture> plain = frames_of(s, p);
+      p.strips = true;
+      int per_frame = 0;
+      const std::vector<Picture> in_strips = frames_of(s, p, &per_frame);
+      CHECK(plain.size() >= tv->fields(seconds - kLockS) && plain.size() == in_strips.size());
+      bool same = plain.size() == in_strips.size(), same_times = same;
+      for (size_t i = 0; same && i < plain.size(); i++) {
+        same = plain[i].px == in_strips[i].px;
+        const LineTimes &a = plain[i].times, &b = in_strips[i].times;
+        same_times &= a.t_first == b.t_first && a.t_last == b.t_last;
+      }
+      CHECK(same);
+      CHECK(same_times);
+      const bool count_ok = per_frame >= strips - 1 && per_frame <= strips + 1;
+      CHECK(count_ok);
+      if (shown(same && count_ok))
+        std::fprintf(stderr, "  %s, smooth %d comb %d: %zu / %zu frames, %d strips a frame\n", tv->std.name,
+                     p.smooth_lines, p.comb, plain.size(), in_strips.size(), per_frame);
     }
-    CHECK(same);
-    CHECK(same_times);
-    // NTSC: 242 field lines, 32 to a strip (a strip may wait a line for smooth lines)
-    CHECK(per_frame >= 7 && per_frame <= 9);
-    if (!same || per_frame < 7 || per_frame > 9)
-      std::fprintf(stderr, "  smooth %d comb %d: %zu / %zu frames, %d strips a frame\n", p.smooth_lines, p.comb,
-                   plain.size(), in_strips.size(), per_frame);
   }
 }
 
@@ -387,7 +398,7 @@ static Signal without_vertical_sync(Signal s, const std::function<int(int64_t)> 
 // a decoder without the flywheel draws). Without the flywheel the fields with no vertical sync are not drawn.
 static void fields_coast_through_a_missing_vertical_sync() {
   for (const int per_field : {525, 524}) {
-    const Signal s = moving_stripes(1.0, per_field);
+    const Signal s = moving_stripes(1.0, kNtscTv.fields_of(per_field));
     const int from = per_field == 525 ? 8 : 20;  // once the rhythm is had
     const auto two_of_three = [](int64_t f0) { return [f0](int64_t f) { return f >= f0 && f % 3 != 0 ? 6 : 0; }; };
     const Signal hit = without_vertical_sync(s, two_of_three(from), per_field);
@@ -542,35 +553,40 @@ static void smooth_lines_stay_between_their_neighbours() {
 
 // The clean signal in colour, every line alike: a burst on the back porch, and across the picture what paint(us)
 // gives for the place us microseconds after the hsync's edge: brightness (MHz), and U and V on the subcarrier (MHz
-// each way), against the burst as NTSC has them.
+// each way), against the burst. NTSC's subcarrier makes 227.5 cycles a line, PAL's 283.75, with V the other way
+// round on every second line and the burst 45 degrees either side of the reference to say which.
 struct Yuv {
   double y, u, v;
 };
-static Signal colour_video(double seconds, const std::function<Yuv(double)> &paint) {
-  constexpr double kSub = 2 * M_PI * 3.579545e6 / kFs;  // the subcarrier, rad a sample: 227.5 cycles a line
-  return video(seconds, on_the_grid, [&](Signal &s, int64_t, double start) {
+static Signal colour_video(const Tv &tv, double seconds, const std::function<Yuv(double)> &paint) {
+  const double sub = 2 * M_PI * tv.sub_hz / kFs;  // the subcarrier, rad a sample
+  return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
     const auto at = [&](double us) {
       return std::min(static_cast<int64_t>(s.d.size()), static_cast<int64_t>(std::llround(start + us * kUs)));
     };
     const double burst = 0.5 * (kBlank - kTip);  // half the sync depth each way
-    for (int64_t i = at(5.3); i < at(7.8); i++) s.d[i] += static_cast<float>(burst * std::cos(kSub * i));
-    for (int64_t i = at(9.4); i < at(62.0); i++) {
+    const double sw = tv.v_switch && line % 2 ? -1 : 1;  // V's sign on this line
+    const double swing = tv.v_switch ? sw * M_PI / 4 : 0;
+    for (int64_t i = at(tv.burst0); i < at(tv.burst1); i++)
+      s.d[i] += static_cast<float>(burst * std::cos(sub * i - swing));
+    for (int64_t i = at(tv.pic0); i < at(tv.pic1); i++) {
       const Yuv c = paint((static_cast<double>(i) - start) / kUs);
-      s.d[i] = static_cast<float>(c.y - c.u * std::cos(kSub * i) + c.v * std::sin(kSub * i));
+      s.d[i] = static_cast<float>(c.y - c.u * std::cos(sub * i) + sw * c.v * std::sin(sub * i));
     }
-  });
+  }, tv);
 }
 
-// A stretch of a picture, from the place `from` to the place `to` microseconds after the hsync's edge, rows 100 to
-// 380: its mean red, green and blue; how far its green ripples along the rows (rms about each row's mean); and how
-// far its pixels are from grey (the mean of each one's red or blue against its green, whichever is further).
+// A stretch of a picture (of the standard std), from the place `from` to the place `to` microseconds after the
+// hsync's edge, rows 100 to 380: its mean red, green and blue; how far its green ripples along the rows (rms about
+// each row's mean); and how far its pixels are from grey (the mean of each one's red or blue against its green,
+// whichever is further).
 struct Stretch {
   double r = 0, g = 0, b = 0, ripple = 0, tint = 0;
 };
-static Stretch stretch(const Picture &p, double from, double to) {
+static Stretch stretch(const Picture &p, double from, double to, const VideoStd &std) {
   constexpr int kWidth = 720, kRow0 = 100, kRow1 = 380;
-  const auto px = [](double us) {
-    return static_cast<int>(std::lround((us - kNtsc.window.start_us) / kNtsc.window.width_us * kWidth));
+  const auto px = [&](double us) {
+    return static_cast<int>(std::lround((us - std.window.start_us) / std.window.width_us * kWidth));
   };
   const int x0 = px(from), x1 = px(to);
   const double across = x1 - x0, n = across * (kRow1 - kRow0);
@@ -595,43 +611,50 @@ static Stretch stretch(const Picture &p, double from, double to) {
 constexpr PictureOpts kComb{.comb = true};
 
 // Stripes as fine as the subcarrier, the same on every line, are brightness: colour is the other way round on the
-// next line. The notch chain cannot tell (it takes them out of the brightness and draws them as colour); the comb
-// filter, with the lines above and below to go by, keeps them as the grey stripes they are.
+// next line (PAL: on the next but one). The notch chain cannot tell (it takes them out of the brightness and draws
+// them as colour); the comb filter, with the lines above and below to go by (PAL: two above and two below), keeps
+// them as the grey stripes they are. (The decoder finds which standard it is by itself.)
 static void stripes_at_the_subcarrier_stay_brightness() {
-  const Signal s = colour_video(0.2, [](double us) {
-    return Yuv{1.5 + (us > 20 && us < 50 ? 0.8 * std::sin(2 * M_PI * 3.579545 * us) : 0.0), 0, 0};
-  });
-  const Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
-  CHECK(comb.st.colour && notch.st.colour);
-  CHECK(comb.pics.size() >= 6 && comb.pics.size() == notch.pics.size());
-  if (comb.pics.empty() || notch.pics.empty()) return;
-  const Stretch c = stretch(comb.pics.back(), 24, 46), n = stretch(notch.pics.back(), 24, 46);
-  // (0.8 MHz each way is 41 of 255 levels: a ripple of 29 when all of it is drawn)
-  const bool ok = c.ripple > 24 && c.tint < 3 && n.ripple < 6 && n.tint > 20;
-  CHECK(ok);
-  if (shown(ok))
-    std::fprintf(stderr, "  stripes at the subcarrier: with the comb filter ripple %.1f, from grey %.1f; with the notch "
-                 "chain %.1f, %.1f\n", c.ripple, c.tint, n.ripple, n.tint);
+  for (const Tv *tv : kBothTv) {
+    const Signal s = colour_video(*tv, 0.2, [&](double us) {
+      return Yuv{1.5 + (us > 20 && us < 50 ? 0.8 * std::sin(2 * M_PI * tv->sub_hz * 1e-6 * us) : 0.0), 0, 0};
+    });
+    const Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
+    CHECK(std::string_view(comb.st.std_name) == tv->std.name && comb.st.acquisitions == 1 && comb.st.losses == 0);
+    CHECK(comb.st.colour && notch.st.colour);
+    CHECK(comb.pics.size() >= tv->fields(0.2 - kLockS) && comb.pics.size() == notch.pics.size());
+    if (comb.pics.empty() || notch.pics.empty()) continue;
+    const Stretch c = stretch(comb.pics.back(), 24, 46, tv->std), n = stretch(notch.pics.back(), 24, 46, tv->std);
+    // (0.8 MHz each way is 41 of 255 levels: a ripple of 29 when all of it is drawn)
+    const bool ok = c.ripple > 24 && c.tint < 3 && n.ripple < 6 && n.tint > 20;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %s, stripes at the subcarrier: with the comb filter ripple %.1f, from grey %.1f; with the "
+                   "notch chain %.1f, %.1f\n", tv->std.name, c.ripple, c.tint, n.ripple, n.tint);
+  }
 }
 
 // Five bars of flat colour, the last one white, on every line.
 constexpr Yuv kBars[] = {{3.0, 0.5, 0}, {2.0, 0, 0.5}, {2.5, -0.4, -0.4}, {1.0, 0.3, -0.3}, {3.5, 0, 0}};
 constexpr double kBarUs = 10, kBar0 = 10;  // each this wide, the first from here, microseconds after the hsync's edge
-static const Signal &bars() {
-  static const Signal s = colour_video(0.4, [](double us) {
-    const int bar = static_cast<int>((us - kBar0) / kBarUs);
-    return us >= kBar0 && bar < 5 ? kBars[bar] : Yuv{0.4, 0, 0};
-  });
-  return s;
-}
-// ... as the comb filter draws them, and as the notch chain does
-static const Watched &bars_comb() {
-  static const Watched w = watched(bars(), kComb);
-  return w;
-}
-static const Watched &bars_notch() {
-  static const Watched w = watched(bars(), PictureOpts{});
-  return w;
+// ... 0.4 s of them in a standard, and what a decoder makes of that with the comb filter and with the notch chain
+// (made once for each standard)
+struct Bars {
+  Signal s;
+  Watched comb, notch;
+};
+static const Bars &bars(const Tv &tv) {
+  static std::map<const Tv *, Bars> made;
+  auto at = made.find(&tv);
+  if (at == made.end()) {
+    Signal s = colour_video(tv, 0.4, [](double us) {
+      const int bar = static_cast<int>((us - kBar0) / kBarUs);
+      return us >= kBar0 && bar < 5 ? kBars[bar] : Yuv{0.4, 0, 0};
+    });
+    Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
+    at = made.emplace(&tv, Bars{std::move(s), std::move(comb), std::move(notch)}).first;
+  }
+  return at->second;
 }
 
 // Flat colours come out at the colours that were sent, flat, with the comb filter and without: the comb is another
@@ -639,25 +662,26 @@ static const Watched &bars_notch() {
 // against the burst, which is 0.215 of black to white.)
 static void flat_colours_come_out_as_sent() {
   const double depth = kBlank - kTip, white = 2.5 * depth, burst = 0.5 * depth;
-  for (const bool on : {true, false}) {
-    const Watched &w = on ? bars_comb() : bars_notch();
-    CHECK(w.st.colour);
-    if (w.pics.empty()) continue;
-    for (int bar = 0; bar < 5; bar++) {
-      // (the middle of the bar, clear of its edges)
-      const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
-      const Stretch m = stretch(w.pics.back(), from, to);
-      const Yuv &sent = kBars[bar];
-      const double y = (sent.y - kBlank) / white, u = 0.215 * sent.u / burst, v = 0.215 * sent.v / burst;
-      const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
-      const double off = std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)});
-      const bool ok = off < 2 && m.ripple < 2;
-      CHECK(ok);
-      if (shown(ok))
-        std::fprintf(stderr, "  bar %d, comb filter %s: drawn %.0f %.0f %.0f (ripple %.1f), sent %.0f %.0f %.0f: off by "
-                     "%.1f\n", bar, on ? "on" : "off", m.r, m.g, m.b, m.ripple, r, g, b, off);
+  for (const Tv *tv : kBothTv)
+    for (const bool on : {true, false}) {
+      const Watched &w = on ? bars(*tv).comb : bars(*tv).notch;
+      CHECK(w.st.colour && w.st.losses == 0);
+      if (w.pics.empty()) continue;
+      for (int bar = 0; bar < 5; bar++) {
+        // (the middle of the bar, clear of its edges)
+        const double from = kBar0 + kBarUs * bar + 3, to = from + 4;
+        const Stretch m = stretch(w.pics.back(), from, to, tv->std);
+        const Yuv &sent = kBars[bar];
+        const double y = (sent.y - kBlank) / white, u = 0.215 * sent.u / burst, v = 0.215 * sent.v / burst;
+        const double r = 255 * (y + 1.140 * v), g = 255 * (y - 0.395 * u - 0.581 * v), b = 255 * (y + 2.032 * u);
+        const double off = std::max({std::fabs(m.r - r), std::fabs(m.g - g), std::fabs(m.b - b)});
+        const bool ok = off < 2 && m.ripple < 2;
+        CHECK(ok);
+        if (shown(ok))
+          std::fprintf(stderr, "  %s bar %d, comb filter %s: drawn %.0f %.0f %.0f (ripple %.1f), sent %.0f %.0f %.0f: "
+                       "off by %.1f\n", tv->std.name, bar, on ? "on" : "off", m.r, m.g, m.b, m.ripple, r, g, b, off);
+      }
     }
-  }
 }
 
 // The comb filter switched on and off again while the decoder runs: the lock is kept, no picture is lost, the
@@ -665,7 +689,7 @@ static void flat_colours_come_out_as_sent() {
 // they are what a decoder makes that had the switch that way all along.
 static void the_comb_comes_and_goes_while_decoding() {
   constexpr double kOn = 0.15, kOff = 0.28, kSettled = 2 / 59.94;  // seconds
-  const Signal &s = bars();
+  const Signal &s = bars(kNtscTv).s;
   std::vector<Picture> got;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
     const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
@@ -676,7 +700,7 @@ static void the_comb_comes_and_goes_while_decoding() {
     fe.set_picture(t >= kOn && t < kOff ? kComb : PictureOpts{});
   });
   const DecoderStats st = fe.stats();
-  const std::vector<Picture> &comb = bars_comb().pics, &notch = bars_notch().pics;
+  const std::vector<Picture> &comb = bars(kNtscTv).comb.pics, &notch = bars(kNtscTv).notch.pics;
   CHECK(st.acquisitions == 1 && st.losses == 0 && st.colour);
   CHECK(got.size() >= 16 && got.size() == comb.size() && got.size() == notch.size());
   if (got.size() != comb.size() || got.size() != notch.size()) return;

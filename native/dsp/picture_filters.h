@@ -1,6 +1,6 @@
 // fpvDROID decoder: the notch chain, the luma and colour paths behind the pulse tracking for a line that is not
-// combed (PAL, and NTSC with the comb filter off; with it on the whole-line separator makes each line's brightness
-// and colour itself: line_separator.h). Every sample of discriminator output (MHz) goes through it into the sample
+// combed (the comb filter off; with it on the whole-line separator makes each line's brightness and colour itself:
+// line_separator.h). Every sample of discriminator output (MHz) goes through it into the sample
 // rings: brightness through a 3 MHz low-pass (two sections) and a notch at the subcarrier (rings ~4 px after every
 // edge); colour mixed down by a free-running oscillator at the nominal subcarrier, whose phase belongs to the
 // absolute sample index (burst and picture share it), then a 4th-order Butterworth low-pass at 1.2 MHz (U/V

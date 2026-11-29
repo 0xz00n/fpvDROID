@@ -103,13 +103,13 @@ struct DecoderOpts {
 // GPL-2.0), where it was tuned on RTL8812BU adapters.
 // One byte, so that a set is stored and read whole (std::atomic<PictureOpts>).
 struct PictureOpts {
-  // Comb filter (NTSC): how colour is kept out of the picture's brightness.
+  // Comb filter: how colour is kept out of the picture's brightness.
   //  on:  the whole-line separator (line_separator.h): one 3-line comb for brightness and colour. The fine
-  //       detail is kept, with no rainbow fringes on it or on OSD text. Each line is drawn one line late.
+  //       detail is kept, with no rainbow fringes on it or on OSD text. Each line is drawn one line late
+  //       (NTSC: combed with the lines next to it) or two (PAL: with the lines two away).
   //  off: a 3 MHz low-pass and a notch at the subcarrier (picture_filters.h, line_draw.h): softer, with
   //       fringes, for less of the decoder's time (on a Pixel 8 Pro an eighth less on a clean signal, a
-  //       fifth less on a weak one). A PAL line, whose colour repeats over two lines and not one, always
-  //       goes this way.
+  //       fifth less on a weak one).
   bool comb : 1 = false;
   // Smooth lines (DecoderOpts::fields). A field is every other line of the picture; shown with each line twice
   // it has stair-stepped edges, and the two fields sit half a line apart, so the picture shimmers up and down.

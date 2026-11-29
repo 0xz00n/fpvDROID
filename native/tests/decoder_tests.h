@@ -45,11 +45,37 @@ struct Noise {
 };
 
 // ---------------------------------------------------------------------------------------- the signal
-// A grey NTSC picture as the decoder gets it: discriminator output in MHz at 20 MS/s, sync at the low end.
-// Interlaced, with the vertical interval's equalising and broad pulses; no colour, no noise.
+// A grey picture as the decoder gets it: discriminator output in MHz at 20 MS/s, sync at the low end. Interlaced,
+// with the vertical interval's equalising and broad pulses; no colour, no noise. NTSC, unless PAL is asked for (Tv).
 constexpr double kFs = 20e6, kUs = kFs * 1e-6, kT = 63.5556 * kUs;  // samples
 constexpr float kTip = -2.f, kBlank = 0.f, kGrey = 1.5f;
 constexpr int kHalfLinesPerField = 525;
+
+// A standard as the signals here are made to it (microseconds: after the hsync's edge).
+struct Tv {
+  const VideoStd &std;    // the decoder's name for it, and its picture window
+  double line_us;
+  int per_field;          // half lines in a field (odd: interlaced, each field half a line off the one before)
+  int eq, broad;          // the vertical interval's half lines: equalising pulses, broad ones, equalising ones again
+  double pic0, pic1;      // the picture on a line
+  double sub_hz;          // colour: the subcarrier ...
+  double burst0, burst1;  // ... its burst on the back porch ...
+  bool v_switch;          // ... and PAL's way with it: V the other way round on every second line, and the burst 45
+                          // degrees either side of the reference to say which
+  // ... with so many half lines in a field (an even number: fields that are all alike)
+  constexpr Tv fields_of(int half_lines) const {
+    Tv t = *this;
+    t.per_field = half_lines;
+    return t;
+  }
+  // How many fields so many seconds of it hold.
+  constexpr double fields(double seconds) const { return seconds * 1e6 / (line_us * per_field / 2); }
+};
+inline constexpr Tv kNtscTv{kNtsc, 63.5556, kHalfLinesPerField, 6, 6, 9.4, 62.0, 3.579545e6, 5.3, 7.8, false};
+inline constexpr Tv kPalTv{kPal, 64.0, 625, 5, 5, 10.5, 62.5, 4433618.75, 5.6, 7.85, true};
+inline constexpr const Tv *kBothTv[] = {&kNtscTv, &kPalTv};
+// A decoder takes about this long to lock on, in seconds: a signal has a picture for every field after that.
+constexpr double kLockS = 0.1;
 
 struct Signal {
   std::vector<float> d;
@@ -64,22 +90,22 @@ struct Signal {
 // seconds of it. late(line): how many samples after its place on the grid that line (counted from the start)
 // begins, for a transmitter whose line timing steps. damage(signal, line, start): called for every picture line
 // once the signal is complete, with the sample its hsync begins at.
-// per_field: half lines in a field (525: interlaced, each field half a line off the one before; 524: all alike).
 inline Signal video(double seconds, const std::function<double(int64_t)> &late,
-                    const std::function<void(Signal &, int64_t, double)> &damage, int per_field = kHalfLinesPerField) {
+                    const std::function<void(Signal &, int64_t, double)> &damage, const Tv &tv = kNtscTv) {
+  const double T = tv.line_us * kUs;  // samples
   Signal s;
   s.d.assign(static_cast<size_t>(seconds * kFs), kBlank);
-  const int64_t half_lines = static_cast<int64_t>(s.d.size() / (kT / 2)) + 2;
-  const auto at = [&](int64_t g) { return g * (kT / 2) + late(g / 2); };
-  const auto vertical = [per_field](int64_t g) { return g % per_field < 18; };
+  const int64_t half_lines = static_cast<int64_t>(s.d.size() / (T / 2)) + 2;
+  const auto at = [&](int64_t g) { return g * (T / 2) + late(g / 2); };
+  const auto vertical = [&](int64_t g) { return g % tv.per_field < 2 * tv.eq + tv.broad; };
   for (int64_t g = 0; g < half_lines; g += 2)  // the picture of every line
-    s.put(at(g) + 9.4 * kUs, at(g) + 62.0 * kUs, kGrey);
+    s.put(at(g) + tv.pic0 * kUs, at(g) + tv.pic1 * kUs, kGrey);
   for (int64_t g = 0; g < half_lines; g++) {  // the pulses
     const double t = at(g);
     if (vertical(g)) {
-      const int in = static_cast<int>(g % per_field);
-      s.put(t, t + kT / 2, kBlank);
-      s.put(t, t + (in >= 6 && in < 12 ? kT / 2 - 4.7 * kUs : 2.3 * kUs), kTip);
+      const int in = static_cast<int>(g % tv.per_field);
+      s.put(t, t + T / 2, kBlank);
+      s.put(t, t + (in >= tv.eq && in < tv.eq + tv.broad ? T / 2 - 4.7 * kUs : 2.3 * kUs), kTip);
     } else if (g % 2 == 0) {
       s.put(t, t + 4.7 * kUs, kTip);
     }
@@ -119,13 +145,13 @@ inline const DecoderStats &clean() {
 
 // A picture that differs from line to line, across each line, and from one field to the next (diagonal stripes
 // moving down), so that a line out of place or a frame's line from the wrong field shows.
-inline Signal moving_stripes(double seconds, int per_field = kHalfLinesPerField) {
-  return video(seconds, on_the_grid, [](Signal &s, int64_t line, double start) {
-    for (double us = 9.4; us < 62.0; us += 0.05) {
+inline Signal moving_stripes(double seconds, const Tv &tv = kNtscTv) {
+  return video(seconds, on_the_grid, [&](Signal &s, int64_t line, double start) {
+    for (double us = tv.pic0; us < tv.pic1; us += 0.05) {
       const double ph = us * 0.9 + static_cast<double>(line) * 0.71;
       s.put(start + us * kUs, start + (us + 0.05) * kUs, static_cast<float>(0.3 + 4.0 * (0.5 + 0.5 * std::sin(ph))));
     }
-  }, per_field);
+  }, tv);
 }
 
 // ---------------------------------------------------------------------------------------- its pictures

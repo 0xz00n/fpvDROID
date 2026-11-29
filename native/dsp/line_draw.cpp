@@ -115,7 +115,7 @@ void LineDrawer::draw_colour(uint32_t *row, const SampleRings &R, double base, f
   }
 }
 
-// A noisy signal's colour (LineInfo::calm). Its coloured snow is as fine as the chroma filter lets it be, a
+// A noisy signal's colour (LineColour::calm). Its coloured snow is as fine as the chroma filter lets it be, a
 // megahertz and more across, and another on every line; the picture's colours change slowly both ways. So U and V
 // are taken at every kCalmStep-th pixel only (a cell: far finer than the smoothing), each cell's are the mean over
 // calm.cells cells either side, and of that only the share calm.share is this line's: the rest is what the lines
@@ -177,8 +177,9 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   const float yscale = 1.f / (white - p.blank);
   // chroma -> U/V in luma units: the burst is 0.15/0.7 (PAL; NTSC 20/92.5) of black-to-white, and demodulated
   // chroma comes out as -(U + jV)/2 against a burst of +1/2 (see fpv_sim.py's composite())
-  const float k_uv = 0.215f / std::max(l.mag, 1e-6f);
-  const std::complex<float> rot = std::polar(1.f, static_cast<float>(-l.phase));
+  const LineColour &c = l.colour;
+  const float k_uv = 0.215f / std::max(c.size, 1e-6f);
+  const std::complex<float> rot = std::polar(1.f, static_cast<float>(-c.phase));
   // [x0, x1): the pixels whose samples are in the rings (a pixel's first sample only grows with x). The others,
   // a run at either end of the line, are black.
   const double base = l.ls + _a0;
@@ -186,14 +187,14 @@ void LineDrawer::draw(uint32_t *row, const SampleRings &R, const LineInfo &l, co
   int x0 = 0, x1 = _w;
   while (x0 < _w && !R.kept(first(x0), 8)) row[x0++] = 0xff000000u;
   while (x1 > x0 && !R.written(first(x1 - 1) + 8)) row[--x1] = 0xff000000u;
-  if (l.col && l.calm.share > 0) {
+  if (c.on && c.calm.share > 0) {
     // (the first such line of a field, or after others, has no lines above it to go by)
     const bool next = l.field == _calm_field && l.k == _calm_k + 1;
     _calm_field = l.field;
     _calm_k = l.k;
-    draw_colour_calm(row, R, base, yscale, rot, k_uv, {next ? l.calm.share : 1.f, l.calm.cells}, x0, x1, p);
-  } else if (l.col) {
-    draw_colour(row, R, base, yscale, rot, k_uv, l.pal_v, x0, x1, p);
+    draw_colour_calm(row, R, base, yscale, rot, k_uv, {next ? c.calm.share : 1.f, c.calm.cells}, x0, x1, p);
+  } else if (c.on) {
+    draw_colour(row, R, base, yscale, rot, k_uv, c.v_switched, x0, x1, p);
   } else {
     draw_grey(row, R, base, yscale, x0, x1, p);
   }

@@ -33,7 +33,7 @@ namespace kp {
 // (sync_levels.h); for a weak signal the fold of the lines that holds the grid (line_hold.h), its vertical sync
 // (vert_sync.h) and how noisy its sync is (sync_noise.h); where a field begins when its vertical sync is not found
 // (field_rhythm.h); the luma and colour paths behind the pulse tracking into the sample rings (picture_filters.h,
-// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row (line_draw.h; NTSC with the comb
+// rings.h), and as each line ends, its burst (burst_lock.h), the line into a row (line_draw.h; with the comb
 // filter: the whole-line separator in place of those paths, line_separator.h) and, as each field ends, the frame
 // (deinterlace.h); with strips (PictureOpts::strips), the frame a strip at a time as the rows come in.
 class Decoder {
@@ -45,6 +45,7 @@ public:
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
+    refresh_switches();
   }
 
   DecoderStats stats() const {
@@ -147,9 +148,9 @@ private:
   uint64_t od_at = UINT64_MAX;
   SampleRings R;  // what the filters below have made of the samples so far (R.n <= n: filter_to)
   LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
-  // NTSC with the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the
-  // notch chain and LineDrawer, off the discriminator's output as it is. It draws each line one line late, once
-  // the line below is in, combed with both neighbours.
+  // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
+  // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
+  // with are in: one line late (NTSC, with the lines above and below it) or two (PAL, with the lines two away).
   LineSeparator sep;
   bool comb = false;          // the lines go through it (refresh_switches)
   uint64_t stream_epoch = 0;  // bumped where the sample stream may have jumped: lines across it don't comb
@@ -347,22 +348,19 @@ private:
     part_y = 0;
     filt.set_std(s);
     sep.set_std(s);
-    refresh_switches();
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
   }
 
-  // The picture switches as they now stand, for the line that begins. PAL's colour repeats over two lines, not
-  // one: it keeps the notch chain whatever the comb filter's switch says.
+  // The picture switches as they now stand, for the line that begins.
   void refresh_switches() {
     pic = picture.load(std::memory_order_relaxed);
-    const bool want = pic.comb && std_ != &kPal;
-    if (comb == want) return;
+    if (comb == pic.comb) return;
     // The whole-line separator comes on or goes off. The rings hold another kind of sample from here on
-    // (filter_to), which no line across the change may be drawn from; and the line the separator was holding back
-    // (it draws each a line late) is not drawn: its row keeps what the frame before had.
-    comb = want;
+    // (filter_to), which no line across the change may be drawn from; and the lines the separator was holding back
+    // (it draws each a line or two late) are not drawn: their rows keep what the frame before had.
+    comb = pic.comb;
     stream_epoch++;
     sep.forget();
   }
@@ -501,37 +499,35 @@ private:
 
   // ... through the notch chain: its burst out of the colour ring, and the line into its row (line_draw.h).
   void notch_line(LineInfo &l, bool locked) {
-    colour(l, filt.burst(R, l.ls), locked);
+    l.colour = colour(filt.burst(R, l.ls), locked);
     const LevelPair lv = drawn_against(l);
     drawer.draw(field_row(l.k), R, l, DrawParams{levels.sign, lv.tip, lv.blank, filt.cdel()});
     row_drawn(l.k);
   }
 
   // ... through the whole-line separator (line_separator.h): the line onto the pixel grid, and its burst from
-  // there. Then the line before it is drawn, now that this one, the line below it, is in. (picture: the line is one
-  // of the picture's. The separator is told of the others too: the line after the picture's last brings that one's
-  // row.)
-  void comb_line(LineInfo &l, bool picture, bool locked) {
+  // there. Then the line it is combed with above it is drawn (the line before it, NTSC; two before it, PAL), now
+  // that this one is in. (picture: the line is one of the picture's. The separator is told of the others too: the
+  // lines after the picture's last bring its last rows.)
+  void comb_line(const LineInfo &l, bool picture, bool locked) {
     const LineSeparator::Place at{l.field, l.k, stream_epoch};
-    if (picture) {
-      colour(l, sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked);
-      sep.refer(l.phase, l.mag, l.col, l.calm);
-    } else {
-      sep.pass(at);
-    }
-    const int64_t above = l.k - 1;
+    if (picture) sep.refer(colour(sep.take(R, l.ls, at, levels.sign, drawn_against(l)), locked));
+    else sep.pass(at);
+    const int64_t above = l.k - sep.lag();
     if (in_picture(above) && sep.draw(field_row(above))) row_drawn(above);
   }
 
   // What the burst lock makes of a line's burst (b; none: it was not there to measure): whether the line is in
   // colour, and the reference its colour is drawn against.
-  void colour(LineInfo &l, const std::optional<Burst> &b, bool locked) {
+  LineColour colour(const std::optional<Burst> &b, bool locked) {
     // (in colour: a line whose hsync was found, or one the hold has the start of, for a noisy signal's colour)
     const bool wanted = o.colour && (locked || (hold.holding() && burst.averaging()));
-    l.col = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, l.pal_v);
-    l.phase = burst.phase();
-    l.mag = burst.size();
-    l.calm = l.col ? burst.calm() : Calm{};
+    LineColour c;
+    c.on = wanted && b && burst.line(*b, line_idx, levels.blank - levels.tip, c.v_switched);
+    c.phase = burst.phase();
+    c.size = burst.size();
+    if (c.on) c.calm = burst.calm();
+    return c;
   }
 
   // The levels a line is drawn against: its own, where its sync was at other levels than the kept ones.

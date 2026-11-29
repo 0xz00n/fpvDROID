@@ -1,6 +1,6 @@
-// fpvDROID decoder: a colour separator that works on whole lines: how an NTSC line becomes a row of pixels with
-// the comb filter on (PictureOpts::comb). (With it off, and a PAL line always, whose colour repeats over two
-// lines and not one: the notch chain of picture_filters.h, a sample at a time, and LineDrawer.)
+// fpvDROID decoder: a colour separator that works on whole lines: how a line becomes a row of pixels with the comb
+// filter on (PictureOpts::comb). (With it off: the notch chain of picture_filters.h, a sample at a time, and
+// LineDrawer.)
 //
 // Each picture line is taken off the discriminator's output onto the pixel grid (the picture's `width` pixels and
 // a margin either side that holds the burst), at its own start, so that a pixel of neighbouring lines is the same
@@ -8,7 +8,7 @@
 // several samples to an instruction):
 //  - the line against the subcarrier and low-passed: colour at baseband, with whatever brightness detail lies in
 //    the colour band. Turned onto the burst's reference (burst_lock.h), neighbouring lines' colour agrees, and that
-//    brightness detail has opposite signs on them (the subcarrier makes 227.5 cycles a line);
+//    brightness detail has opposite signs on them (NTSC: the subcarrier makes 227.5 cycles a line);
 //  - a 3-line comb there: the line with the line above, the line below or both, each as far as its brightness below
 //    the colour band matches this line's, and of the two more of the one whose colour band is this line's (the same
 //    way round or the other) than of one whose is neither. Where neither matches, the colour drawn is faded (what
@@ -19,8 +19,13 @@
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
 //    line's, the rest what the lines above it in the field had there.
-// One comb for brightness and colour. It keeps the lines it works with: a line is drawn one line late, once the line
-// below it is in.
+// PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
+// detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
+// above and two below (lag). A line whose V is switched has its colour band mirrored back first, so that every
+// line's colour agrees; and the colour drawn is the mean of the line's and the line above's, as the notch chain
+// draws it (an error of hue turns the two opposite ways).
+// One comb for brightness and colour. It keeps the lines it works with: a line is drawn once the line it is combed
+// with below it is in, one line late (NTSC) or two (PAL).
 #pragma once
 #include <cstdint>
 #include <optional>
@@ -36,7 +41,7 @@ namespace kp {
 class LineSeparator {
 public:
   // Where a line is: its field, its row in the field's picture, and which stretch of unbroken stream it is in.
-  // Two lines are combed with each other when they are next to each other in one field, with no jump of the stream
+  // Two lines are combed with each other when they are lag() rows apart in one field, with no jump of the stream
   // between them.
   struct Place {
     int field = -1;
@@ -51,19 +56,22 @@ public:
   void sync_snr(float snr) { set_luma_mhz(roll_off(snr)); }
   // The lines kept are forgotten: none of them is drawn, or combed with.
   void forget();
+  // How many lines apart the lines combed with each other are, and so how many lines late a line is drawn: 1 (NTSC),
+  // 2 (PAL).
+  int lag() const { return _lag; }
 
   // A line has ended, every one in its turn. One of the picture's: the line that starts at ls, off the ring of the
   // discriminator's output (SampleRings::put_raw) onto the pixel grid, against these levels (sign: the polarity).
   // Its burst comes back; nothing when the line is not in the ring.
   std::optional<Burst> take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv);
-  // ... what the burst lock made of that burst: the reference phase after it, the burst size the line's colour is
-  // drawn against (MHz), whether it is in colour, how calm that is drawn.
-  void refer(double phase, float mag, bool col, Calm calm);
+  // ... what the burst lock made of that burst: whether the line is in colour, and the reference its colour is
+  // drawn against.
+  void refer(const LineColour &c);
   // ... or a line that is not picture: nothing of it is kept but its place.
   void pass(Place at);
-  // The line before the one that ended last, into a row of `width` RGBX pixels: combed with the line before it and
-  // with the one that ended last, each if it is in colour as that line is and beside it (Place). False, and nothing
-  // drawn: it is not the line above the one that ended last.
+  // The line lag() lines before the one that ended last, into a row of `width` RGBX pixels: combed with the line
+  // that far before it and with the one that ended last, each if it is in colour as that line is and that many rows
+  // from it (Place). False, and nothing drawn: it is not lag() rows above the one that ended last.
   bool draw(uint32_t *row);
 
   // From where the brightness is rolled off (MHz; 0: not at all) for a signal whose sync reads this clean. An FM
@@ -89,7 +97,10 @@ private:
     std::vector<float> yl;      // its brightness below the colour band
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
     float depth = 0;            // the sync depth it was taken against, MHz
-    float rr = 1, ri = 0;       // the turn from the oscillator onto the reference
+    // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
+    // (ri, rr), and the other way round on a PAL line whose V is switched: its colour band is mirrored back with
+    // the turn, so that every line's colour is kept the same way round.
+    float rr = 1, ri = 0, vr = 0, vi = 1;
     float k_uv = 0;             // colour to U/V in black-to-white units
     Calm calm;                  // how calm its colour is drawn (share 0: as it comes)
     bool col = false;           // in colour
@@ -110,7 +121,8 @@ private:
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
-  static constexpr int kKept = 3;  // lines kept: the one that ended last, the one draw() draws, the one before it
+  // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
+  static constexpr int kKept = 5;
 
   void set_luma_mhz(float mhz);
   Line &next(Place at);
@@ -122,12 +134,15 @@ private:
   // draw()'s passes
   void grey(uint32_t *row, const Line &l);
   void separate(const Line *up, const Line &mid, const Line *dn);
+  void mean_with_above(bool there);
   void calm_colour(const Line &l, bool runs_on);
   const float *rolled_off();
   void paint(uint32_t *row, const float *y, float k_uv);
 
   double _fs;
   int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 4)
+  bool _pal = false;
+  int _lag = 1;  // rows between a line and each of the two it is combed with
   double _a0 = 0, _step = 1, _wsc = 0;  // picture start after the line's (samples; less kLateUs), samples a pixel,
                                         // rad a sample
   int _b0 = 0, _b1 = 0;                 // the burst, pixels [_b0, _b1) of a line
@@ -140,8 +155,15 @@ private:
   int _last = 0;         // ... the one that ended last, and the others before it in turn (back)
   std::vector<float> _in, _pad, _mr, _mi;                // take(): the ring's stretch, a padded line, the mix
   std::vector<float> _y, _u, _v, _su, _sv, _cu, _cv;     // draw(): the row; sums; the rows above (calm)
-  int _calm_field = -1;  // the row drawn last, if its colour was drawn calm (the row below runs on from it) ...
-  int64_t _calm_k = -2;  // ... -2: it was not
+  std::vector<float> _pu, _pv;                           // ... PAL: the row above's colour (mean_with_above)
+  // The row drawn last, for what runs on from it into the row below: where it is, whether it was in colour (PAL's
+  // mean) and whether that colour was drawn calm.
+  struct Drawn {
+    int field = -1;
+    int64_t k = -1;
+    bool col = false, calm = false;
+  };
+  Drawn _drawn;
 };
 
 }  // namespace kp

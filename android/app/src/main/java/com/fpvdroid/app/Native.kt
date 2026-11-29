@@ -41,7 +41,7 @@ interface Engine {
      */
     fun setBlindSpotRepair(on: Boolean)
     /**
-     * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [comb]: an NTSC picture's colour
+     * The decoder's picture switches (PictureOpts in native/dsp/video.h). At once. [comb]: the picture's colour
      * told from its brightness by a comb over three lines (sharper, no rainbow fringes, more decode CPU). [strips]:
      * low latency, each part of the picture on screen as soon as its lines are decoded instead of a whole picture
      * at a time (from the next field), and drawn straight into the buffer the display shows where the phone can

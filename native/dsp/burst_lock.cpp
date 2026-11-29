@@ -58,7 +58,7 @@ bool BurstLock::follow_mean(cf b, float mag, float nv, double pred, int64_t li) 
   if (_zn < kMin) return _on;  // (as it was, until there is a mean to go by)
   const float coh = _zmag > 0 ? std::min(1.f, std::abs(_z) / _zmag) : 0;  // how much of the bursts is left in it
   const bool on = killer(coh > (_on ? kOff : kOn));
-  // the burst's size as the mean has it, and the saturation down by the signal's share (LineInfo::mag divides)
+  // the burst's size as the mean has it, and the saturation down by the signal's share (LineColour::size divides)
   const float s = std::norm(_z), share = s / std::max(s + kNoise * _nvar, 1e-12f);
   _size = std::abs(_z) / std::max(share, 0.02f);
   return on;

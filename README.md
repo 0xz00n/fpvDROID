@@ -86,7 +86,7 @@ picture.
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
 
-Comb filter only changes an NTSC picture. Neither of the first two adds delay.
+Neither of the first two adds delay.
 
 The decoder shows NTSC and PAL in colour, and drops to black and white when the colour signal is too weak. It
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
@@ -146,7 +146,7 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - A menu with five tabs in place of the transmitter list. Any band and channel can be picked directly, scanning
   is optional, and the channel is remembered.
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
-- Picture processing: a comb filter over whole lines for NTSC, and smooth lines.
+- Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel
 - View settings: aspect ratio, scaling, size, picture brightness and goggles mode.
 - Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to

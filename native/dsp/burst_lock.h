@@ -41,6 +41,16 @@ struct Calm {
   int cells = 0;    // along the line: the mean over so many cells either side (a cell: a few pixels)
 };
 
+// What the burst lock makes of a line: whether it is in colour, and the reference its colour is drawn against. Both
+// ways of drawing a line take it (LineDrawer::draw, LineSeparator::refer).
+struct LineColour {
+  bool on = false;          // the line is drawn in colour
+  bool v_switched = false;  // PAL: its V is switched
+  double phase = 0;         // the reference phase after its burst, rad ...
+  float size = 0;           // ... and the burst amplitude its colour is drawn against, MHz
+  Calm calm;                // how calm that is drawn (share 0: as it comes)
+};
+
 class BurstLock {
 public:
   // can_average: the decoder has every line's start, found or not (DecoderOpts::hold), so that a noisy signal's

@@ -650,7 +650,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 set(v)
                 on.onPicture()
             })
-        p.addView(toggle("Comb filter", "A sharper picture with no rainbow fringes on text. Off saves processing (NTSC cameras)",
+        p.addView(toggle("Comb filter", "A sharper picture with no rainbow fringes on text and fine detail. Off saves processing",
             s.comb) { s.comb = it })
         p.addView(divider(context))
         p.addView(toggle("Smooth lines", "A steady picture with clean diagonals instead of stair steps", s.smoothLines) { s.smoothLines = it })
