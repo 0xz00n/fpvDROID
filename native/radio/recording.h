@@ -18,6 +18,7 @@ using cf = std::complex<float>;
 //   {"format":"cs16","sample_rate":40000000,"centre_hz":5770000000,"shift_hz":-1000000,"samples":40000000,
 //    "source":"fpvDROID watch","gain_db":15,"path_b":"PREFIX_b.cs16"}
 // path_b without the folder (the file is beside it, as Play RX writes it), and only when PREFIX_b.cs16 was written.
+// PREFIX_b.cs16 has no .json of its own: kp_replay takes PREFIX.json for it, the paths' rate and centre being one.
 //  - A request is taken up by the next bank (only a watch gives banks), and its seconds are counted at that bank's
 //    rate: whole banks from there, the last one cut to fit. The .json's rate, centre and shift are that first
 //    bank's (a retune or a fallback to 20 MS/s during a recording goes on into the same files, unmarked); its gain

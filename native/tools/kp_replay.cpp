@@ -7,9 +7,13 @@
 //             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
-//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: as the adapter
-//   delivers it at 20 MS/s.
+//   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: a 40 MS/s recording as
+//   the adapter delivers it at 20 MS/s: every other sample, what lies past +-10 MHz folded in (dec20 below). So the
+//   noise of --cnr and --fade, which is the 40 MS/s stream's, all lands in it, as on the adapter.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
+//   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
+//   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
+//   watched it (the .json's shift_hz); --offset HZ to say.
 //   --flash MHZ: the transmitter's frequency down by MHZ for half of every 1/7 s, as when its sync levels jump with
 //   a light flashing in the picture (an AC-coupled video input): the lock should hold through it.
 //   --no-levels, --no-flywheel, --no-hold, --no-coast, --no-filter: without the decoder's following of such jumps
@@ -73,14 +77,57 @@ static double json_number(const std::string &txt, const char *key) {
   return std::atof(txt.c_str() + c + 1);
 }
 
+// What a recording's metadata says (NAN: not said).
+struct Meta {
+  double fs;              // samples a second
+  double centre = NAN;    // the stream's centre (Hz)
+  double shift = NAN;     // one of the app's own: where it watched the carrier, off the centre (shift_hz)
+  bool from_app = false;  // the app made it ("source":"fpvDROID watch"): it went through the chip
+};
+
+// NAME.cs16's NAME.json (wsdr_probe, kp_gen, the app) or NAME.sigmf-data's NAME.sigmf-meta; fs where it gives no
+// rate. Path B of one of the app's recordings, NAME_b.cs16, has no .json of its own (recording.h): NAME.json, path
+// A's, is the stream's, rate and centre the same for both paths. Its path_b is not held against the file's name:
+// that is the name the phone gave it, which a recording renamed since no longer has.
+static Meta read_meta(const std::string &file, double fs) {
+  const auto dot = file.rfind('.');
+  const std::string base = file.substr(0, dot), ext = file.substr(dot);
+  const bool sigmf = ext == ".sigmf-data";
+  const std::string own = base + (sigmf ? ".sigmf-meta" : ".json");
+  std::ifstream m(own);
+  if (!m && !sigmf && base.ends_with("_b")) {
+    const std::string a = base.substr(0, base.size() - 2) + ".json";
+    m.open(a);
+    if (m) std::fprintf(stderr, "path B: rate and centre from %s (path A's)\n", a.c_str());
+  }
+  Meta meta{fs};
+  if (!m) {
+    std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", own.c_str(),
+                 fs / 1e6);
+    return meta;
+  }
+  const std::string txt((std::istreambuf_iterator<char>(m)), {});
+  meta.from_app = txt.find(" watch\"") != std::string::npos;
+  if (const double r = json_number(txt, sigmf ? "core:sample_rate" : "sample_rate"); !std::isnan(r)) meta.fs = r;
+  if (sigmf) {
+    meta.centre = json_number(txt, "core:frequency");
+  } else if (const double c = json_number(txt, "centre_hz"); !std::isnan(c)) {  // kp_gen's and the app's
+    meta.centre = c;
+    meta.shift = json_number(txt, "shift_hz");  // the app's alone
+  } else {  // wsdr_probe's: the primary channel, the centre 10 MHz above it at BW40
+    const double ch = json_number(txt, "channel") + (meta.fs >= 40e6 ? 2 : 0);
+    meta.centre = (5000 + 5 * ch) * 1e6;
+  }
+  return meta;
+}
+
 int main(int argc, char **argv) {
   std::string file;
-  double offset = NAN, start = 0, seconds = 0, cnr = 0, fs = 40e6, mix = 0, flash = 0, fade_every = 0;
+  double offset = NAN, start = 0, seconds = 0, cnr = 0, fs_asked = 40e6, mix = 0, flash = 0, fade_every = 0;
   size_t loop = 0;
   std::vector<std::pair<double, double>> fade, drops;  // (seconds, dB), (seconds, samples)
   bool frames = false, as20 = false, undc_fixed = false;
   std::optional<bool> undc_asked;  // --undc, --no-undc (neither: for one of the app's own recordings)
-  bool from_app = false;           // the recording's .json says the app made it: it went through the chip
   double undc_us = 0;
   std::string grid_file;
   PictureOpts pic;
@@ -92,7 +139,7 @@ int main(int argc, char **argv) {
     else if (k == "--start") start = std::atof(v());
     else if (k == "--seconds") seconds = std::atof(v());
     else if (k == "--cnr") cnr = std::atof(v());
-    else if (k == "--fs") fs = std::atof(v());
+    else if (k == "--fs") fs_asked = std::atof(v());
     else if (k == "--mix") mix = std::atof(v());
     else if (k == "--flash") flash = std::atof(v());
     else if (k == "--no-levels") dec.follow_levels = false;
@@ -112,7 +159,7 @@ int main(int argc, char **argv) {
     else if (k == "--no-undc") undc_asked = false;
     else if (k == "--undc-us") undc_us = std::atof(v());
     else if (k == "--undc-fixed") undc_fixed = true;
-    else if (k == "--as20") as20 = true;  // emulate the adapter at 20 MS/s: ~18.4 MHz filter, decimate by 2
+    else if (k == "--as20") as20 = true;
     else if (k == "--frames") frames = true;
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
@@ -130,25 +177,8 @@ int main(int argc, char **argv) {
     }
   }
   if (file.empty()) return 2;
-  double centre = NAN;
-  {
-    const auto dot = file.rfind('.');
-    const std::string base = file.substr(0, dot), ext = file.substr(dot);
-    std::ifstream m(ext == ".sigmf-data" ? base + ".sigmf-meta" : base + ".json");
-    if (m) {
-      const std::string txt((std::istreambuf_iterator<char>(m)), {});
-      from_app = txt.find(" watch\"") != std::string::npos;  // "source":"fpvDROID watch"
-      double r = json_number(txt, ext == ".sigmf-data" ? "core:sample_rate" : "sample_rate");
-      if (!std::isnan(r)) fs = r;
-      if (ext == ".sigmf-data") centre = json_number(txt, "core:frequency");
-      else if (!std::isnan(json_number(txt, "centre_hz"))) {
-        centre = json_number(txt, "centre_hz");  // fpvDROID's own recordings
-      } else {
-        const double ch = json_number(txt, "channel") + (fs >= 40e6 ? 2 : 0);  // primary -> centre at BW40
-        centre = (5000 + 5 * ch) * 1e6;
-      }
-    }
-  }
+  const Meta meta = read_meta(file, fs_asked);
+  const double fs = meta.fs;
   FILE *f = std::fopen(file.c_str(), "rb");
   if (!f) {
     std::perror(file.c_str());
@@ -184,10 +214,11 @@ int main(int argc, char **argv) {
     Psd psd(1024);
     psd.add(buf.data(), std::min(buf.size(), static_cast<size_t>(0.025 * fs)));
     const auto humps = find_humps(psd.db(), fs, 0.42 * fs);
-    std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6, centre / 1e6);
+    std::fprintf(stderr, "scan: %zu hump(s) in +-%.0f MHz around %.1f MHz\n", humps.size(), 0.42 * fs / 1e6,
+                 meta.centre / 1e6);
     for (const auto &h : humps) {
       const auto vc = check_video(buf.data(), buf.size(), fs, h.offset_hz);
-      const double mhz = (centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
+      const double mhz = (meta.centre + h.offset_hz - mix) / 1e6;  // --mix moves the signal, not the centre
       const auto *ch = nearest_channel(mhz);
       std::fprintf(stderr, "  %+.2f MHz (%.1f MHz %s) width %.1f MHz snr %.1f dB -> %s %s lock %.2f dev %.1f MHz\n",
                    h.offset_hz / 1e6, mhz, ch ? ch->name : "--", h.width_hz / 1e6, h.snr_db,
@@ -196,33 +227,26 @@ int main(int argc, char **argv) {
     }
     std::fseek(f, pos, SEEK_SET);
   }
-  if (std::isnan(offset)) {
-    std::fprintf(stderr, "no video found; pass --offset\n");
-    offset = -1e6;
+  if (std::isnan(offset)) {  // no video found: where the app watched the carrier (one of its own), else -1 MHz
+    if (!std::isnan(meta.shift)) {
+      offset = meta.shift + mix;
+      std::fprintf(stderr, "no video found; at %+.3f MHz, where the app watched it (shift_hz)\n", offset / 1e6);
+    } else {
+      std::fprintf(stderr, "no video found; pass --offset\n");
+      offset = -1e6;
+    }
   }
 
   // ---- decode ----
-  // --as20: a 63-tap low-pass at 9.2 MHz (the chip's BW20 filter is ~18.4 MHz at -3 dB), then every other
-  // sample; in place
-  std::vector<float> h20(63);
-  std::vector<cf> hist20(62, cf{});
-  for (int i = 0; i < 63; i++) {
-    const double k = i - 31, w = 0.42 - 0.5 * std::cos(2 * M_PI * i / 62) + 0.08 * std::cos(4 * M_PI * i / 62);
-    h20[i] = static_cast<float>((k == 0 ? 2 * 9.2e6 / 40e6 : std::sin(2 * M_PI * 9.2e6 / 40e6 * k) / (M_PI * k)) * w);
-  }
-  int ph20 = 0;
+  // --as20: every other sample, in place, nothing cut: the adapter's own 20 MS/s streams have the noise of the whole
+  // 40 MHz folded in. Halved so, a 40 MS/s recording has the noise floor of 20 MS/s ones made at the same gain
+  // minutes later, as high and as flat right to the band edge (within 0.6 dB on path B); a filter ahead of the
+  // halving reads 1-2 dB low and falls away towards the edge.
+  size_t ph20 = 0;  // the next block's first sample: kept (0) or not (1)
   auto dec20 = [&](cf *xs, size_t n) -> size_t {
-    std::vector<cf> w(hist20);
-    w.insert(w.end(), xs, xs + n);
-    size_t o = 0;
-    for (size_t i = 62; i < w.size(); i++) {
-      if ((ph20++ & 1) == 0) {
-        cf acc{};
-        for (int t = 0; t < 63; t++) acc += w[i - t] * h20[t];
-        xs[o++] = acc;
-      }
-    }
-    hist20.assign(w.end() - 62, w.end());
+    size_t o = 0, i = ph20;
+    for (; i < n; i += 2) xs[o++] = xs[i];
+    ph20 = i - n;
     return o;
   };
   const double fs_dec = as20 ? fs / 2 : fs;
@@ -298,7 +322,7 @@ int main(int argc, char **argv) {
   // The adapter's DC filter undone, as the radio does it: on the stream as the chip gives it, which here is the
   // recording with whatever --cnr, --fade and --flash make of it (a weaker signal is a noisier stream, and one too
   // noisy is left as it came). Not on a recording moved by --mix: its DC point is no longer in the stream's middle.
-  const bool undo_dc = undc_asked.value_or(from_app && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
+  const bool undo_dc = undc_asked.value_or(meta.from_app && mix == 0 && std::fabs(offset) < DcRestore::kNearHz);
   DcRestore dc(fs);
   if (undc_us > 0) dc.set_tau(undc_us * 1e-6);
   dc.measure(!undc_fixed);
