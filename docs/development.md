@@ -115,8 +115,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   bottom lines to the display, and say when the picture is drawn straight to the screen.
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
-  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (both antennas combined: fit two; it adds
-  about half again to the work of one of the two processing threads), tune beside the channel (keeps the
+  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (both antennas
+  combined: fit two, though a missing one drops out by itself; on unless switched off; it adds about half again
+  to the work of one of the two processing threads), tune beside the channel (keeps the
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see

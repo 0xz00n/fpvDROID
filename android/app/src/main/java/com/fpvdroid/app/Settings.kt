@@ -73,7 +73,7 @@ class Settings(private val prefs: SharedPreferences) {
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     // signal
     var rate40 by pref("rate40", true)
-    var diversity by pref("diversity", false)
+    var diversity by pref("diversity", true)
     var offsetTune by pref("offset_tune", true)
     var blindSpotRepair by pref("blind_spot_repair", true) // what the chip's blind spot does, undone in the samples
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)

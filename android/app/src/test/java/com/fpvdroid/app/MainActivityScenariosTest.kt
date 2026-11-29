@@ -53,7 +53,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue(c.toString(), call("setPicture", true, true, true) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
         assertTrue(c.toString(), call("setWatchRate", 1) in c)
-        assertTrue(c.toString(), call("setDiversity", false) in c)
+        assertTrue(c.toString(), call("setDiversity", true) in c)
         assertTrue(c.toString(), call("setBlindSpotRepair", true) in c)
         assertTrue(c.toString(), call("setOffsetTuning", true) in c)
         assertTrue(c.toString(), call("setGain", -1.0) in c)   // automatic
@@ -376,26 +376,26 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         pick(control("Sample rate") as Segmented, 1, 2)   // 20 MS/s
-        assertChanges(at20, auto, call("setDiversity", false), repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertChanges(at20, auto, call("setDiversity", true), repair, call("setOffsetTuning", true), call("watch", f2, false))
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
         click(control("Diversity"))
-        assertChanges(at20, auto, call("setDiversity", true), repair, call("setOffsetTuning", true))   // at once: no re-watch
-        assertTrue(savedSettings().diversity)
+        assertChanges(at20, auto, call("setDiversity", false), repair, call("setOffsetTuning", true))   // at once: no re-watch
+        assertFalse(savedSettings().diversity)
 
         fake.clearCalls()
         pick(control("Sample rate") as Segmented, 0, 2)   // back to 40
-        assertChanges(at40, auto, call("setDiversity", true), repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertChanges(at40, auto, call("setDiversity", false), repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
         click(control("Tune beside the channel"))
-        assertChanges(at40, auto, call("setDiversity", true), repair, call("setOffsetTuning", false), call("watch", f2, false))
+        assertChanges(at40, auto, call("setDiversity", false), repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
         click(control("Blind spot repair"))   // off, for a phone short of processing: at once, no re-watch
-        assertChanges(at40, auto, call("setDiversity", true), call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(at40, auto, call("setDiversity", false), call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
     }
 
@@ -447,7 +447,7 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         pick(control("Gain") as Segmented, 1, 2)   // Manual
-        val rest = arrayOf(call("setDiversity", false), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
+        val rest = arrayOf(call("setDiversity", true), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
         assertChanges(call("setWatchRate", 1), call("setGain", 30.0), *rest)
         assertFalse(savedSettings().gainAuto)
         layOut()

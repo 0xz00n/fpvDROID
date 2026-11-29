@@ -187,7 +187,7 @@ class MenuScreenshotTest {
     fun picture() = shoot("picture", Tab.PICTURE, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
-    fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, tuned)
+    fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = false })
 
     @Test @Config(qualifiers = PHONE)
     fun signalDiversity() = shoot("signal_diversity", Tab.SIGNAL, live.copy(
@@ -195,7 +195,7 @@ class MenuScreenshotTest {
         2400, 1080, { tuned(); diversity = true })
 
     @Test @Config(qualifiers = PHONE)
-    fun signalManualGain() = shoot("signal_gain", Tab.SIGNAL, live, 2400, 1080, { tuned(); gainAuto = false; gainDb = 24f })
+    fun signalManualGain() = shoot("signal_gain", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = false; gainAuto = false; gainDb = 24f })
 
     /** A band picture as the radio draws it: the floor at 0 dB with a little noise, a hump for each carrier. */
     private fun spectrumOf(vararg carriers: Carrier, at: Double = 0.0, sweeps: Int = 2, lo: Int = 5635, hi: Int = 5955,
