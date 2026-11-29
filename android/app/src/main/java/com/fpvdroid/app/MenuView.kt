@@ -605,7 +605,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         for (v in brightnessRows) p.addView(v)
         showRows(s.brightnessSet, brightnessRows)
         p.addView(divider(context))
-        p.addView(SettingRow(context, "Goggles", "Show the picture twice, side by side, for goggles that hold a phone",
+        p.addView(SettingRow(context, "Goggles", "Two pictures side by side, one for each eye in goggles that hold a phone",
             Toggle(context, s.goggles) { v ->
                 s.goggles = v
                 showEyeRows()
@@ -702,7 +702,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         // where the radio is not beside the channel (20 MS/s, the switch above off): the same stripes, undone in the
         // samples. It costs processing, which a slower phone may rather keep.
-        p.addView(SettingRow(context, "Blind spot repair", "Where the blind spot is in the picture (sample rate 20, or not tuned beside the channel), takes its stripes and outlines back out of a strong signal. Off saves a slower phone the work",
+        p.addView(SettingRow(context, "Blind spot repair", "Clears the blind spot's stripes and ghost outlines on a strong signal, at sample rate 20 or when not tuned beside the channel",
             Toggle(context, s.blindSpotRepair) { v -> s.blindSpotRepair = v; on.onSignal() }))
         p.addView(divider(context))
         gainPicker = Segmented(context, listOf("Auto", "Manual"), if (s.gainAuto) 0 else 1) { i ->

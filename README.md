@@ -69,8 +69,8 @@ The app remembers your channel for next time.
 
 - Aspect ratio: 4:3, or 16:9 for a widescreen camera.
 - Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
-- Goggles: the picture twice, side by side, for goggles that hold a phone. Sliders for size, eye spacing and
-  horizontal and vertical offset line the two pictures up with the lenses.
+- Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
+  spacing and horizontal and vertical offset line the two pictures up with the lenses.
 
 While you drag the size slider or a goggles slider, the menu steps aside so you can judge the change on the
 picture.
@@ -114,8 +114,8 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 - Diversity combines both of the adapter's antennas, so a fade on one is covered by the other.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
-- Blind spot repair takes those stripes and outlines back out of a strong signal where the blind spot is in the
-  picture: at 20 MS/s, or when not tuned beside the channel. Switching it off saves a slower phone the work.
+- Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the
+  channel.
 - Gain is automatic (it turns itself down while a close transmitter overloads the adapter), or set by hand.
 - A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
   picture's delay.
