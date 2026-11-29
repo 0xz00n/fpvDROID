@@ -93,7 +93,8 @@ template <typename F> inline void fill_row(uint32_t *row, int w, F px) {
 
 }  // namespace
 
-LineSeparator::LineSeparator(double fs, int width) : _fs(fs), _w(width), _n((kPre + width + kPost + 3) & ~3) {}
+LineSeparator::LineSeparator(double fs, int width, const FilterColour &filter)
+    : _fs(fs), _w(width), _n((kPre + width + kPost + 3) & ~3), _filter(filter) {}
 
 void LineSeparator::set_std(const VideoStd &s) {
   const double us = _fs * 1e-6;
@@ -167,7 +168,12 @@ void LineSeparator::pass(Place at) { next(at); }
 
 std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place at, float sign, LevelPair lv) {
   Line &l = next(at);
+  // (The levels are the signal's the right way up, sync_levels.h. In the stream an upside-down signal's blanking,
+  // its sync at the high-frequency end, is at minus the level: taken against the level itself its picture came out
+  // darker by twice that, most of it black.)
   l.depth = lv.blank - lv.tip;
+  l.sign = sign;
+  l.blank = sign * lv.blank;
   const int n = _n;
   const double base = ls + _a0 - kPre * _step;  // the line's first sample
   const int64_t first = static_cast<int64_t>(std::floor(base)) - (kTaps / 2 - 1);
@@ -177,7 +183,7 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
   const size_t span = static_cast<size_t>(last - first + 1);
   if (_in.size() < span) _in.resize(span);
   R.read(first, _in.data(), span);
-  onto_grid(l, base, first, sign, lv.blank);
+  onto_grid(l, base, first);
   // against the subcarrier, and low-passed: the colour band at baseband
   const float *s = l.s.data();
   float *mr = _mr.data() + kPad, *mi = _mi.data() + kPad;
@@ -201,8 +207,8 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
 
 // The stretch in _in (from the stream's sample `first` on) onto the pixel grid, 0 at blanking and 1 at white: each
 // pixel kTaps of the stream's samples round it, by the weights for where between two samples it falls.
-void LineSeparator::onto_grid(Line &l, double base, int64_t first, float sign, float blank) {
-  const float kn = sign / (2.5f * l.depth), off = blank;
+void LineSeparator::onto_grid(Line &l, double base, int64_t first) {
+  const float kn = l.sign / (2.5f * l.depth), off = l.blank;
   float *s = l.s.data();
   const float *tab = _h.data();
   const int64_t off0 = first + (kTaps / 2 - 1);  // the stream sample that is _in[0], and the taps before a point
@@ -274,6 +280,7 @@ bool LineSeparator::draw(uint32_t *row) {
     separate(beside(up, mid.at.k - _lag), mid, beside(cur, mid.at.k + _lag));
     if (_pal) mean_with_above(above_col);
     if (calm) calm_colour(mid, runs_on);
+    if (_filter.on()) size_by_brightness(mid);
     paint(row, rolled_off(), mid.k_uv);
   }
   return true;
@@ -363,6 +370,29 @@ void LineSeparator::calm_colour(const Line &l, bool runs_on) {
     if (x + 1 == n) break;
     au += pu[kPad + x + hw + 1] - pu[kPad + x - hw];
     av += pv[kPad + x + hw + 1] - pv[kPad + x - hw];
+  }
+}
+
+// Behind the channel filter: the picture's colour in _u and _v sized for the brightness it lies on, a stretch at a
+// time, as filter_colour.h has it. Of the burst, which k_uv goes by, the filter let through what it lets through of
+// a colour at blanking; of a stretch's colour, what it lets through at the stretch's brightness: the line's below
+// the colour band, its mean over the stretch, in MHz the way the stream had it (the line is 0 at blanking and 1
+// at white, the right way up). What calm_colour keeps for the rows below is the colour as the filter left it.
+void LineSeparator::size_by_brightness(const Line &l) {
+  constexpr int kStretch = FilterColour::kStretch;
+  const float white = 2.5f * l.depth * l.sign, blank = l.blank;
+  const float k = 1 / _filter.gain(blank);
+  const float *yl = l.yl.data() + kPre;
+  float *u = _u.data() + kPre, *v = _v.data() + kPre;
+  for (int x = 0; x < _w; x += kStretch) {
+    v4f sum = ld(yl + x);
+    for (int i = 4; i < kStretch; i += 4) sum += ld(yl + x + i);
+    const float y = ((sum[0] + sum[1]) + (sum[2] + sum[3])) * (1.f / kStretch);
+    const v4f size = all(k * _filter.gain(blank + y * white));
+    for (int i = 0; i < kStretch; i += 4) {
+      st(u + x + i, ld(u + x + i) * size);
+      st(v + x + i, ld(v + x + i) * size);
+    }
   }
 }
 

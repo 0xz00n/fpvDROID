@@ -7,10 +7,11 @@
 
 namespace kp {
 
-ChannelFilter::ChannelFilter(double fs) : _fs(fs), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f) {}
+ChannelFilter::ChannelFilter(double fs, bool always_in)
+    : _fs(fs), _always_in(always_in), _hist_r(kHistory, 0.f), _hist_q(kHistory, 0.f) {}
 
 void ChannelFilter::steer(const Sync &s, double seconds) {
-  Want want = _want.load(std::memory_order_relaxed);
+  Shape want = _want.load(std::memory_order_relaxed);
   const float width = want.width;
   if (s.snr <= 0) {
     // No lock, or no levels yet. The filter stays as it is, which a weak signal needs to be found again; but not
@@ -30,8 +31,10 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   // shrinks by as much. Tip and depth as they are measured still lead there: each time the filter is put where
   // they say, it is that much nearer (by the part of the swing that is left), and it never runs past. (With a
   // depth from elsewhere under a shrunk tip it runs away: every step pulls the tip further.) Smoothed over
-  // kSmoothS, so that levels that jump with the picture do not have the filter chasing them.
-  const float depth = s.blank - s.tip, at = s.tip + 1.75f * depth;
+  // kSmoothS, so that levels that jump with the picture do not have the filter chasing them. (The levels are the
+  // signal's the right way up; the filter sits in the stream, where an upside-down signal's middle is at minus
+  // that. Put without the polarity it was on the wrong side of the carrier, by twice the middle's distance.)
+  const float depth = s.blank - s.tip, at = s.sign * (s.tip + 1.75f * depth);
   const float sm = _at_n++ == 0 ? 1.f : static_cast<float>(std::min(1.0, seconds / kSmoothS));
   _at += sm * (at - _at);
   _now += sm * (depth - _now);
@@ -40,8 +43,9 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   _depth = std::max({_depth * static_cast<float>(1 - seconds / 60), _now, s.depth_ref});
   // In: by how much of the last tenth of a second or so the sync was noisy; out: by how much of the last second it
   // was clean (NoisyLatch; noisy: the filter is in).
-  if (!_noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)),
-                     static_cast<float>(std::min(1.0, seconds / kLeaveS)))) {
+  const bool noisy = _noise.update(s.snr, static_cast<float>(std::min(1.0, seconds / kJudgeS)),
+                                   static_cast<float>(std::min(1.0, seconds / kLeaveS)));
+  if (!noisy && !_always_in) {
     if (width > 0) {
       want.width = 0;
       _want.store(want, std::memory_order_relaxed);
@@ -56,24 +60,27 @@ void ChannelFilter::steer(const Sync &s, double seconds) {
   _want.store(want, std::memory_order_relaxed);
 }
 
+void ChannelFilter::taps(float width, double fs, float h[kTaps]) {
+  const double fc = 0.5e6 * width / fs;  // its edge, of the sample rate
+  double sum = 0;
+  for (int i = 0; i < kTaps; i++) {
+    const double k = i - (kTaps - 1) / 2.0;
+    const double win = 0.42 - 0.5 * std::cos(2 * M_PI * i / (kTaps - 1)) + 0.08 * std::cos(4 * M_PI * i / (kTaps - 1));
+    h[i] = static_cast<float>((k == 0 ? 2 * fc : std::sin(2 * M_PI * fc * k) / (M_PI * k)) * win);
+    sum += h[i];
+  }
+  for (int i = 0; i < kTaps; i++) h[i] = static_cast<float>(h[i] / sum);
+}
+
 bool ChannelFilter::retune() {
-  const Want want = _want.load(std::memory_order_relaxed);
+  const Shape want = _want.load(std::memory_order_relaxed);
   const float w = want.width, c = w > 0 ? want.centre : 0;
   if (w == _width && c == _centre) return false;
   _width = w;
   _centre = c;
   _changes.fetch_add(1, std::memory_order_relaxed);
-  if (w > 0) {  // a windowed-sinc low-pass
-    const double fc = 0.5e6 * w / _fs;  // its edge, of the sample rate
-    double sum = 0;
-    for (int i = 0; i < kTaps; i++) {
-      const double k = i - (kTaps - 1) / 2.0;
-      const double win = 0.42 - 0.5 * std::cos(2 * M_PI * i / (kTaps - 1)) + 0.08 * std::cos(4 * M_PI * i / (kTaps - 1));
-      _h[i] = static_cast<float>((k == 0 ? 2 * fc : std::sin(2 * M_PI * fc * k) / (M_PI * k)) * win);
-      sum += _h[i];
-    }
-    for (float &h : _h) h = static_cast<float>(h / sum);
-  }
+  if (w > 0) taps(w, _fs, _h);
+  _used.store({w, c}, std::memory_order_relaxed);
   return true;
 }
 

@@ -173,7 +173,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 ## Layout
 
 - `native/dsp/` — video decoder (`video.cpp`: sync, fields; the FM discriminator, acquisition, the sync levels, the
-  hold and channel filter for a weak signal, the colour reference, the luma and colour filters,
+  hold and channel filter for a weak signal (and the colour evened out behind that filter), the colour reference,
+  the luma and colour filters,
   line drawing, the whole-line comb (`line_separator.cpp`) and deinterlacing in files of their own), the adapter's DC
   filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
@@ -272,6 +273,10 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   of the hold).
 - `KP_FILTER`: the channel filter that comes in ahead of the FM detector while the sync is noisy (the status line
   has the `sync snr` it goes by and how wide the filter is; it needs the hold).
+- `KP_FILTER_COLOUR`: giving back what that filter takes of the colour. It lets less of a colour through at some
+  brightnesses than at others (NTSC: bright colours a third paler than dark ones with the filter 10 MHz wide; PAL
+  the other way round at 8 MHz), so each colour drawn is sized for the brightness it lies on
+  (`native/dsp/filter_colour.h`).
 
 `KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says
 (`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The

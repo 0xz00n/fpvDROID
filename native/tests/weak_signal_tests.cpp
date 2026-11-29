@@ -1,7 +1,7 @@
 // kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal"): the hold and its fold, a fade,
-// a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise and the channel
-// filter, and how noisy a clean signal's sync reads. What it shares with kp_decoder_tests (decoder_tests.cpp) is in
-// decoder_tests.h.
+// a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise, the channel
+// filter and the colour behind it, and how noisy a clean signal's sync reads. What it shares with kp_decoder_tests
+// (decoder_tests.cpp) is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -16,6 +16,7 @@
 #include "burst_lock.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
+#include "filter_colour.h"
 #include "fold.h"
 #include "log.h"
 #include "sync_noise.h"
@@ -402,13 +403,13 @@ static std::vector<cf> on_a_carrier(const Signal &s, double cnr_db, double above
 }
 
 // The stream through a whole front end (the discriminator too), the carrier `above` MHz over its middle
-static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &o = DecoderOpts{}) {
+static Watched watch(const std::vector<cf> &x, double above, const DecoderOpts &o = DecoderOpts{}, PictureOpts p = {}) {
   Watched w;
   FrontEnd fe(kFs, above * 1e6, [&](const Frame &f) {
     if (!f.finished()) return;
     const size_t bytes = static_cast<size_t>(f.width) * f.height * 4;
     w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + bytes), f.times});
-  }, o);
+  }, o, p);
   std::vector<float> d;
   for (size_t at = 0; at < x.size(); at += 4096) {
     const size_t n = std::min<size_t>(4096, x.size() - at);
@@ -469,6 +470,185 @@ static void a_noisy_signal_gets_a_channel_filter() {
   }
 }
 
+// ---------------------------------------------------------------------------------------- the colour behind it
+
+// What the channel filter takes of a colour (filter_colour.h), measured here on the filter itself: a carrier at one
+// level with a small wobble at the subcarrier's rate, through the filter and a discriminator, against the same
+// without the filter. FilterColour::gain is one over that to 3 %, for both standards' subcarriers, a narrow filter
+// and a wide one, at every level from the sync tip to white. And what is taken is not the same at every level, or
+// there would be nothing to even out. With the filter out there is not.
+static void the_filter_takes_of_a_colour_by_its_brightness() {
+  // how much of the wobble is left: level and centre in MHz above the tuned carrier, fsc in Hz
+  const auto left_of = [](ChannelFilter &f, float centre, double level, double fsc) {
+    constexpr int n = 4096, H = ChannelFilter::kHistory;
+    std::vector<float> r(n + H), q(n + H);  // (mixed as demod() mixes: the filter's middle at 0)
+    const double w = 2 * M_PI * fsc / kFs;
+    double ph = 0;
+    for (int i = 0; i < n; i++) {
+      ph += 2 * M_PI * (level - centre + 0.3 * std::cos(w * i)) * 1e6 / kFs;
+      r[H + i] = static_cast<float>(std::cos(ph));
+      q[H + i] = static_cast<float>(std::sin(ph));
+    }
+    // the wobble's size in what a discriminator makes of n samples (the first 64 left out: the filter fills)
+    const auto size = [&](const float *yr, const float *yi) {
+      std::vector<double> d;
+      double mean = 0;
+      for (int i = 65; i < n; i++) {
+        d.push_back(std::atan2(yi[i] * yr[i - 1] - yr[i] * yi[i - 1], yr[i] * yr[i - 1] + yi[i] * yi[i - 1]));
+        mean += d.back();
+      }
+      mean /= static_cast<double>(d.size());
+      std::complex<double> acc = 0;
+      for (size_t i = 0; i < d.size(); i++) acc += (d[i] - mean) * std::polar(1.0, -w * static_cast<double>(i));
+      return std::abs(acc);
+    };
+    const double plain = size(r.data() + H, q.data() + H);
+    const ChannelFilter::Stream s = f.run(r.data(), q.data(), n);
+    return size(s.r, s.q) / plain;
+  };
+  for (const VideoStd *std_ : {&kNtsc, &kPal})
+    for (const float depth : {1.3f, 2.0f}) {
+      // a noisy sync brings the filter in: six sync depths wide, its middle 1.75 depths above the tip (here 0.5)
+      ChannelFilter f(kFs);
+      const float tip = 0.5f - 1.75f * depth;
+      for (int i = 0; i < 100; i++) f.steer({false, 15, tip, tip + depth, depth}, 65536 / kFs);
+      f.retune();
+      const ChannelFilter::Shape shape = f.in_use();
+      FilterColour colour(kFs);
+      colour.set_std(*std_);
+      colour.set_filter(shape);
+      double least = 1e9, most = 0, worst = 0;
+      for (int k = 0; k <= 14; k++) {  // tip .. white, 3.5 depths above it
+        const float level = tip + 0.25f * depth * static_cast<float>(k);
+        const double left = left_of(f, shape.centre, level, std_->fsc);
+        least = std::min(least, left);
+        most = std::max(most, left);
+        worst = std::max(worst, std::fabs(left * colour.gain(level) - 1));
+      }
+      const bool ok = shape.width == std::round(6 * depth) && shape.centre == 0.5f && colour.on() && worst < 0.03 &&
+                      most > 1.1 * least;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  %s, filter %.0f MHz wide at %+.2f MHz: %.2f to %.2f of a colour left between tip and "
+                     "white, the gain off by %.1f %% at worst\n", std_->name, shape.width, shape.centre, least, most,
+                     100 * worst);
+    }
+  FilterColour none(kFs);
+  none.set_std(kNtsc);
+  none.set_filter({});
+  CHECK(!none.on());
+}
+
+// ... and in the picture: the grey picture in one pale colour, once dark and once bright, on a carrier through a
+// whole front end. The signal is clean, so the filter is held in (DecoderOpts::channel_filter_in). As the filter
+// leaves the colour, the bright picture's is a seventh and more paler than the dark one's. Evened out the two are
+// alike to 3 %, and as large as without the filter to 5 %. The hue stays where it was all through. Both ways a
+// line is drawn: by the line drawer (the comb filter off) and by the whole-line comb (on).
+static void the_colour_is_evened_out_behind_the_filter() {
+  struct Seen {
+    double size, hue;  // of the picture's colour: red and blue against green, as tint() has them
+    DecoderStats st;
+  };
+  const auto seen = [](float level, const DecoderOpts &o, bool comb) {
+    const Signal s = video(0.6, on_the_grid, [&](Signal &sig, int64_t, double start) {
+      sig.put(start + 9.4 * kUs, start + 62.0 * kUs, level);
+      wave(sig, start, 5.3, 7.8, 227.5, 1.0, M_PI);
+      wave(sig, start, 9.4, 62.0, 227.5, 0.3, M_PI + 1.0);
+    });
+    const double above = 1.5;
+    PictureOpts pic;
+    pic.comb = comb;
+    const Watched w = watch(on_a_carrier(s, 99, above), above, o, pic);
+    const auto [rg, bg] = tint(w.pics, 8);
+    return Seen{std::hypot(rg, bg), std::atan2(bg, rg), w.st};
+  };
+  constexpr DecoderOpts kOut{}, kLeft{.filter_colour = false, .channel_filter_in = true},
+      kEvened{.channel_filter_in = true};
+  constexpr float kDark = 0.75f, kBright = 4.0f;  // (blanking at 0, white at 5)
+  for (const bool comb : {false, true}) {
+    const Seen out_d = seen(kDark, kOut, comb), out_b = seen(kBright, kOut, comb);
+    const Seen left_d = seen(kDark, kLeft, comb), left_b = seen(kBright, kLeft, comb);
+    const Seen even_d = seen(kDark, kEvened, comb), even_b = seen(kBright, kEvened, comb);
+    const auto near = [](double a, double b, double by) { return std::fabs(a / b - 1) < by; };
+    const bool filters = out_d.st.filter_mhz == 0 && out_b.st.filter_mhz == 0 && left_d.st.filter_mhz == 12 &&
+                         left_b.st.filter_mhz == 12 && even_d.st.filter_mhz == 12 && even_b.st.filter_mhz == 12;
+    bool colour = true, hue = true;
+    for (const Seen *s : {&out_d, &out_b, &left_d, &left_b, &even_d, &even_b}) {
+      colour &= s->st.colour && s->st.losses == 0 && s->size > 10;
+      hue &= std::fabs(s->hue - out_d.hue) < 0.08;
+    }
+    const bool ok = filters && colour && hue && near(out_b.size, out_d.size, 0.03) &&
+                    left_b.size < 0.86 * left_d.size && near(even_b.size, even_d.size, 0.03) &&
+                    near(even_d.size, out_d.size, 0.05) && near(even_b.size, out_b.size, 0.05);
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  comb filter %s: the colour's size, dark and bright: without the filter %.1f %.1f, behind "
+                   "it as it leaves them %.1f %.1f, evened out %.1f %.1f (hues %.2f %.2f, %.2f %.2f, %.2f %.2f; filter "
+                   "%.0f MHz)\n", comb ? "on" : "off", out_d.size, out_b.size, left_d.size, left_b.size, even_d.size,
+                   even_b.size, out_d.hue, out_b.hue, left_d.hue, left_b.hue, even_d.hue, even_b.hue,
+                   even_d.st.filter_mhz);
+  }
+}
+
+// ---------------------------------------------------------------------------------------- a signal upside down
+
+// A transmitter with inverted video sends the signal upside down: the sync at the high-frequency end. Here that is
+// the stream turned over (every sample's Q negated: every frequency becomes its negative, the noise's with it): the
+// same signal with the same noise the other way up, of which the decoder has to make the same pictures, every one,
+// to a level of any byte (a rounding: the burst's reference is half a turn round). The decoder is tuned 1 MHz under
+// the carrier, so that neither blanking nor the middle of the signal's swing is at 0 (where the two sides of 0
+// cannot be told apart):
+//  - a clean signal in colour, drawn by the line drawer (the comb filter off) and by the whole-line comb (on). The
+//    comb took its lines against blanking on the wrong side of 0, and the picture was darker by twice blanking's
+//    distance from 0: most of it black;
+//  - a noisy one, with the channel filter in, and its middle where the signal's is: at minus the upright one's. It
+//    was put on the upright one's side, off by twice the middle's distance from the carrier.
+// (The levels are kept the signal's right way up, sync_levels.h: what works in the stream has to turn them back.)
+static void a_signal_upside_down_is_the_same_picture() {
+  const auto over = [](std::vector<cf> x) {
+    for (cf &v : x) v = std::conj(v);
+    return x;
+  };
+  const double above = 1.5, tuned = above - 1.0;  // the carrier, and where the decoder is tuned (MHz over the middle)
+  {
+    const std::vector<cf> up = on_a_carrier(coloured(0.6, 1.0), 99, above), down = over(up);
+    for (const bool comb : {false, true}) {
+      PictureOpts pic;
+      pic.comb = comb;
+      const Watched u = watch(up, tuned, {}, pic), d = watch(down, -tuned, {}, pic);
+      const auto [rg, bg] = tint(d.pics, 8);
+      const bool ok = u.st.sign > 0 && d.st.sign < 0 && std::fabs(d.st.blank - 1.f) < 0.05f && u.st.colour &&
+                      d.st.colour && d.st.losses == 0 && std::hypot(rg, bg) > 10 && same_pictures(u.pics, d.pics, 0, 1);
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  upside down, comb filter %s: sign %+.0f (upright %+.0f), tip %.2f blank %.2f, %zu "
+                     "pictures (upright %zu), the same: %s\n", comb ? "on" : "off", d.st.sign, u.st.sign, d.st.tip,
+                     d.st.blank, d.pics.size(), u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+    }
+  }
+  {
+    const std::vector<cf> up = on_a_carrier(moving_stripes(0.8), 6, above), down = over(up);
+    const Watched u = watch(up, tuned), d = watch(down, -tuned);
+    const bool ok = u.st.sign > 0 && d.st.sign < 0 && u.st.filter_mhz >= 7 && d.st.filter_mhz == u.st.filter_mhz &&
+                    d.st.lines_locked == u.st.lines_locked && d.st.losses == u.st.losses &&
+                    same_pictures(u.pics, d.pics, 0, 1);
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  upside down, carrier 6 dB over the noise: filter %.0f MHz (upright %.0f), lines locked "
+                   "%llu (upright %llu), %zu pictures (upright %zu), the same: %s\n", d.st.filter_mhz, u.st.filter_mhz,
+                   (unsigned long long)d.st.lines_locked, (unsigned long long)u.st.lines_locked, d.pics.size(),
+                   u.pics.size(), same_pictures(u.pics, d.pics, 0, 1) ? "yes" : "no");
+  }
+  // ... and the filter's middle by itself: 1.75 sync depths above the tip for an upright signal, at minus that
+  // for one upside down
+  for (const float sign : {+1.f, -1.f}) {
+    ChannelFilter f(kFs);
+    for (int i = 0; i < 100; i++) f.steer({false, 15, -1.f, 1.f, 2.f, sign}, 65536 / kFs);
+    f.retune();
+    CHECK(f.in_use().width == 12 && f.in_use().centre == sign * 2.5f);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   the_fold_finds_the_hsync();
@@ -483,6 +663,9 @@ int main() {
   a_moderately_noisy_signal_has_calm_colour();
   a_noisy_signal_keeps_its_colour();
   a_noisy_signal_gets_a_channel_filter();
+  the_filter_takes_of_a_colour_by_its_brightness();
+  the_colour_is_evened_out_behind_the_filter();
+  a_signal_upside_down_is_the_same_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

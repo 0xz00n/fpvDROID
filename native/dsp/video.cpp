@@ -15,6 +15,7 @@
 #include "channel_filter.h"
 #include "deinterlace.h"
 #include "field_rhythm.h"
+#include "filter_colour.h"
 #include "line_draw.h"
 #include "line_hold.h"
 #include "line_separator.h"
@@ -40,8 +41,9 @@ class Decoder {
 public:
   // picture: the switches, which whoever owns the decoder may change at any time (FrontEnd::set_picture)
   Decoder(double fs, FrameSink sink, const DecoderOpts &o, const std::atomic<PictureOpts> &picture)
-      : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), drawer(o.width, fs),
-        sep(fs, o.width), burst(o.hold), filt(fs, o.colour), hold(fs, o.coast ? o.coast_s : 0) {
+      : fs(fs), sink(std::move(sink)), o(o), picture(picture), levels(fs, o.follow_levels), filter_colour(fs),
+        drawer(o.width, fs, filter_colour), sep(fs, o.width, filter_colour), burst(o.hold), filt(fs, o.colour),
+        hold(fs, o.coast ? o.coast_s : 0) {
     lp_sync.design(1.0e6, fs);
     acq.resize(static_cast<size_t>(fs * 0.06));  // 60 ms
     set_std(o.std_force == 2 ? kPal : kNtsc);
@@ -82,7 +84,12 @@ public:
   }
 
   // The sync as the front end's channel filter steers by it (channel_filter.h).
-  ChannelFilter::Sync sync() const { return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref}; }
+  ChannelFilter::Sync sync() const {
+    return {acquiring, sync_snr(), levels.tip, levels.blank, depth_ref, levels.sign};
+  }
+  // ... and that filter as the samples about to come went through it (FrontEnd::decode, ahead of each block): what
+  // it took of the colour is given back, unless that is switched off (DecoderOpts::filter_colour).
+  void filtered_by(ChannelFilter::Shape f) { filter_colour.set_filter(o.filter_colour ? f : ChannelFilter::Shape{}); }
 
   // A block of discriminator output, MHz.
   // Each piece of up to kPiece samples goes through in two passes. First the sync path (a 1 MHz low-pass and a
@@ -147,6 +154,9 @@ private:
   double od_ls = 0, od_T = 0;
   uint64_t od_at = UINT64_MAX;
   SampleRings R;  // what the filters below have made of the samples so far (R.n <= n: filter_to)
+  // What the front end's channel filter took of the colour at each brightness, as the samples in hand went through
+  // it (filtered_by; filter_colour.h): both drawers give it back
+  FilterColour filter_colour;
   LineDrawer drawer;  // a line into its row, out of what the notch chain made of it
   // With the comb filter (PictureOpts::comb): the whole-line separator (line_separator.h), in place of the notch
   // chain and LineDrawer, off the discriminator's output as it is. It draws each line once the lines it is combed
@@ -351,6 +361,7 @@ private:
     stream_epoch++;
     drawer.set_std(s);
     burst.set_std(&s == &kPal);
+    filter_colour.set_std(s);
   }
 
   // The picture switches as they now stand, for the line that begins.
@@ -804,7 +815,7 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
   _wi.assign(kHb - 1 + kTab, 0.f);
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
-  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out);
+  if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);
   set_shift(shift_hz);
 }
 
@@ -823,6 +834,9 @@ DecoderStats FrontEnd::stats() const {
 }
 
 void FrontEnd::decode(const std::vector<float> &d, double t_end) {
+  // (the filter demod() has in use now: this block's, or with the two halves on two threads that of a block
+  // a moment after it, which matters to a few lines' colour when the filter changes)
+  if (_chan) _dec->filtered_by(_chan->in_use());
   _dec->push_block(d.data(), d.size(), t_end);
   if (_chan) _chan->steer(_dec->sync(), static_cast<double>(d.size()) / _fs_out);
 }

@@ -11,7 +11,7 @@
 // 12 dB over the noise, +2 to +4.5 dB at 3 to 6 dB, and four lines in five finding their hsync where half did.
 // Narrower than the swing and the picture breaks up; on a clean signal the filter costs fine detail, so it is out
 // then. Out, the stream is only delayed by as much as the filter delays it, so that the picture does not step
-// sideways when it comes in.
+// sideways when it comes in. (What it does to the colour is undone in the picture: filter_colour.h.)
 //
 // Two sides, as the front end has two (FrontEnd::demod, decode), each on its own thread: decode()'s says what is
 // wanted (steer), demod()'s does it (retune, run). What is wanted crosses from the one to the other whole.
@@ -29,16 +29,25 @@ public:
   static constexpr int kTaps = 23;
   static constexpr int kHistory = kTaps - 1;  // samples of the stream that run() wants room for ahead of a chunk
 
-  // fs: the stream's sample rate where the filter sits (just ahead of the discriminator)
-  explicit ChannelFilter(double fs);
+  // fs: the stream's sample rate where the filter sits (just ahead of the discriminator). always_in: in whatever
+  // the sync's noise, as soon as there are levels to put it by (DecoderOpts::channel_filter_in: for the bench)
+  explicit ChannelFilter(double fs, bool always_in = false);
+
+  // A filter: how wide (MHz; 0: out), and its middle, MHz above the carrier.
+  struct Shape {
+    float width = 0, centre = 0;
+  };
+  // The taps of one `width` MHz wide at the sample rate fs: a windowed-sinc low-pass, the same from either end.
+  static void taps(float width, double fs, float h[kTaps]);
 
   // ---- decode()'s side ----
   // The sync as the decoder has it.
   struct Sync {
     bool acquiring;    // there is no lock
     float snr;         // the sync depth over its noise (sync_noise.h; 0: not known)
-    float tip, blank;  // the levels, MHz of discriminator output
+    float tip, blank;  // the levels, MHz of discriminator output, the signal the right way up (sync_levels.h)
     float depth_ref;   // the sync depth of better times (MHz; 0: none yet)
+    float sign = 1;    // the polarity: -1 for a signal that is upside down in the stream (sync at the high end)
   };
   // After every block (`seconds` of signal): in or out, by how noisy the decoder finds the sync, and how wide and
   // where, by the levels it has. In whole MHz and quarters of one, so that it is not retuned for nothing.
@@ -61,6 +70,9 @@ public:
 
   // ---- any thread ----
   float width() const { return _want.load(std::memory_order_relaxed).width; }  // as wanted, MHz (0: out)
+  // The filter retune() last took: what the samples that demod()'s side is giving out now went through. (A reader
+  // on another thread may still have samples from before it in hand: as many as wait between the two.)
+  Shape in_use() const { return _used.load(std::memory_order_relaxed); }
   uint64_t changes() const { return _changes.load(std::memory_order_relaxed); }  // times it came in, went out or was retuned
 
 private:
@@ -74,11 +86,9 @@ private:
   void fir(const float *s, int n, std::vector<float> &out) const;
 
   double _fs;
-  // What steer() wants and retune() takes: one value, stored and read whole.
-  struct Want {
-    float width = 0, centre = 0;  // MHz: how wide (0: out), and its middle above the carrier
-  };
-  std::atomic<Want> _want{};
+  bool _always_in;
+  // What steer() wants and retune() takes, and what retune() took: each one value, stored and read whole.
+  std::atomic<Shape> _want{}, _used{};
   std::atomic<uint64_t> _changes{0};
   // steer(): is the sync noisy (noisy: the filter is in); how long the lock has been gone; where the levels put
   // the filter's middle and the sync depth, both smoothed (_at_n: times measured); and the deepest sync depth seen

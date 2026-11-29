@@ -10,9 +10,9 @@ option(FPVDROID_RADIO "Build the radio (wifi-sdr + devourer + libusb)" ON)
 
 # ---- DSP: no hardware, shared by the app and the desktop tools ----
 add_library(fpvdroid_dsp STATIC dsp/video.cpp dsp/acquire.cpp dsp/burst_lock.cpp dsp/channel_filter.cpp
-            dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/fold.cpp dsp/line_draw.cpp
-            dsp/line_hold.cpp dsp/line_separator.cpp dsp/picture_filters.cpp dsp/spectrum.cpp dsp/step_grid.cpp
-            dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/vert_sync.cpp dsp/log.cpp)
+            dsp/dc_restore.cpp dsp/deinterlace.cpp dsp/demod.cpp dsp/field_rhythm.cpp dsp/filter_colour.cpp dsp/fold.cpp
+            dsp/line_draw.cpp dsp/line_hold.cpp dsp/line_separator.cpp dsp/picture_filters.cpp dsp/spectrum.cpp
+            dsp/step_grid.cpp dsp/digital.cpp dsp/wifi.cpp dsp/sync_levels.cpp dsp/vert_sync.cpp dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)

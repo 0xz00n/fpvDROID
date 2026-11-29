@@ -95,6 +95,12 @@ struct DecoderOpts {
   // reaches it, and a weak signal's picture has fewer sparkles and less snow. (It goes by the hold's measure of
   // the sync's noise: without the hold there is no filter either.)
   bool channel_filter = true;
+  // The filter takes more of a colour at some brightnesses than at others, and that is given back when the line is
+  // drawn (filter_colour.h). Off: the colour as the filter leaves it.
+  bool filter_colour = true;
+  // For the bench (kp_replay --filter-in): the channel filter in whatever the sync's noise, to see what it does to
+  // a clean picture.
+  bool channel_filter_in = false;
 };
 
 // The picture switches: one value, given to a FrontEnd when it is made and changed with set_picture(). A new set

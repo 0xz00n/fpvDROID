@@ -18,7 +18,8 @@
 //  - to RGB. A noisy signal's colour is calmed first (BurstLock::calm). Its coloured snow is as fine as the colour
 //    filter lets it be, a megahertz and more across, and another on every line, while the picture's colours change
 //    slowly both ways: so U and V are the mean over some pixels either side, and of that only a share is this
-//    line's, the rest what the lines above it in the field had there.
+//    line's, the rest what the lines above it in the field had there. And behind the front end's channel filter
+//    the colour is sized for the brightness it lies on (filter_colour.h).
 // PAL's subcarrier makes 283.75 cycles a line and its V is switched on every second line, so there the brightness
 // detail in the colour band has opposite signs two lines apart, not one. The comb is the same one with the lines two
 // above and two below (lag). A line whose V is switched has its colour band mirrored back first, so that every
@@ -32,6 +33,7 @@
 #include <vector>
 
 #include "burst_lock.h"
+#include "filter_colour.h"
 #include "rings.h"
 #include "sync_levels.h"
 #include "video_std.h"
@@ -49,7 +51,9 @@ public:
     uint64_t epoch = 0;
   };
 
-  LineSeparator(double fs, int width);
+  // filter: what the front end's channel filter took of the colour at each brightness while it is in
+  // (filter_colour.h), which is given back
+  LineSeparator(double fs, int width, const FilterColour &filter);
   void set_std(const VideoStd &s);
   // How clean the sync reads now (SyncNoise::snr): the noisier, the less of the brightness's fine detail is kept
   // (roll_off).
@@ -96,7 +100,8 @@ private:
                                 // reference (refer)
     std::vector<float> yl;      // its brightness below the colour band
     double ph0 = 0;             // the oscillator's phase at the line's first sample, rad
-    float depth = 0;            // the sync depth it was taken against, MHz
+    float depth = 0;            // the sync depth it was taken against, MHz ...
+    float sign = 1, blank = 0;  // ... the polarity, and blanking where the stream has it (sign * the level)
     // The turn from the oscillator onto the reference: (r, i) there is (r rr - i ri, r vr + i vi) here. (vr, vi) is
     // (ri, rr), and the other way round on a PAL line whose V is switched: its colour band is mirrored back with
     // the turn, so that every line's colour is kept the same way round.
@@ -121,6 +126,7 @@ private:
   static constexpr float kFull = 0.10f, kNone = 0.30f;  // brightness mismatch (of black to white): comb whole, none
   static constexpr float kNear = 0.03f;  // colour bands this near (at baseband, of black to white) are alike
   static constexpr int kCalmCell = 4;  // a cell of the calm drawing, pixels (Calm::cells counts those)
+  static_assert(FilterColour::kStretch <= kPost);  // (size_by_brightness: the last stretch reaches into the margin)
   // lines kept: the one that ended last, the one draw() draws lag() lines before it, the one that far before that
   static constexpr int kKept = 5;
 
@@ -129,18 +135,20 @@ private:
   // The line that ended so many lines before the last one.
   const Line &back(int lines) const { return _line[(_last + kKept - lines) % kKept]; }
   // take()'s passes
-  void onto_grid(Line &l, double base, int64_t first, float sign, float blank);
+  void onto_grid(Line &l, double base, int64_t first);
   Burst burst_of(const Line &l) const;
   // draw()'s passes
   void grey(uint32_t *row, const Line &l);
   void separate(const Line *up, const Line &mid, const Line *dn);
   void mean_with_above(bool there);
   void calm_colour(const Line &l, bool runs_on);
+  void size_by_brightness(const Line &l);
   const float *rolled_off();
   void paint(uint32_t *row, const float *y, float k_uv);
 
   double _fs;
   int _w, _n;  // the picture's pixels, and a line's with its margins (a multiple of 4)
+  const FilterColour &_filter;
   bool _pal = false;
   int _lag = 1;  // rows between a line and each of the two it is combed with
   double _a0 = 0, _step = 1, _wsc = 0;  // picture start after the line's (samples; less kLateUs), samples a pixel,

@@ -4,6 +4,7 @@
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
 //             [--as20] [--frames] [--woven] [--comb] [--smooth]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
+//             [--filter-in] [--no-filter-colour]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
 //   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: as the adapter
@@ -15,6 +16,8 @@
 //   (and of levels that slide), without its vertical flywheel, without its holding of the grid through a weak
 //   signal, without its coasting through a dropout, without the front end's channel filter for a noisy one
 //   (DecoderOpts), to see what each does by itself. --coast-s S: coast for S seconds at most (5).
+//   --filter-in: that filter in whatever the sync's noise, to see what it does to a clean picture.
+//   --no-filter-colour: the colour as the filter leaves it, not evened out over the brightness (filter_colour.h).
 //   --grid FILE: where the decoder has its line grid and its field, a row for every block of 65536 samples: samples
 //   done, acquiring, the line's start (samples), line period (us), field, the field's start (samples), tip, blank,
 //   lock, frames, held, sync snr, channel filter (MHz), --fade's ratio now (dB; 0 without), the sync depth of better
@@ -98,6 +101,8 @@ int main(int argc, char **argv) {
     else if (k == "--no-coast") dec.coast = false;
     else if (k == "--coast-s") dec.coast_s = std::atof(v());
     else if (k == "--no-filter") dec.channel_filter = false;
+    else if (k == "--filter-in") dec.channel_filter_in = true;
+    else if (k == "--no-filter-colour") dec.filter_colour = false;
     else if (k == "--grid") grid_file = v();
     else if (k == "--loop") loop = static_cast<size_t>(std::atof(v()));
     else if (k == "--fade") fade = pairs_of(v());
@@ -118,7 +123,7 @@ int main(int argc, char **argv) {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
                            "       [--as20] [--frames] [--woven] [--comb] [--smooth]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
-                           "       [--grid FILE] [-v]\n"
+                           "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...]\n"
                            "       [--undc | --no-undc] [--undc-us US] [--undc-fixed]\n");
       return 2;
