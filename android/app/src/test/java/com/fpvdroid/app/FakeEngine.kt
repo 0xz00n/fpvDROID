@@ -72,6 +72,9 @@ class FakeEngine : Engine {
     /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
     var lateBusy = 0L
     var dspLoad = 0.3
+    /** The antennas in the status: "diversity" as Radio::status_json names it, and on "best" the one in use (0 A, 1 B). */
+    var diversity = "off"
+    var activeAntenna = 0
     val pilots = ArrayList<Pilot>()
     /**
      * When each pilot (by frequency) was last seen, on the fake clock, for "age_s": the whole seconds since the radio
@@ -267,7 +270,7 @@ class FakeEngine : Engine {
         return (gain != db).also { gain = db }
     }
 
-    @Synchronized override fun setDiversity(on: Boolean) = rec("setDiversity", on)
+    @Synchronized override fun setDiversity(mode: Int) = rec("setDiversity", mode)
 
     @Synchronized override fun setBlindSpotRepair(on: Boolean) = rec("setBlindSpotRepair", on)
 
@@ -334,7 +337,8 @@ class FakeEngine : Engine {
             put("colour", locked)
         })
         o.put("antennas", JSONObject().apply {
-            put("combine", false); put("snr_a", 0); put("snr_b", 0); put("snr_c", 0); put("b_share", 0)
+            put("diversity", diversity); put("active", activeAntenna); put("switches", 0)
+            put("snr_a", 24); put("snr_b", 19); put("snr_c", 26); put("b_share", 0)
             put("a_fade", 0); put("rescued", 0); put("coherence", 0)
         })
         o.put("test", testResult ?: JSONObject.NULL)

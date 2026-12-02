@@ -31,8 +31,8 @@ interface Engine {
     fun setWatchRate(rateSel: Int): Boolean
     /** Gain: fixed, in dB; below 0, chosen by the radio (it goes down while the stream is clipped). Never the chip's own. */
     fun setGain(db: Double): Boolean
-    /** Both antennas combined before demodulation. At once. */
-    fun setDiversity(on: Boolean)
+    /** What a watch does with the two antennas ([Diversity.code]: 0 A alone, 1 combined, 2 the cleaner). At once. */
+    fun setDiversity(mode: Int)
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
@@ -128,7 +128,7 @@ object Native : Engine {
     external override fun streamTest(rateSel: Int, seconds: Double)
     external override fun setWatchRate(rateSel: Int): Boolean
     external override fun setGain(db: Double): Boolean
-    external override fun setDiversity(on: Boolean)
+    external override fun setDiversity(mode: Int)
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)

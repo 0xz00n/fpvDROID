@@ -115,9 +115,13 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   bottom lines to the display, and say when the picture is drawn straight to the screen.
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
-  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (both antennas
-  combined: fit two, though a missing one drops out by itself; on unless switched off; it adds about half again
-  to the work of one of the two processing threads), tune beside the channel (keeps the
+  session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
+  both antennas combined, fit two, though a missing one drops out by itself; it adds about half again to the work
+  of one of the two processing threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
+  1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
+  phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
+  --time`), and path B is still read, repaired and watched for clipping. Off: antenna A alone. A phone that had the
+  old switch saved gets Combine for on and Off for off), tune beside the channel (keeps the
   picture off the chip's DC point; at 40 MS/s only: at 20 the stream is too narrow and the radio stays on
   the channel), blind spot repair (there, and without tuning beside the channel, what the chip's DC filter does to
   the picture is undone in the samples instead; on unless switched off, which saves a slower phone the work; see
@@ -312,6 +316,8 @@ build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings
 build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.json; a carrier too weak for the scanner is taken where the app watched it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware
 KP_SIM_FILE=rec/r4.cs16 KP_SIM_LEAD_NS=146 build/desktop/kp_sim --watch 5769 --diversity   # path B 146 ns ahead of A: the combiner measures and undoes it
+KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --watch 5769 --best   # Diversity Best: the antenna in use and its changes every second
+build/desktop/kp_radio_tests --time   # what the combiner costs a sample, combining and in Best
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --sweep 5635 5955   # the Spectrum tab's sweep: its band picture every second
 build/desktop/kp_gen rec/dji --digital dji --mhz 5770 --centre 5770   # a digital one: hdzero, narrow, dji, dji_idle, wifi, ofdm
 KP_SIM_FILE=rec/dji.cs16 build/desktop/kp_sim --sweep 5635 5955   # ... among the band picture's "signals", its carrier with "kind":"dji"

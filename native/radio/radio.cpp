@@ -15,6 +15,15 @@
 
 namespace kp {
 
+const char *diversity_name(Diversity d) {
+  switch (d) {
+    case Diversity::Combine: return "combine";
+    case Diversity::Best: return "best";
+    case Diversity::Off: break;
+  }
+  return "off";
+}
+
 int64_t now_ms() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
       .count();
@@ -281,8 +290,6 @@ bool Radio::set_watch_rate(int rate_sel) {
   return true;
 }
 
-void Radio::set_combine(bool on) { _combine = on; }
-
 void Radio::set_conceal(bool on) { _gate.set_enabled(on); }
 
 void Radio::set_fast_cores(bool on) { _fast_cores = on; }
@@ -532,7 +539,7 @@ void Radio::fall_back(double hz) {
 // runs (patches/README.md): nothing restarts and no samples are lost, at most the line the change falls in shows it.
 void Radio::watch_gain(const Bank &b, int64_t t_ms) {
   bool changed = _gain.watch(_iq.data(), _iq.size(), t_ms);
-  if (!changed && _combine.load()) {
+  if (!changed && both_paths()) {
     const std::vector<cf> &iqb = path_b(b);
     changed = _gain.watch(iqb.data(), iqb.size(), t_ms);
   }
@@ -590,27 +597,36 @@ void Radio::handle_watch(Bank &b) {
   _watch_seq = b.seq;
   unpack(b, kPathA, _iq);
   _iqb_fresh = false;
+  take_diversity(b.fs);
   watch_gain(b, t);
   measure_snr(_iq, b.fs, b.shift_hz);  // path A, as without combining
   // both paths as they came in (path B unpacked only while a recording writes it)
   _rec.bank({b.fs, b.centre_hz, b.shift_hz, _gain.asked_db()}, _iq,
             [&]() -> const std::vector<cf> & { return path_b(b); });
   // the chip's DC filter undone on each path in use, ahead of the combiner
-  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, t, _iq, _combine.load() ? &path_b(b) : nullptr);
+  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, t, _iq, both_paths() ? &path_b(b) : nullptr);
   combine_antennas(b, gap, t);
   demod_for_decoder(gap, b.t_sampled);
 }
 
-// Two-antenna video: path B lined up and turned into step with A and both weighted by their SNR, in place of A
-// in _iq. gap: the combiner must not delay path B with samples from before the hole.
+// The Diversity setting, taken once for the whole bank: path B's clipping watch, its repair and the combiner all go
+// by the same. A change starts the combiner afresh.
+void Radio::take_diversity(double fs) {
+  const Diversity d = _diversity.load();
+  if (d == _bank_diversity) return;
+  _bank_diversity = d;
+  _combiner.reset(fs, d == Diversity::Best);
+  KP_LOGI("radio: video antennas %s", d == Diversity::Combine ? "A + B combined"
+                                      : d == Diversity::Best  ? "the cleaner of A and B"
+                                                              : "A only");
+}
+
+// Two-antenna video, in place of A in _iq: path B lined up and turned into step with A, and both weighted by their
+// SNR (Combine) or the cleaner of the two taken (Best). gap: the combiner must not delay path B with samples from
+// before the hole.
 void Radio::combine_antennas(const Bank &b, bool gap, int64_t t_ms) {
   if (gap) _combiner.cut();
-  const bool comb = _combine.load();
-  if (comb != _combine_was) {
-    _combiner.reset(b.fs);
-    _combine_was = comb;
-    KP_LOGI("radio: video antennas %s", comb ? "A + B combined" : "A only");
-  }
+  const bool comb = both_paths();
   if (comb) {
     const std::vector<cf> &iqb = path_b(b);
     _combiner.process(_iq.data(), iqb.data(), std::min(_iq.size(), iqb.size()));
@@ -619,12 +635,12 @@ void Radio::combine_antennas(const Bank &b, bool gap, int64_t t_ms) {
   // once a second: the combiner's numbers for the status
   _comb_t0_ms = t_ms;
   ComboStatus cs;
-  cs.on = comb;
+  cs.mode = _bank_diversity;
   if (comb) cs.s = _combiner.take_stats();
   bool news;
   {
     std::lock_guard<std::mutex> l(_m);
-    news = comb && (!_comb_status.on || cs.s.lag != _comb_status.s.lag ||
+    news = comb && (_comb_status.mode == Diversity::Off || cs.s.lag != _comb_status.s.lag ||
                     cs.s.lag_measured != _comb_status.s.lag_measured);
     _comb_status = cs;
   }
@@ -896,7 +912,10 @@ std::string Radio::status_json() {
     << ",\"rephases\":" << _vstats.rephases << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
   {
     const auto &d = _comb_status.s;
-    o << ",\"antennas\":{\"combine\":" << (_comb_status.on ? "true" : "false") << ",\"snr_a\":" << num(d.snr_a_db)
+    // "diversity": "off", "combine" or "best"; "active", "switches": in Best, the path in use (0 = A, 1 = B) and the
+    // changes of path in the last second
+    o << ",\"antennas\":{\"diversity\":" << jstr(diversity_name(_comb_status.mode)) << ",\"active\":" << d.active
+      << ",\"switches\":" << d.switches << ",\"snr_a\":" << num(d.snr_a_db)
       << ",\"snr_b\":" << num(d.snr_b_db) << ",\"snr_c\":" << num(d.snr_c_db) << ",\"b_share\":" << num(d.b_share)
       << ",\"a_fade\":" << num(d.a_fade) << ",\"rescued\":" << num(d.rescued) << ",\"coherence\":" << num(d.coherence)
       << ",\"lag\":" << d.lag << ",\"lag_measured\":" << (d.lag_measured ? "true" : "false") << "}";

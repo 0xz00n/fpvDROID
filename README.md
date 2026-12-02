@@ -111,7 +111,9 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 - Sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
   itself when 40 keeps dropping out.
-- Diversity combines both of the adapter's antennas, so a fade on one is covered by the other.
+- Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
+  other. Best uses the cleaner antenna at a time, for less processing, and changes over without a jump in the
+  picture. Off uses one antenna.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the

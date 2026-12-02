@@ -42,6 +42,11 @@ struct BankMeta;
 
 namespace kp {
 
+// What a watch does with the adapter's two antennas (path A and path B): A alone; both combined (maximal-ratio,
+// combine.h); or the cleaner of the two alone at a time (combine.h, select), for less processing than combining.
+enum class Diversity { Off, Combine, Best };
+const char *diversity_name(Diversity d);  // "off", "combine", "best"
+
 class Radio {
 public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while
@@ -90,15 +95,14 @@ public:
   bool set_offset_tuning(bool on);
   // The hardware centre off-centre tuning picks for a pilot at hz, streaming at fs.
   static double offset_centre(double hz, double fs);
-  // Two-antenna video: true = paths A and B combined before demodulation (combine.h), false = A only. Takes
-  // effect at once (no retune).
-  void set_combine(bool on);
+  // Two-antenna video (Diversity above). Takes effect at once (no retune). Off by default.
+  void set_diversity(Diversity d) { _diversity = d; }
   // The decoder's picture switches (video.h), for the watch that is running and those after it. Takes effect
   // within a line of video (no retune). Any thread.
   void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
   struct ComboStatus {
-    bool on = false;
-    Combiner::Stats s;  // the last second; the time offset between the paths as of its end
+    Diversity mode = Diversity::Off;
+    Combiner::Stats s;  // the last second; the time offset between the paths as of its end (none while Off)
   };
   ComboStatus combine_status();
   // Debug switches (the app's "env" extra: KP_CONCEAL, KP_FAST_CPUS, KP_APP_GAIN and the decoder's helps,
@@ -168,6 +172,7 @@ private:
   bool stream_restarted(const Bank &b, int64_t t_ms);
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
+  void take_diversity(double fs);
   void watch_gain(const Bank &b, int64_t t_ms);
   std::vector<cf> &path_b(const Bank &b);
   void measure_snr(const std::vector<cf> &iq, double fs, double shift_hz);
@@ -253,8 +258,9 @@ private:
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;
   // two-antenna video
-  std::atomic<bool> _combine{false};
-  bool _combine_was = false;  // what the last bank did (the combiner restarts on a change)
+  std::atomic<Diversity> _diversity{Diversity::Off};
+  Diversity _bank_diversity = Diversity::Off;  // _diversity as the bank in hand took it (take_diversity)
+  bool both_paths() const { return _bank_diversity != Diversity::Off; }  // path B is in use
   Combiner _combiner;
   int64_t _comb_t0_ms = 0;
   ComboStatus _comb_status;  // under _m

@@ -3,6 +3,7 @@ package com.fpvdroid.app
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import com.fpvdroid.app.FakeEngine.Call
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
@@ -53,7 +54,7 @@ class MainActivityScenariosTest : AppHarness() {
         assertTrue(c.toString(), call("setPicture", true, true, true) in c)
         assertTrue(c.toString(), call("setView", ViewOpts(4f / 3f, Settings.FIT, 1f)) in c)
         assertTrue(c.toString(), call("setWatchRate", 1) in c)
-        assertTrue(c.toString(), call("setDiversity", true) in c)
+        assertTrue(c.toString(), call("setDiversity", Diversity.COMBINE.code) in c)
         assertTrue(c.toString(), call("setBlindSpotRepair", true) in c)
         assertTrue(c.toString(), call("setOffsetTuning", true) in c)
         assertTrue(c.toString(), call("setGain", -1.0) in c)   // automatic
@@ -373,30 +374,76 @@ class MainActivityScenariosTest : AppHarness() {
         val at40 = call("setWatchRate", 1)
         val at20 = call("setWatchRate", 2)
         val repair = call("setBlindSpotRepair", true)
+        val combine = call("setDiversity", Diversity.COMBINE.code)
+        val best = call("setDiversity", Diversity.BEST.code)
+        val off = call("setDiversity", Diversity.OFF.code)
 
         fake.clearCalls()
         pick(control("Sample rate") as Segmented, 1, 2)   // 20 MS/s
-        assertChanges(at20, auto, call("setDiversity", true), repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertChanges(at20, auto, combine, repair, call("setOffsetTuning", true), call("watch", f2, false))
         assertFalse(savedSettings().rate40)
 
         fake.clearCalls()
-        click(control("Diversity"))
-        assertChanges(at20, auto, call("setDiversity", false), repair, call("setOffsetTuning", true))   // at once: no re-watch
-        assertFalse(savedSettings().diversity)
+        pick(control("Diversity") as Segmented, 1, 3)   // Best
+        assertChanges(at20, auto, best, repair, call("setOffsetTuning", true))   // at once: no re-watch
+        assertEquals(Diversity.BEST, savedSettings().diversity)
+
+        fake.clearCalls()
+        pick(control("Diversity") as Segmented, 0, 3)   // Off
+        assertChanges(at20, auto, off, repair, call("setOffsetTuning", true))
+        assertEquals(Diversity.OFF, savedSettings().diversity)
 
         fake.clearCalls()
         pick(control("Sample rate") as Segmented, 0, 2)   // back to 40
-        assertChanges(at40, auto, call("setDiversity", false), repair, call("setOffsetTuning", true), call("watch", f2, false))
+        assertChanges(at40, auto, off, repair, call("setOffsetTuning", true), call("watch", f2, false))
 
         fake.clearCalls()
         click(control("Tune beside the channel"))
-        assertChanges(at40, auto, call("setDiversity", false), repair, call("setOffsetTuning", false), call("watch", f2, false))
+        assertChanges(at40, auto, off, repair, call("setOffsetTuning", false), call("watch", f2, false))
         assertFalse(savedSettings().offsetTune)
 
         fake.clearCalls()
         click(control("Blind spot repair"))   // off, for a phone short of processing: at once, no re-watch
-        assertChanges(at40, auto, call("setDiversity", false), call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertChanges(at40, auto, off, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
         assertFalse(savedSettings().blindSpotRepair)
+
+        fake.clearCalls()
+        pick(control("Diversity") as Segmented, 2, 3)   // Combine again
+        assertChanges(at40, auto, combine, call("setBlindSpotRepair", false), call("setOffsetTuning", false))
+        assertEquals(Diversity.COMBINE, savedSettings().diversity)
+    }
+
+    /** The Signal tab's line for the antennas: on Combine each and the two together, on Best each and the one in use, on Off none. */
+    @Test
+    fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
+        running()
+        showTab("Signal")
+        fun antennas() = views(menu).filterIsInstance<TextView>().flatMap { it.text.lines() }.firstOrNull { it.startsWith("Antenna") }
+        fake.diversity = "combine"
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · together 26 dB", antennas())
+        fake.diversity = "best"
+        fake.activeAntenna = 1
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · using B", antennas())
+        fake.diversity = "off"
+        advance(500)
+        assertNull(antennas())
+    }
+
+    /** Diversity was a switch: a phone that had it saved keeps what it chose, on as Combine and off as Off. */
+    @Test
+    fun aSavedDiversitySwitchBecomesCombineOrOff() {
+        fun saved(on: Boolean?): Diversity {
+            val p = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+            p.edit().clear().apply { if (on != null) putBoolean("diversity", on) }.commit()
+            return Settings(app).diversity
+        }
+        assertEquals(Diversity.COMBINE, saved(null))   // nothing saved: the default, Combine
+        assertEquals(Diversity.COMBINE, saved(true))
+        assertEquals(Diversity.OFF, saved(false))
+        Settings(app).diversity = Diversity.BEST   // and once chosen, the choice is what is read
+        assertEquals(Diversity.BEST, Settings(app).diversity)
     }
 
     @Test
@@ -447,7 +494,7 @@ class MainActivityScenariosTest : AppHarness() {
 
         fake.clearCalls()
         pick(control("Gain") as Segmented, 1, 2)   // Manual
-        val rest = arrayOf(call("setDiversity", true), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
+        val rest = arrayOf(call("setDiversity", Diversity.COMBINE.code), call("setBlindSpotRepair", true), call("setOffsetTuning", true), call("watch", f2, false))
         assertChanges(call("setWatchRate", 1), call("setGain", 30.0), *rest)
         assertFalse(savedSettings().gainAuto)
         layOut()

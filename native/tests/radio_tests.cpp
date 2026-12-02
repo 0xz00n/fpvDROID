@@ -1,12 +1,15 @@
 // kp_radio_tests: the radio's rules that need no adapter (ctest: "radio"). Plain checks, no framework: each
 // failed CHECK prints its line, and the program's exit status says whether any did.
+//   kp_radio_tests --time   what the two-antenna combiner costs a sample, combining and in select mode (Best)
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <iterator>
 #include <random>
@@ -920,11 +923,15 @@ static void steps_start_over_after_a_gap_but_not_for_ever() {
 // kFine times finer than the samples so that path B can lead path A by a fraction of a sample: B = j A / 2, `lead`
 // samples ahead (in steps of 1 / kFine; negative: behind). Each path has noise of its own (~27 dB SNR on A).
 // flat: a bare carrier instead, which correlates the same at every lag (no lag can be told, as on a flat picture).
+// amp_a, amp_b: each path's carrier size at sample i instead of 1000 and 500 (a fade); phase_a: A's phase at each
+// sample, as sent.
 struct TwoPaths {
   std::vector<cf> a, b;
 };
+using Amp = std::function<float(size_t)>;
 
-static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed) {
+static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed, const Amp &amp_a = nullptr,
+                          const Amp &amp_b = nullptr, std::vector<double> *phase_a = nullptr) {
   constexpr int kFine = 10, kPad = 16;  // fine steps a sample; samples generated either side for the lead
   const int lb = static_cast<int>(std::lround(lead * kFine));
   std::mt19937 rng(seed);
@@ -949,24 +956,31 @@ static TwoPaths two_paths(size_t n, double lead, bool flat, unsigned seed) {
   TwoPaths t;
   t.a.resize(n);
   t.b.resize(n);
+  if (phase_a) phase_a->resize(n);
   for (size_t i = 0; i < n; i++) {
     const double pa = ph[(i + kPad) * kFine], pb = ph[(i + kPad) * kFine + lb];
-    t.a[i] = cf(static_cast<float>(1000 * std::cos(pa)) + 30 * nd(rng), static_cast<float>(1000 * std::sin(pa)) + 30 * nd(rng));
-    t.b[i] = cf(static_cast<float>(-500 * std::sin(pb)) + 30 * nd(rng), static_cast<float>(500 * std::cos(pb)) + 30 * nd(rng));
+    const double ga = amp_a ? amp_a(i) : 1000, gb = amp_b ? amp_b(i) : 500;
+    t.a[i] = cf(static_cast<float>(ga * std::cos(pa)) + 30 * nd(rng), static_cast<float>(ga * std::sin(pa)) + 30 * nd(rng));
+    t.b[i] = cf(static_cast<float>(-gb * std::sin(pb)) + 30 * nd(rng), static_cast<float>(gb * std::cos(pb)) + 30 * nd(rng));
+    if (phase_a) (*phase_a)[i] = pa;
   }
   return t;
 }
 
-// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s). Each
-// process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one measurement.
+// The banks of t through the combiner, as the radio hands them over (8192 samples, ~205 us at 40 MS/s), and what
+// came out. Each process() gives the measurement one slice, and 64 slices make a verdict: 64 banks are one
+// measurement.
 static constexpr size_t kBank = 8192, kVerdict = 64 * kBank;
 
-static void feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
+static std::vector<cf> feed(Combiner &c, const TwoPaths &t, size_t from = 0, size_t to = SIZE_MAX) {
+  std::vector<cf> out;
   std::vector<cf> a(kBank);
   for (size_t at = from; at + kBank <= std::min(to, t.a.size()); at += kBank) {
     std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
     c.process(a.data(), t.b.data() + at, kBank);
+    out.insert(out.end(), a.begin(), a.end());
   }
+  return out;
 }
 
 static void combiner_starts_with_no_offset() {
@@ -1039,6 +1053,125 @@ static void combiner_first_verdict_is_not_held_to_the_start() {
   CHECK(c.take_stats().lag == -1);
 }
 
+// Best (select): the cleaner path alone.
+// How far each phase step of the output (the discriminator's reading) is from the transmitter's own: e[i] for the
+// step into sample i, wrapped to +-pi (e[0] = 0).
+static std::vector<double> phase_errors(const std::vector<cf> &out, const std::vector<double> &ph, size_t from) {
+  std::vector<double> e(out.size());
+  for (size_t i = 1; i < out.size(); i++)
+    e[i] = std::remainder(std::arg(out[i] * std::conj(out[i - 1])) - (ph[from + i] - ph[from + i - 1]), 2 * M_PI);
+  return e;
+}
+
+// A carrier size that goes from `from` to `to` (straight in dB) over banks [b0, b1), and stays there.
+static Amp ramp(float from, float to, size_t b0, size_t b1, Amp before = nullptr) {
+  return [=](size_t i) -> float {
+    if (i < b0 * kBank) return before ? before(i) : from;
+    const double f = std::min(1.0, static_cast<double>(i - b0 * kBank) / ((b1 - b0) * kBank));
+    return static_cast<float>(from * std::pow(to / from, f));
+  };
+}
+
+// Path A fades away (banks 24-32) and the stream goes over to B; A comes back (56-64), but with both clean nothing
+// changes; then B fades (72-80) and it goes back to A. Each change keeps the carrier's phase running: B is A turned
+// by 90 degrees (two_paths), so a change that did not turn with it would read 1.57 rad off at that sample.
+static void combiner_select_takes_the_cleaner_path() {
+  constexpr size_t kBanks = 96;
+  const Amp a = ramp(3, 1000, 56, 64, ramp(1000, 3, 24, 32));
+  const Amp b = ramp(500, 3, 72, 80);
+  std::vector<double> ph;
+  const TwoPaths t = two_paths(kBanks * kBank, 0, false, 21, a, b, &ph);
+  Combiner c(40e6);
+  c.reset(40e6, true);
+  CHECK(c.select());
+  std::vector<cf> out;
+  const auto banks = [&](size_t b0, size_t b1) {  // banks [b0, b1) through, their output kept; the numbers
+    const std::vector<cf> o = feed(c, t, b0 * kBank, b1 * kBank);
+    out.insert(out.end(), o.begin(), o.end());
+    return c.take_stats();
+  };
+  Combiner::Stats s = banks(0, 24);  // both clean: A, as it starts
+  CHECK(s.active == 0 && s.switches == 0 && s.b_share == 0);
+  // (27 and 21 dB as sent; the estimate reads low, as when combining: 24 and 20 there)
+  CHECK(s.snr_a_db > 20 && s.snr_a_db < 30 && s.snr_b_db > 17 && s.snr_b_db < 24 && s.snr_c_db == s.snr_a_db);
+  s = banks(24, 34);  // A fades: over to B
+  CHECK(s.active == 1 && s.switches == 1);
+  s = banks(34, 54);  // on B alone, A gone
+  CHECK(s.active == 1 && s.switches == 0 && s.b_share == 1 && s.snr_c_db == s.snr_b_db && s.a_fade == 1 &&
+        s.rescued == 1);
+  s = banks(54, 70);  // A back, both clean: stays on B
+  CHECK(s.active == 1 && s.switches == 0);
+  s = banks(70, kBanks);  // B fades: back to A
+  CHECK(s.active == 0 && s.switches == 1);
+  // The phase through every change of path (they fall on the start of a block): no step there. And on B alone, the
+  // picture is the transmitter's, B's noise and all.
+  const std::vector<double> e = phase_errors(out, ph, 0);
+  double worst = 0;
+  for (size_t i = Combiner::kBlock; i < e.size(); i += Combiner::kBlock) worst = std::max(worst, std::abs(e[i]));
+  CHECK(worst < 0.8);
+  double sq = 0;
+  for (size_t i = 36 * kBank; i < 54 * kBank; i++) sq += e[i] * e[i];
+  CHECK(std::sqrt(sq / (18 * kBank)) < 0.15);
+}
+
+// Path B early by 6 samples: in select mode too the combiner measures that and delays B, so that on B the picture
+// is where it is on A (B as it came would read the transmitter's phase 6 samples on).
+static void combiner_select_lines_the_paths_up() {
+  std::vector<double> ph;
+  const TwoPaths t = two_paths(kVerdict + 24 * kBank, 6, false, 22, ramp(1000, 3, 64, 72), nullptr, &ph);
+  Combiner c(40e6);
+  c.reset(40e6, true);
+  feed(c, t, 0, kVerdict);
+  Combiner::Stats s = c.take_stats();
+  CHECK(s.lag == 6 && s.lag_measured && s.active == 0);
+  const std::vector<cf> out = feed(c, t, kVerdict, kVerdict + 24 * kBank);
+  s = c.take_stats();
+  CHECK(s.active == 1 && s.switches == 1);
+  const std::vector<double> e = phase_errors(out, ph, kVerdict);
+  double sq = 0;
+  for (size_t i = 12 * kBank; i < out.size(); i++) sq += e[i] * e[i];
+  CHECK(std::sqrt(sq / (out.size() - 12 * kBank)) < 0.15);
+}
+
+// Select is the combiner's own setting: a reset() that does not say keeps it, and one that does keeps the offsets
+// measured as any reset() does.
+static void combiner_select_is_kept_over_a_reset() {
+  Combiner c(40e6);
+  CHECK(!c.select());
+  feed(c, two_paths(kVerdict, 6, false, 6));
+  CHECK(c.take_stats().lag == 6);
+  c.reset(40e6, true);
+  Combiner::Stats s = c.take_stats();
+  CHECK(c.select() && s.lag == 6 && s.lag_measured && s.active == 0);
+  c.reset(20e6);
+  CHECK(c.select() && c.take_stats().lag == 0);
+  c.reset(40e6);
+  CHECK(c.select() && c.take_stats().lag == 6);
+  c.reset(40e6, false);
+  CHECK(!c.select() && c.take_stats().lag == 6);
+}
+
+// kp_radio_tests --time: what the combiner costs a sample, combining and in select mode.
+static void time_combiner() {
+  const TwoPaths t = two_paths(128 * kBank, 0, false, 23);
+  for (const bool select : {false, true}) {
+    Combiner c(40e6);
+    c.reset(40e6, select);
+    std::vector<cf> a(kBank);
+    double best = 1e9;
+    for (int round = 0; round < 5; round++) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (size_t at = 0; at + kBank <= t.a.size(); at += kBank) {
+        std::copy(t.a.begin() + at, t.a.begin() + at + kBank, a.begin());
+        c.process(a.data(), t.b.data() + at, kBank);
+      }
+      best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+    std::printf("combiner %-8s %.2f ns a sample (copy included), %.1f %% of a core at 40 MS/s\n",
+                select ? "select" : "combine", best / t.a.size() * 1e9, best / t.a.size() * 40e6 * 100);
+  }
+}
+
 // ------------------------------------------------------------------------------------------ DecoderHelps
 // The table itself: no two rows with one name or one flag.
 static void decoder_helps_one_row_each() {
@@ -1087,7 +1220,11 @@ static void decoder_helps_not_by_other_names() {
   }
 }
 
-int main() {
+int main(int argc, char **argv) {
+  if (argc > 1 && std::strcmp(argv[1], "--time") == 0) {
+    time_combiner();
+    return 0;
+  }
   decoder_helps_one_row_each();
   decoder_helps_start_on();
   decoder_helps_by_name();
@@ -1097,6 +1234,9 @@ int main() {
   combiner_flat_picture_keeps_what_it_has();
   combiner_keeps_a_measured_offset_per_rate();
   combiner_first_verdict_is_not_held_to_the_start();
+  combiner_select_takes_the_cleaner_path();
+  combiner_select_lines_the_paths_up();
+  combiner_select_is_kept_over_a_reset();
   steps_settle_then_capture();
   steps_start_over_after_a_gap_but_not_for_ever();
   fallback_restarts();

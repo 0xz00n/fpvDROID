@@ -47,6 +47,12 @@ object Channels {
     }
 }
 
+/**
+ * What a watch does with the adapter's two antennas (native Radio::set_diversity, by [code]): antenna A alone, both
+ * combined, or the cleaner one at a time, for less processing than combining. In the Signal tab's order.
+ */
+enum class Diversity(val code: Int) { OFF(0), BEST(2), COMBINE(1) }
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -73,7 +79,8 @@ class Settings(private val prefs: SharedPreferences) {
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     // signal
     var rate40 by pref("rate40", true)
-    var diversity by pref("diversity", true)
+    // Diversity was a switch ("diversity", on by default): on is Combine, off is Off
+    var diversity by pref("diversity_mode", if (prefs.getBoolean("diversity", true)) Diversity.COMBINE else Diversity.OFF)
     var offsetTune by pref("offset_tune", true)
     var blindSpotRepair by pref("blind_spot_repair", true) // what the chip's blind spot does, undone in the samples
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)

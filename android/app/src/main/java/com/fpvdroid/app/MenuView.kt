@@ -691,8 +691,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 on.onSignal()
             }.sized(dpi(184f))))
         p.addView(divider(context))
-        p.addView(SettingRow(context, "Diversity", "Both of the adapter's antennas combined, so a fade on one is covered by the other",
-            Toggle(context, s.diversity) { v -> s.diversity = v; on.onSignal() }))
+        p.addView(SettingRow(context, "Diversity", "Combine adds both of the adapter's antennas, so a fade on one is covered by the other. Best uses the cleaner one, for less processing",
+            Segmented(context, listOf("Off", "Best", "Combine"), Diversity.entries.indexOf(s.diversity)) { i ->
+                s.diversity = Diversity.entries[i]
+                on.onSignal()
+            }.sized(dpi(216f))))
         p.addView(divider(context))
         // at 20 MS/s the stream is too narrow to sit beside the channel, and the radio stays centred whatever this says
         offsetRow = SettingRow(context, "Tune beside the channel", "Keeps the chip's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs sample rate 40",

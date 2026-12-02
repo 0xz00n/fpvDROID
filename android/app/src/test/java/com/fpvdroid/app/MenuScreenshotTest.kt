@@ -187,15 +187,20 @@ class MenuScreenshotTest {
     fun picture() = shoot("picture", Tab.PICTURE, live, 2400, 1080, tuned)
 
     @Test @Config(qualifiers = PHONE)
-    fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = false })
+    fun signal() = shoot("signal", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = Diversity.OFF })
 
     @Test @Config(qualifiers = PHONE)
     fun signalDiversity() = shoot("signal_diversity", Tab.SIGNAL, live.copy(
         stats = "USB 3 · 40 MS/s · processing 58% · 0 dropped · 0 restarts\nAntenna A 24 dB · B 19 dB · together 26 dB"),
-        2400, 1080, { tuned(); diversity = true })
+        2400, 1080, { tuned(); diversity = Diversity.COMBINE })
 
     @Test @Config(qualifiers = PHONE)
-    fun signalManualGain() = shoot("signal_gain", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = false; gainAuto = false; gainDb = 24f })
+    fun signalDiversityBest() = shoot("signal_diversity_best", Tab.SIGNAL, live.copy(
+        stats = "USB 3 · 40 MS/s · processing 41% · 0 dropped · 0 restarts\nAntenna A 24 dB · B 19 dB · using A"),
+        2400, 1080, { tuned(); diversity = Diversity.BEST })
+
+    @Test @Config(qualifiers = PHONE)
+    fun signalManualGain() = shoot("signal_gain", Tab.SIGNAL, live, 2400, 1080, { tuned(); diversity = Diversity.OFF; gainAuto = false; gainDb = 24f })
 
     /** A band picture as the radio draws it: the floor at 0 dB with a little noise, a hump for each carrier. */
     private fun spectrumOf(vararg carriers: Carrier, at: Double = 0.0, sweeps: Int = 2, lo: Int = 5635, hi: Int = 5955,

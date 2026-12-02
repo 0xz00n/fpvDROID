@@ -268,7 +268,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun applySignal(): Boolean {
         val rate = engine.setWatchRate(if (settings.rate40) 1 else 2)
         val gain = engine.setGain(if (settings.gainAuto) -1.0 else settings.gainDb.toDouble())
-        engine.setDiversity(settings.diversity)
+        engine.setDiversity(settings.diversity.code)
         engine.setBlindSpotRepair(settings.blindSpotRepair)
         return engine.setOffsetTuning(settings.offsetTune) || rate || gain
     }
@@ -583,7 +583,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             append(" · $dropped dropped · ${st.restarts} restarts")
             if (mode == Mode.WATCH && locked) pictureDelay()?.let { append("\n").append(it) }
             st.antennas?.let { a ->
-                if (a.combine) append("\nAntenna A %.0f dB · B %.0f dB · together %.0f dB".format(a.snrA, a.snrB, a.snrC))
+                val each = "\nAntenna A %.0f dB · B %.0f dB".format(a.snrA, a.snrB)
+                when (a.diversity) {
+                    Diversity.COMBINE -> append(each).append(" · together %.0f dB".format(a.snrC))
+                    Diversity.BEST -> append(each).append(" · using ").append(if (a.active == 1) "B" else "A")
+                    Diversity.OFF -> {}
+                }
             }
         }
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
@@ -842,7 +847,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         const val HINT_MS = 3000L
         const val BACKGROUND_CLOSE_MS = 30000L
         /** Said while [KeepingUp] has the phone falling behind. */
-        const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter, Smooth lines or Diversity."
+        const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null
