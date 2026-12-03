@@ -22,7 +22,7 @@
 // for kUpMs. A step up that is clipped again within kBounceMs halves the margin for the next one.
 //
 // A change of gain must not cost picture: the radio has it written to the chip while the stream runs (one register
-// for each antenna: wifi-sdr's StreamCfg::live_igi in fpvDROID's patch), never by starting the stream again, which
+// for each antenna: wifi-sdr's live gain, StreamCfg::live_igi), never by starting the stream again, which
 // would drop 150 ms of samples. What a change does show is the line it falls in, for a few microseconds (one
 // step's offset, as above). That is why the times below are short.
 //

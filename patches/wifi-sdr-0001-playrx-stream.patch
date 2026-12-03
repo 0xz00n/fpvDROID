@@ -1,8 +1,8 @@
 diff --git a/src/fw/stream8822b.S b/src/fw/stream8822b.S
-index 57c5d0d..1b155a3 100644
+index 0e6f157..57ae2d4 100644
 --- a/src/fw/stream8822b.S
 +++ b/src/fw/stream8822b.S
-@@ -26,9 +26,12 @@
+@@ -27,9 +27,12 @@
  #   +0x00 magic 0x57535431 ("WST1")  +0x04 seq (banks shipped)   +0x08 state (1 = running)
  #   +0x0C target5 (current bank)     +0x10 t_arm (us)           *+0x14 arm LA (0 = synthetic)
  #  *+0x18 period5                   *+0x1C guard5               *+0x20 data descriptor word 0
@@ -17,7 +17,7 @@ index 57c5d0d..1b155a3 100644
          .set    noreorder
          .set    mips16
  
-@@ -45,12 +48,43 @@
+@@ -46,12 +49,43 @@
          .endm
  
          # Write the C2H request in v0 and wait for the engine to take the packet (clobbers v0, v1).
@@ -62,7 +62,7 @@ index 57c5d0d..1b155a3 100644
          .endm
  
          .text
-@@ -90,6 +124,30 @@ bank:   lw      $3, 0x24($16)
+@@ -91,6 +125,30 @@ bank:   lw      $3, 0x24($16)
          addu    $2, $2, $4
          sw      $2, 0x0c($16)           # target5 = now5 + period5 + guard5
  5:      lw      $5, 0x0c($16)           # a1 = target5
@@ -93,7 +93,7 @@ index 57c5d0d..1b155a3 100644
  2:      NOW5
          subu    $2, $2, $5
          slti    $2, 0                   # T = now5 < target5
-@@ -131,6 +189,11 @@ bank:   lw      $3, 0x24($16)
+@@ -132,6 +190,11 @@ bank:   lw      $3, 0x24($16)
          sw      $2, 8($6)               # byte 11 = 0x10: C2H
          lw      $2, 4($4)
          SEND
@@ -105,7 +105,7 @@ index 57c5d0d..1b155a3 100644
          addiu   $4, 8
          addiu   $5, -1
          bnez    $5, 4b
-@@ -138,6 +201,10 @@ bank:   lw      $3, 0x24($16)
+@@ -139,6 +202,10 @@ bank:   lw      $3, 0x24($16)
          NOW5
          LI32    $6, 0xb8701098
          sw      $2, 12($6)              # end5
@@ -117,18 +117,18 @@ index 57c5d0d..1b155a3 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 72e29c5..0164db4 100644
+index 5cb18c1..bfa5430 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
-@@ -3,6 +3,7 @@
- 
+@@ -4,6 +4,7 @@
  #include <algorithm>
  #include <cmath>
+ #include <cstdio>
 +#include <cstdlib>
  #include <stdexcept>
  #include <tuple>
  
-@@ -14,6 +15,13 @@ namespace wsdr {
+@@ -15,6 +16,13 @@ namespace wsdr {
  
  using clk = std::chrono::steady_clock;
  
@@ -142,69 +142,54 @@ index 72e29c5..0164db4 100644
  const char *rx_state_name(RxState s) {
    switch (s) {
    case RxState::Closed: return "closed";
-@@ -87,7 +95,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
-   if (sys_fd >= 0)
-     o.reset = false; // a USB reset can re-enumerate the device and invalidate the granted fd
+@@ -101,7 +109,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
+   o.port = port;
+   o.sys_fd = sys_fd; // (Session::open then skips the USB reset)
    o.bw = cu && !initial.allow_gapped ? 20 : width_of(initial, cu); // 8812CU at 40 MS/s only gapped
--  o.channel = channel_for(initial.freq, o.bw);
-+  o.channel = channel_for(initial.centre > 0 ? initial.centre : initial.freq, o.bw);
-   o.thermal_track = false; // no host register traffic while streaming
-   auto s = std::make_unique<Session>(_log);
-   try {
-@@ -171,12 +179,18 @@ void Receiver::set(const RxSettings &s) {
-     n.gain_db = std::clamp(n.gain_db, 0.0, _caps.gain_max);
+-  const int centre = channel_for(initial.freq, o.bw);
++  const int centre = channel_for(hw_freq(initial), o.bw);
+   const Primary p = primary_for(centre, o.bw);
+   o.channel = p.channel;
+   o.offset = p.offset;
+@@ -202,7 +210,7 @@ void Receiver::set(const RxSettings &s) {
      const auto hw = [&](const RxSettings &x) {
        const int w = width_of(x, _caps.cu);
--      return std::make_tuple(channel_for(x.freq, w), w, x.rate_sel, x.agc, x.agc ? 0 : igi_for(x.gain_db, _caps.cu));
-+      return std::make_tuple(channel_for(x.centre > 0 ? x.centre : x.freq, w), w, x.rate_sel, x.agc);
+       // (a gain the running stream follows by itself is no hardware change)
+-      return std::make_tuple(channel_for(x.freq, w), w, x.rate_sel, x.agc,
++      return std::make_tuple(channel_for(hw_freq(x), w), w, x.rate_sel, x.agc,
+                              x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
+                              x.depth);
      };
--    const bool same_hw = hw(n) == hw(_set);
-+    const auto igi = [&](const RxSettings &x) { return x.agc ? 0 : igi_for(x.gain_db, _caps.cu); };
-+    const bool same_hw = hw(n) == hw(_set), same_gain = igi(n) == igi(_set);
-+    // fpvDROID: the gain alone, fixed before and after, on the 8812BU: the stream takes it as it runs
-+    // (StreamCfg::live_igi), and a run started later starts with it.
-+    const bool live = same_hw && !same_gain && !n.agc && !_caps.cu;
-     _set = n;
--    if (same_hw)
--      return; // nothing for the chip to do: keep streaming
-+    if (live)
-+      _live_igi = igi(n);
-+    if ((same_hw && same_gain) || live)
-+      return; // nothing for the chip to do, or nothing that needs a new start: keep streaming
-     _last_change = clk::now();
-     _cfg++;
-   }
-@@ -205,6 +219,8 @@ void Receiver::worker() {
-   } done{this};
+@@ -279,6 +287,8 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
+   unsigned short_depth = 0; // the last shortfall of posted transfers reported
 +  bool unwedge_tried = false; // fpvDROID: the last run ended wedged and this one is its one new start
 +  bool wedge_seen = false;    // fpvDROID: a run of this worker ended wedged (StreamCfg::unwedge_us, below)
    while (_active) {
      // Let a burst of setter calls settle before restarting.
      for (;;) {
-@@ -225,12 +241,13 @@ void Receiver::worker() {
-     {
-       std::lock_guard<std::mutex> l(_m);
-       cur = _set;
-+      _live_igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu); // fpvDROID: what this run starts with
-       gen = ++_gen;
-       cfg = _cfg;
-       _st.state = RxState::Starting;
+@@ -305,6 +315,7 @@ void Receiver::worker() {
+       if (!_sweep.empty()) {
+         step = static_cast<int>(_sweep_step % _sweep.size());
+         cur.freq = _sweep[step];
++        cur.centre = 0; // fpvDROID: a sweep step is centred on its own frequency
+         pass = _sweep_pass;
+         sweep_id = _sweep_id;
+         dwell_s = _dwell_s;
+@@ -318,7 +329,7 @@ void Receiver::worker() {
+       _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
 -    const int ch = channel_for(cur.freq, width);
-+    const int ch = channel_for(cur.centre > 0 ? cur.centre : cur.freq, width);
++    const int ch = channel_for(hw_freq(cur), width);
      const double fs = rate_of(cur.rate_sel);
-     const double centre = centre_of(ch, width);
+     const double centre = centre_of(ch);
      try {
-@@ -257,8 +274,26 @@ void Receiver::worker() {
+@@ -346,6 +357,20 @@ void Receiver::worker() {
      c.la.rate_sel = cur.rate_sel;
      // >= 20 MS/s needs ~13 ms of posted URBs; the 8812CU wants ~100 ms (FINDINGS §4)
-     c.depth = _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
-+    // AnalogRX: WSDR_URB_DEPTH overrides the posted bulk-IN transfers (Windows tuning experiments)
-+    if (const char *d = std::getenv("WSDR_URB_DEPTH"))
-+      if (std::atoi(d) > 0) c.depth = std::min(4096, std::atoi(d));
+     c.depth = cur.depth > 0 ? std::min(cur.depth, 1024) : _caps.cu || cur.rate_sel <= 2 ? 256 : 64;
 +    // fpvDROID: the onboard program frees a wedged C2H engine by itself after this wait (StreamCfg::unwedge_us):
 +    //  - on USB 3 only: a packet takes ~350 us on USB 2, which never wedges;
 +    //  - on Android only: that is where the wedge is met, and where this was measured;
@@ -221,11 +206,8 @@ index 72e29c5..0164db4 100644
 +      c.skip_late = std::atoi(e) != 0;
      c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
      c.la.no_cca = !cur.agc;
-+    c.live_igi = cur.agc || _caps.cu ? nullptr : &_live_igi; // fpvDROID: a change of gain alone needs no new start
-     // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width). The wide sets only where the rate carries
-     // them: a 40 MHz channel at 20 MS/s keeps the BW20 set (+-10 MHz) so nothing aliases into the band.
-     c.la.dfir = !_caps.cu && width >= 40 && fs >= width * 1e6 ? width : 0;
-@@ -285,15 +320,29 @@ void Receiver::worker() {
+     // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
+@@ -377,6 +402,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -240,8 +222,9 @@ index 72e29c5..0164db4 100644
 +    };
 +    uint32_t run_next = 0; // the run's own number (BankInfo::seq) of the bank after the last one delivered
      bool clean_start = false;
--    const auto on_bank = [&](const uint8_t *bank, const BankInfo &) {
-+    const auto on_bank = [&](const uint8_t *bank, const BankInfo &bi) {
+     // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
+     // are separate captures).
+@@ -388,11 +423,15 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -252,11 +235,12 @@ index 72e29c5..0164db4 100644
 +      seq += bi.seq - run_next; // fpvDROID: the run's count includes the banks it dropped before this one
 +      run_next = bi.seq + 1;
        meta.seq = seq++;
+       meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
 +      meta.end_us = bi.end_us;
        {
          std::lock_guard<std::mutex> l(_m);
          _st.banks++;
-@@ -319,12 +368,26 @@ void Receiver::worker() {
+@@ -437,12 +476,26 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -283,7 +267,7 @@ index 72e29c5..0164db4 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -333,10 +396,17 @@ void Receiver::worker() {
+@@ -451,6 +504,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -293,6 +277,10 @@ index 72e29c5..0164db4 100644
      }
      if (next != RxState::Starting)
        break;
+@@ -478,7 +534,11 @@ void Receiver::worker() {
+       }
+       continue;
+     }
 -    std::this_thread::sleep_for(std::chrono::milliseconds(100));
 +    // fpvDROID: was 100 ms. A restart is a hole in the stream (in the picture) as long as this pause, the next
 +    // start's drain and the bring-up of the run add up to; 10 ms brings a restart's hole from ~200 ms to ~55 ms
@@ -303,10 +291,10 @@ index 72e29c5..0164db4 100644
  }
  
 diff --git a/src/receiver.h b/src/receiver.h
-index f107565..22dfbe0 100644
+index 6e206ed..a726a70 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
-@@ -47,6 +47,9 @@ inline uint16_t model_pid(uint16_t vid, uint16_t pid) {
+@@ -40,6 +40,9 @@ namespace wsdr {
  
  struct RxSettings {
    double freq = 5180e6; // requested centre
@@ -316,17 +304,7 @@ index f107565..22dfbe0 100644
    int rate_sel = 5;     // fs = 80 MHz >> rate_sel: 5 = 2.5, 4 = 5, 3 = 10, 2 = 20, 1 = 40 MS/s; 0 = 80 MS/s
                          // (8812BU, gapped only: 80 MHz width + vendor BW80 RX DFIR, ~77 MHz at -6 dB)
    bool wide = true;     // at 40 MS/s: 40 MHz channel width (8812BU: + vendor BW40 RX DFIR; 8822C: devourer's
-@@ -55,7 +58,8 @@ struct RxSettings {
-                         // CCA/AGC freezes the LA in 120-sample runs (~7000/s with a strong analog FPV signal;
-                         // 0 at 40 MHz width or with CCA off, measured)
-   bool agc = false;     // true: chip AGC; false: fixed gain (OFDM CCA off, IGI pinned)
--  double gain_db = 30;
-+  double gain_db = 30;  // fpvDROID: on the 8812BU a change of this alone, the gain fixed before and after, is
-+                        // written to the chip while the stream runs (StreamCfg::live_igi): no restart, no gap
-   bool allow_gapped = false; // rate_sel below min_rate_sel streams gapped (see BankMeta::gapped)
- };
- 
-@@ -74,7 +78,8 @@ enum class RxState { Closed, Opening, Starting, Streaming, Lost, Error };
+@@ -72,7 +75,8 @@ enum class RxState { Closed, Opening, Starting, Streaming, Lost, Error };
  const char *rx_state_name(RxState s);
  
  struct BankMeta {
@@ -336,10 +314,10 @@ index f107565..22dfbe0 100644
    uint32_t gen = 0;      // stream run (changes on every restart: reset DSP state when it does)
    uint32_t cfg = 0;      // settings generation (changes only when the caller changed settings)
    double fs = 0;         // sample rate
-@@ -85,10 +90,22 @@ struct BankMeta {
-   bool cu = false;
-   bool gapped = false;   // each bank is a complete capture, but banks are not contiguous (a ~1.5 ms gap
-                          // between them): FFT within a bank only, no continuous recording
+@@ -88,10 +92,22 @@ struct BankMeta {
+   double gain_db = -1;   // fixed gain this bank was captured at, as the chip has it (gain_step steps); < 0:
+                          // chip AGC, or a gain change was under way (the 8812BU applies a gain change while
+                          // it streams: see Receiver::set)
 +  double end_us = 0;     // fpvDROID (from the Play RX fork): on the adapter's own clock, from the bank's last sample
 +                         // to its last packet shipped (BankInfo::end_us); with the time the bank came in, when its
 +                         // samples were taken (less the USB transfer)
@@ -359,10 +337,10 @@ index f107565..22dfbe0 100644
  struct RxStatus {
    RxState state = RxState::Closed;
    uint64_t banks = 0, restarts = 0;
-@@ -102,6 +119,15 @@ struct RxStatus {
-   bool settling = false; // a settings change is waiting to be applied (the run above is about to end)
-   bool gapped = false;   // the current run is gapped (BankMeta::gapped)
-   unsigned start_retries = 0; // stream starts repeated because the first packet never came (issue #2)
+@@ -109,6 +125,15 @@ struct RxStatus {
+   unsigned gain_retries = 0; // live gain transfers the chip refused and the stream sent again (since construction)
+   int step = -1;         // sweep step of the current run (-1: not sweeping)
+   uint32_t pass = 0;     // its sweep pass
 +  // fpvDROID: banks the 8822B stream dropped instead of delivering them, counted as it drops them: late among the
 +  // first few of a run / late or overrun mid-run (the run goes on; before, each of these ended it and showed in
 +  // restarts). Since open().
@@ -375,28 +353,41 @@ index f107565..22dfbe0 100644
  };
  
  class Receiver {
-@@ -158,6 +184,7 @@ private:
-   int _hw_channel = 0, _hw_width = 20;
-   BankSink _sink;
-   std::atomic<bool> _active{false}, _restart{false}, _open{false};
-+  std::atomic<int> _live_igi{-1}; // fpvDROID: the IGI the stream is to have as it runs (StreamCfg::live_igi)
-   std::thread _worker;
- };
- 
+@@ -155,8 +180,10 @@ public:
+       return 20;
+     // 8812BU at 20 MS/s: 40 MHz too, but not at the ends of 5 GHz, where the 40 MHz centres stop 10 MHz
+     // short (18/231 against 16/233) and would leave the frequency at or past fs/2
+-    return s.rate_sel == 1 || (!cu && channel_for(s.freq, 40) == channel_for(s.freq, 20)) ? 40 : 20;
++    return s.rate_sel == 1 || (!cu && channel_for(hw_freq(s), 40) == channel_for(hw_freq(s), 20)) ? 40 : 20;
+   }
++  // fpvDROID: the frequency the hardware centre is put nearest (RxSettings::centre, else freq)
++  static double hw_freq(const RxSettings &s) { return s.centre > 0 ? s.centre : s.freq; }
+   int lowest_rate_sel(const RxSettings &s) const {
+     return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
+   }
+@@ -167,7 +194,7 @@ public:
+     return s;
+   }
+   // The hardware centre (Hz) for these settings; freq - centre_for is BankMeta::shift_hz.
+-  static double centre_for(const RxSettings &s, bool cu) { return centre_of(channel_for(s.freq, width_of(s, cu))); }
++  static double centre_for(const RxSettings &s, bool cu) { return centre_of(channel_for(hw_freq(s), width_of(s, cu))); }
+   // freq lies inside the captured band, centre_for +- fs/2 (outside: another frequency's signal, shifted).
+   static bool in_reach(const RxSettings &s, bool cu) {
+     return std::abs(s.freq - centre_for(s, cu)) <= rate_of(s.rate_sel) / 2 + 1;
 diff --git a/src/session.cpp b/src/session.cpp
-index c876980..2574ec5 100644
+index 80ea25f..7284d3e 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
-@@ -2,6 +2,8 @@
+@@ -1,6 +1,8 @@
+ // SPDX-License-Identifier: GPL-2.0-only
  #include "session.h"
- #include "receiver.h" // model_pid
  
 +#include <cstdio>
 +#include <cstdlib>
  #include <stdexcept>
  
  #include "UsbOpen.h"
-@@ -9,7 +11,24 @@
+@@ -8,7 +10,24 @@
  
  namespace wsdr {
  
@@ -422,7 +413,7 @@ index c876980..2574ec5 100644
  
  static ChannelWidth_t width_of(int bw) {
    switch (bw) {
-@@ -85,7 +104,7 @@ void Session::open(const OpenOpts &o) {
+@@ -96,7 +115,7 @@ void Session::open(const OpenOpts &o) {
    }
    _s.adopt_handle(h);
    _s.adopt_lock(lock);
@@ -431,7 +422,7 @@ index c876980..2574ec5 100644
  
    devourer::DeviceConfig cfg;
    cfg.tuning.thermal_track = o.thermal_track;
-@@ -94,6 +113,17 @@ void Session::open(const OpenOpts &o) {
+@@ -105,6 +124,17 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
    cfg.tuning.j3_runtime_thread = false;
@@ -450,23 +441,24 @@ index c876980..2574ec5 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index a663615..883a9b4 100644
+index 47ef788..7272b43 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
-@@ -4,9 +4,12 @@
+@@ -4,10 +4,13 @@
  #include <algorithm>
  #include <chrono>
  #include <cstdio>
 +#include <cstdlib>
  #include <cstring>
  #include <optional>
+ #include <span>
 +#include <string>
  #include <stdexcept>
 +#include <thread>
  
  #include "bulkin88xx.h"
  #include "c2h88xx.h"
-@@ -27,6 +30,13 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -32,6 +35,13 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -480,7 +472,7 @@ index a663615..883a9b4 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -53,21 +63,111 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
+@@ -58,21 +68,55 @@ uint8_t fill(int bank, size_t i) { // synthetic pattern
  }
  
  // Where the CPU program got to, for a missed first packet: its DMEM state block (magic, seq, state,
@@ -537,66 +529,10 @@ index a663615..883a9b4 100644
 +  r.w16(0x0100, cr);
 +}
 +
-+// fpvDROID: the gain changed while the stream runs (StreamCfg::live_igi). The chip does not always take a
-+// register write while its program runs. MEASURED on a Pixel 8 Pro at 20 MS/s: of 14 writes of the two IGI
-+// registers, 4 were not in the register when it was read back, with no error from the transfer, and the
-+// stream's size agreed with what was read back every time; the stream itself never faltered. So each
-+// register is read back, and written again a few banks later until it has the value: one try every
-+// kEvery banks (a try is up to six control transfers, during which no bulk transfer is handed back),
-+// kTries of them at most; then it is left as it is until the gain is changed again or the run restarts.
-+class LiveGain {
-+public:
-+  // want: StreamCfg::live_igi. igi: the IGI the run starts the chip with (LaCfg::igi; < 0: not pinned, never).
-+  LiveGain(const std::atomic<int> *want, int igi) : _want(igi >= 0 ? want : nullptr), _now(igi) {}
-+
-+  // Between two banks, before bank seq is read. True: the chip has taken a new gain. Not before the first bank:
-+  // a start repeated for want of its first packet (run()) puts the chip back at the IGI the run began with.
-+  bool step(Reg &r, uint32_t seq) {
-+    if (!_want || seq == 0)
-+      return false;
-+    const int want = _want->load(std::memory_order_relaxed);
-+    if (want != _asked) { // a new value: from the start
-+      _asked = want;
-+      _tries = 0;
-+      _next = seq;
-+    }
-+    if (want < 0 || want == _now || _tries >= kTries || seq < _next)
-+      return false;
-+    const auto t_try = clk::now();
-+    _tries++;
-+    _next = seq + kEvery;
-+    bool ok = true;
-+    for (const uint16_t reg : {static_cast<uint16_t>(0x0C50), static_cast<uint16_t>(0x0E50)}) {
-+      const uint32_t v = r.r32(reg);
-+      if ((v & 0x7Fu) == static_cast<uint32_t>(want))
-+        continue;
-+      r.w32(reg, (v & ~0x7Fu) | static_cast<uint32_t>(want));
-+      ok = (r.r32(reg) & 0x7Fu) == static_cast<uint32_t>(want) && ok;
-+    }
-+    const double ms = std::chrono::duration<double, std::milli>(clk::now() - t_try).count();
-+    if (ok) {
-+      std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x while streaming (try %d, %.1f ms)\n", seq,
-+                   static_cast<unsigned>(_now), static_cast<unsigned>(want), _tries, ms);
-+      _now = want;
-+    } else if (_tries == 1 || _tries == kTries) {
-+      std::fprintf(stderr, "stream: bank %u: gain IGI 0x%02x -> 0x%02x: the chip did not take it (try %d of %d, %.1f ms)\n",
-+                   seq, static_cast<unsigned>(_now), static_cast<unsigned>(want), _tries, kTries, ms);
-+    }
-+    return ok;
-+  }
-+
-+private:
-+  static constexpr int kEvery = 8, kTries = 25;
-+  const std::atomic<int> *_want;
-+  int _now;                    // the IGI the chip has
-+  int _asked = -1, _tries = 0; // the value being tried for, and the tries it has had
-+  uint32_t _next = 0;          // the bank of the next try
-+};
-+
  } // namespace
  
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
-@@ -84,11 +184,33 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -89,11 +133,33 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    InOrderReader rd(_s.handle(), _s.context(), _c.depth);
    const uint32_t period5 = 512u << _c.la.rate_sel;
    const int32_t guard5 = _c.guard_us * 5;
@@ -629,8 +565,8 @@ index a663615..883a9b4 100644
 +  std::vector<uint8_t> mend(2 * kFull);
    bool seen[2] = {false, false};
    const auto t0 = clk::now();
-   // The whole start sequence; repeatable (load() halts and platform-resets the CPU first).
-@@ -108,8 +230,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+   // Live gain. While the streamer runs the chip executes most register writes with the data of the last
+@@ -210,8 +276,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      std::memcpy(trl, trl_desc, 24);
      r.sram_write(kTrailerOcp, trl, sizeof trl);
  
@@ -644,16 +580,16 @@ index a663615..883a9b4 100644
      std::memcpy(&state[8], data_desc, 4);
      cpu.dmem_write(kStateOff, state, sizeof state);
      uint32_t rec[2][16] = {};
-@@ -124,7 +249,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
-     cpu.dmem_write(kRecOff, rec, sizeof rec);
+@@ -233,7 +302,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
  
      rd.start();
+     st.depth = static_cast<unsigned>(rd.depth());
 -    rd.drain(30);
 +    rd.drain(10);  // fpvDROID: was 30 ms; a packet ships in ~40 us (see the Receiver's pause between starts)
      cpu.start();
      // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
      // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
-@@ -155,12 +280,62 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -264,12 +333,59 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -704,13 +640,10 @@ index a663615..883a9b4 100644
 +      }
 +      return mid_drop(s, "part " + std::to_string(part) + " cut short");
 +    };
-+    LiveGain live_gain(_c.live_igi, _c.la.igi); // fpvDROID
      for (uint32_t seq = 0;; seq++) {
        if (stop && *stop)
          break;
 -      const int b = _c.gapped ? 0 : static_cast<int>(seq & 1);
-+      if (live_gain.step(r, seq))
-+        st.live_gains++;
 +      int b = _c.gapped ? 0 : static_cast<int>(seq & 1);
        int part = 0;
 +      bool late_skip = false;
@@ -718,21 +651,30 @@ index a663615..883a9b4 100644
        BankInfo bi;
        bi.seq = seq;
        bi.bank = b;
-@@ -174,6 +349,13 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -283,9 +399,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
              stopped = true;
              break;
            }
-+          // fpvDROID: a wedged C2H engine is not worth another start (see c2h_wedged): say so at once, and the
-+          // Receiver gives up on the run so that its owner can open the adapter afresh
+-          // mid-stream too: where the program stands as a stall starts (a chip that does not answer: one 1 s
+-          // EP0 timeout, and the text says so)
+-          const std::string why = chip_state(r, cpu);
++          // fpvDROID: the C2H wedge (see c2h_wedged; wifi-sdr's FINDINGS call it the RX-DMA stall), said so at once,
++          // ahead of the start retry below, which would cycle RXDMA_EN for it in place: run() pulses the RX DMA on
++          // its way out instead (unwedge) and the Receiver starts once more; wedged again before a bank came, it
++          // gives up (RxGaveUp::Wedged) and its owner opens the adapter again
 +          if (c2h_wedged(r)) {
 +            st.wedged = true;
 +            throw std::runtime_error("C2H wedged (bank " + std::to_string(seq) + " part " + std::to_string(part) +
 +                                     ")" + chip_state(r, cpu));
 +          }
-           const std::string why = first ? chip_state(r, cpu) : ""; // mid-stream the chip may not answer
++          // fpvDROID: the chip's state for a run's first packet only. wifi-sdr reads it mid-stream too, for the stall,
++          // whose message above has it already; for any other fault mid-stream its dozen reads would only add to the
++          // restart's hole.
++          const std::string why = first ? chip_state(r, cpu) : "";
            if (retry) {
              std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
-@@ -189,43 +371,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+             st.start_retries++;
+@@ -300,43 +426,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
          if (d.status != LIBUSB_TRANSFER_COMPLETED)
            throw std::runtime_error("bulk-IN status " + std::to_string(d.status));
          const bool c2h = d.len >= 24 && (d.data[11] & 0x10);
@@ -935,7 +877,7 @@ index a663615..883a9b4 100644
        // CPU-written windows: descriptors ([104,128) and the 24 bytes before chunks 1..3) and the
        // sentinel in the last sample. In live data the ADC must have overwritten all of them.
        uint8_t *tail = bank.data() + kBankBytes - 8;
-@@ -260,6 +577,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -374,6 +635,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    } catch (...) {
    }
    rd.stop();
@@ -949,13 +891,13 @@ index a663615..883a9b4 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index 69c6cb3..35ca8be 100644
+index 3fa9e4e..c1addbd 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
-@@ -33,6 +33,25 @@ struct StreamCfg {
-   int guard_us = 20;       // ship a bank this long after the ADC is due to finish it (< 0: test only)
-   bool gapped = false;     // capture one bank, stop, ship, re-arm (banks not contiguous)
-   unsigned pkt_timeout_ms = 200;
+@@ -37,6 +37,20 @@ struct StreamCfg {
+   // "Gain changes while streaming"). Stream8822c ignores it.
+   const std::atomic<int> *live_igi = nullptr;
+   std::atomic<unsigned> *gain_retries = nullptr; // counts the transfers of it the chip refused (each is sent again)
 +  // fpvDROID: the onboard program switches the RX DMA enables off and on when the C2H engine has not taken a
 +  // request after this many us, which frees a wedged one (SEND in stream8822b.S; unwedge() in stream88xx.cpp). The
 +  // engine takes a 16 KiB packet in 38..49 us on USB 3 and in ~350 us on USB 2, where it never wedges: for USB 3
@@ -970,15 +912,10 @@ index 69c6cb3..35ca8be 100644
 +  // overrun), as it happens: StreamStats only comes back when the run ends, and a run that keeps dropping an
 +  // occasional bank never does. at_start: one of the first banks of the run (start_late_skips), else mid_drops.
 +  std::function<void(bool at_start)> on_drop;
-+  // fpvDROID: the gain changed while the stream runs. Whenever *live_igi (>= 0) is not the IGI the stream has
-+  // (la.igi at its start), run() writes it to both paths' IGI registers between two banks: the chip takes it within
-+  // microseconds, as when its own driver moves the IGI, and nothing restarts and no bank is lost. Only for a
-+  // stream with a pinned IGI (la.igi >= 0); nullptr: never. StreamStats::live_gains counts them.
-+  const std::atomic<int> *live_igi = nullptr;
  };
  
  struct BankInfo {
-@@ -47,22 +66,46 @@ struct BankInfo {
+@@ -53,23 +67,46 @@ struct BankInfo {
  
  struct StreamStats {
    uint64_t banks = 0;
@@ -987,9 +924,9 @@ index 69c6cb3..35ca8be 100644
    unsigned stale = 0;
    unsigned pattern_bad = 0;
    unsigned start_retries = 0; // starts repeated because the first packet never came (issue #2)
+   unsigned depth = 0;      // bulk-IN transfers posted: below StreamCfg::depth when usbfs memory ran short
 +  unsigned start_late_skips = 0; // AnalogRX: late banks dropped at the start of a run (behind a USB hub)
 +  unsigned mid_drops = 0;        // Play League: banks dropped mid-run (shipped late / overrun) instead of a restart
-+  unsigned live_gains = 0;       // fpvDROID: changes of gain written while the run went on (StreamCfg::live_igi)
    double late_max_us = 0, ship_max_us = 0, end_max_us = 0;
    double wall_s = 0;
    std::string error;       // empty unless the stream stopped on a fault
@@ -1028,48 +965,45 @@ index 69c6cb3..35ca8be 100644
    Stream8822b(Session &s, const StreamCfg &c) : _s(s), _c(c) {}
    double fs() const { return 80e6 / (1u << _c.la.rate_sel); }
 diff --git a/src/usbmode.cpp b/src/usbmode.cpp
-index 4c09dbb..6994181 100644
+index 126278b..3c1fe8e 100644
 --- a/src/usbmode.cpp
 +++ b/src/usbmode.cpp
-@@ -36,11 +36,12 @@ std::string port_path(libusb_device *d) {
- } // namespace
+@@ -41,7 +41,7 @@ Usb3Switch fail(std::string *detail, const std::string &why) {
+ }
  
- namespace {
--Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail);
-+Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail, bool force = false);
+ // The switch on an open handle (the caller owns it).
+-Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail) {
++Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail, bool force = false) {
+   libusb_set_auto_detach_kernel_driver(h, 1);
+   if (const int rc = libusb_claim_interface(h, 0); rc != 0)
+     return fail(detail, std::string("claim: ") + libusb_error_name(rc)); // held by someone else: left alone
+@@ -58,7 +58,7 @@ Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail)
+     pad = r.r32(0xc4);
+     if (!(pad & ((3u << 18) | (1u << 20)))) // USB23_SW_MODE / USB3_USB2_TRANSITION
+       return Usb3Switch::Unsupported;
+-    if (usb3 && ((pad >> 18) & 3) == 2)
++    if (usb3 && ((pad >> 18) & 3) == 2 && !force) // Play League: force (request_usb3)
+       return Usb3Switch::AlreadyTried;
+     if (usb3)
+       r.w8(0x10c3, static_cast<uint8_t>(r.r8(0x10c3) & ~1u));
+@@ -81,7 +81,8 @@ Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail)
  
  // The switch both ways: halmac's set_usb_mode_88xx (PAD_CTRL2 USB23_SW_MODE 2 = USB 3, 1 = USB 2), which
  // rtw88 uses for USB 2 -> 3 (plus its 0x10C3 write) and the vendor driver also for 3 -> 2.
 -Usb3Switch request_mode(uint16_t pid, int bus, const std::string &port, bool usb3, std::string *detail) {
 +Usb3Switch request_mode(uint16_t pid, int bus, const std::string &port, bool usb3, std::string *detail,
 +                        bool force = false) {
-   const auto fail = [&](const std::string &why) {
-     if (detail)
-       *detail = why;
-@@ -73,10 +74,10 @@ Usb3Switch request_mode(uint16_t pid, int bus, const std::string &port, bool usb
+   if (pid != kPid8812bu)
+     return Usb3Switch::Unsupported; // the 8822C is not switched (our 8812CU's efuse forbids it)
+   libusb_context *ctx = nullptr;
+@@ -109,13 +110,13 @@ Usb3Switch request_mode(uint16_t pid, int bus, const std::string &port, bool usb
    if (const int rc = libusb_open(dev, &h); rc != 0)
-     return fail(std::string("open: ") + libusb_error_name(rc));
+     return fail(detail, std::string("open: ") + libusb_error_name(rc));
    std::unique_ptr<libusb_device_handle, void (*)(libusb_device_handle *)> h_guard(h, libusb_close);
 -  return switch_mode(h, usb3, detail);
 +  return switch_mode(h, usb3, detail, force);
  }
  
--Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail) {
-+Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail, bool force) {
-   const auto fail = [&](const std::string &why) {
-     if (detail)
-       *detail = why;
-@@ -98,7 +99,7 @@ Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail)
-     pad = r.r32(0xc4);
-     if (!(pad & ((3u << 18) | (1u << 20)))) // USB23_SW_MODE / USB3_USB2_TRANSITION
-       return Usb3Switch::Unsupported;
--    if (usb3 && ((pad >> 18) & 3) == 2)
-+    if (usb3 && ((pad >> 18) & 3) == 2 && !force)
-       return Usb3Switch::AlreadyTried;
-     if (usb3)
-       r.w8(0x10c3, static_cast<uint8_t>(r.r8(0x10c3) & ~1u));
-@@ -120,8 +121,8 @@ Usb3Switch switch_mode(libusb_device_handle *h, bool usb3, std::string *detail)
- }
  } // namespace
  
 -Usb3Switch request_usb3(uint16_t pid, int bus, const std::string &port, std::string *detail) {
@@ -1080,7 +1014,7 @@ index 4c09dbb..6994181 100644
  
  Usb3Switch request_usb3_fd(int sys_fd, std::string *detail) {
 diff --git a/src/usbmode.h b/src/usbmode.h
-index 7fa3610..b52e81e 100644
+index 9983048..34b7a26 100644
 --- a/src/usbmode.h
 +++ b/src/usbmode.h
 @@ -22,7 +22,10 @@ enum class Usb3Switch {

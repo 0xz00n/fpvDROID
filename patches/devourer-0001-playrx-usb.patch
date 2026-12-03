@@ -1,8 +1,8 @@
 diff --git a/src/UsbTransport.cpp b/src/UsbTransport.cpp
-index dd4b9af..cf18a5b 100644
+index a7447b7..dbe963f 100644
 --- a/src/UsbTransport.cpp
 +++ b/src/UsbTransport.cpp
-@@ -422,6 +422,17 @@ void UsbTransport::write_batch_begin() {
+@@ -423,6 +423,17 @@ void UsbTransport::write_batch_begin() {
     * a suspect event loop; stay synchronous rather than pipeline into it. */
    if (_aw_abandoned)
      return;
@@ -21,19 +21,19 @@ index dd4b9af..cf18a5b 100644
      /* Built transactionally: a slot whose transfer allocation failed must
       * never reach fill/submit, so on any failure the pool is torn back
 diff --git a/src/UsbTransport.h b/src/UsbTransport.h
-index c7189f6..7000680 100644
+index c86a080..ef42f58 100644
 --- a/src/UsbTransport.h
 +++ b/src/UsbTransport.h
-@@ -9,6 +9,8 @@
-  * rides here too — its lifetime is the transport's. */
+@@ -10,6 +10,8 @@
  
+ #include <array>
  #include <atomic>
 +#include <chrono>
 +#include <thread>
  #include <memory>
  #include <mutex>
  #include <vector>
-@@ -197,6 +199,21 @@ private:
+@@ -202,6 +204,21 @@ private:
     * disables pipelining at once but must keep the batch's verdict (its
     * write errors) for write_batch_end to return. */
    bool _batch = false;
@@ -55,14 +55,15 @@ index c7189f6..7000680 100644
    bool _batch_open = false;
    int _batch_depth = 0; /* begin/end nest; the outermost pair owns the verdict */
    std::shared_ptr<AsyncPool> _aw = std::make_shared<AsyncPool>();
-@@ -294,13 +311,28 @@ template <typename T> T UsbTransport::ctrl_read(uint16_t reg_num) {
+@@ -311,17 +328,32 @@ template <typename T> T UsbTransport::ctrl_read(uint16_t reg_num) {
      _logger->error("rtw_read({:04x}) pipelined failed; reading synchronously",
                     reg_num);
    }
 -  _ctrl_xfers.fetch_add(1, std::memory_order_relaxed);
--  if (libusb_control_transfer(_dev_handle, REALTEK_USB_VENQT_READ, 5, reg_num,
--                              0, (uint8_t *)&data, sizeof(T),
--                              USB_TIMEOUT) == sizeof(T)) {
+-  const int rc = libusb_control_transfer(_dev_handle, REALTEK_USB_VENQT_READ,
+-                                         5, reg_num, 0, (uint8_t *)&data,
+-                                         sizeof(T), USB_TIMEOUT);
+-  if (rc == static_cast<int>(sizeof(T)))
 -    return data;
 +  /* AnalogRX (Windows): retry a failed read a few times before giving up. Under WinUSB at USB 3 a
 +   * control read in the middle of bring-up can fail once and then work; one glitch should not abort
@@ -83,14 +84,17 @@ index c7189f6..7000680 100644
 +    }
 +    if (rc == LIBUSB_ERROR_NO_DEVICE) break;  /* unplugged: no point waiting */
 +    if (!attempt) _logger->warn("rtw_read({:04x}) failed: {} ({}), retrying", reg_num, libusb_error_name(rc), rc);
-   }
--  _logger->error("rtw_read({:04x}), sizeof(T) = {}", reg_num, sizeof(T));
-+  _logger->error("rtw_read({:04x}), sizeof(T) = {}: {}", reg_num, sizeof(T), libusb_error_name(rc));
++  }
+   /* The rc is the diagnosis: LIBUSB_ERROR_PIPE is the device stalling the
+    * request (it answers at once), LIBUSB_ERROR_TIMEOUT a request it never
+    * answered, a non-negative rc a short read. */
+   _logger->error("rtw_read({:04x}), sizeof(T) = {}, rc = {} ({})", reg_num,
+                  sizeof(T), rc, rc < 0 ? libusb_error_name(rc) : "short read");
 +  ctrl_failed(rc);
    throw std::ios_base::failure("rtw_read");
    return 0;
  }
-@@ -309,11 +341,24 @@ template <typename T> bool UsbTransport::ctrl_write(uint16_t reg_num, T value) {
+@@ -330,11 +362,24 @@ template <typename T> bool UsbTransport::ctrl_write(uint16_t reg_num, T value) {
    /* Unsubmittable pipelined write -> synchronous, in order (see write32_wide). */
    if (_batch && async_write(reg_num, 0, &value, sizeof(T)))
      return true;

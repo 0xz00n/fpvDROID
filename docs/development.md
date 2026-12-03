@@ -5,7 +5,7 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
 streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (fork:
-`gilankpam/wifi-sdr`, branch `kepyur-android`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
+`gilankpam/wifi-sdr`, branch `kepyur-base`) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
 
@@ -256,9 +256,12 @@ goggles before there is anything to watch.
 To see how long a phone's USB link holds up, `--ez soak true` streams at 40 MS/s after every open instead of
 watching; `fpvdroid.log` then has each stream fault as it happens (with what wifi-sdr itself reports) and the
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
-(several: comma-separated), in place from the next time the adapter is opened. `WSDR_WEDGE_US=0` is one: it turns
-off the chip's own recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status
-line counts that as `unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
+(several: comma-separated), in place from the next time the adapter is opened. That one is how many bulk-IN
+transfers the stream keeps posted (`RxSettings::depth`; 256 at 40 and 20 MS/s, about 10 ms at 40; at most 1024):
+more rides out longer pauses of the phone, as kepyur's 768 do on a loaded Quest 3S, and a phone whose usbfs memory
+runs short posts what fits and says so in the log. `WSDR_WEDGE_US=0` is another: it turns off the chip's own
+recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
+`unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
 cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the

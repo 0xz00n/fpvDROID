@@ -3,8 +3,12 @@
 
 namespace kp {
 
-// Raise the calling thread's priority (the USB stream thread must never miss a chip deadline; the DSP and decode
-// threads must keep up). Best effort: logs what the OS allowed.
+// Raise the calling thread's priority, to nice -10 (the USB stream thread must never miss a chip deadline; the DSP
+// and decode threads must keep up). Best effort: logs what the OS allowed.
+// The stream thread no higher than the other two: kepyur has it at nice -19 since its loaded Quest 3S missed the
+// chip's deadlines, but a Pixel 8 Pro loses far more that way. MEASURED 2026-12-02, the worse of the two in four runs
+// of four: at 40 MS/s 3000-5700 banks a minute dropped and 11 restarts in two minutes, where -10 dropped 2-280 with
+// 0-2 restarts; at 20 MS/s 43-48 a minute against 0-2, with twice the C2H wedges.
 void boost_thread(const char *what);
 
 // Keep the calling processing thread off the slowest cores: all but the slowest kind, on a chip with faster ones,

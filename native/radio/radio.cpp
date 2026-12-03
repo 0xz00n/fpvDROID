@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -86,6 +87,9 @@ void Radio::open(int fd) {
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
   s.gain_db = GainControl::kHigh;
+  // the debug switch WSDR_URB_DEPTH (the "env" extra): the bulk-IN transfers the stream keeps posted, in place of
+  // wifi-sdr's own number (RxSettings::depth: 0 leaves it to wifi-sdr, at most 1024)
+  if (const char *d = std::getenv("WSDR_URB_DEPTH")) s.depth = std::max(0, std::atoi(d));
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
   const auto caps = rx->caps();
@@ -406,13 +410,13 @@ void Radio::dsp_loop() {
       _load_t0_ms = t;
       if (++_status_ticks % 5 == 0 && _mode == Mode::Watch)
         KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
-                "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, %s %s%s lock %.2f fps %.0f, acq %llu "
+                "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, gain retries %u, %s %s%s lock %.2f fps %.0f, acq %llu "
                 "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
                 "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
                 _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
                 _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
                 (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-                (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, _vstats.std_name,
+                (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, rs.gain_retries, _vstats.std_name,
                 _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
                 (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
                 (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.level_jumps,
@@ -893,7 +897,8 @@ std::string Radio::status_json() {
     << ",\"watch_hz\":" << num(_watch_hz) << ",\"fs\":" << num(rs.fs) << ",\"banks\":" << _banks.load()
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << _decq.dropped()
     << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
-    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged << ",\"dsp_load\":" << num(_load)
+    << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged
+    << ",\"gain_retries\":" << rs.gain_retries << ",\"dsp_load\":" << num(_load)
     << ",\"decode_load\":" << num(_dload)
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")

@@ -1,7 +1,7 @@
 [submodule "third_party/wifi-sdr"]
 	path = third_party/wifi-sdr
 	url = https://github.com/gilankpam/wifi-sdr.git
-	branch = kepyur-android
+	branch = kepyur-base
 	ignore = dirty
 [submodule "third_party/libusb"]
 	path = third_party/libusb

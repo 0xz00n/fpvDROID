@@ -96,7 +96,7 @@ std::string usb3() {
   for (ssize_t i = 0; i < n; i++) {
     libusb_device_descriptor dd{};
     if (libusb_get_device_descriptor(list[i], &dd) == 0 &&
-        wsdr::model_pid(dd.idVendor, dd.idProduct) == wsdr::kPid8812bu) {
+        wsdr::realtek_pid(dd.idVendor, dd.idProduct) == wsdr::kPid8812bu) {
       bus = libusb_get_bus_number(list[i]);
       port = port_path(list[i]);
       speed = libusb_get_device_speed(list[i]);
