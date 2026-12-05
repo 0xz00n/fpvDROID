@@ -1053,6 +1053,93 @@ static void combiner_first_verdict_is_not_held_to_the_start() {
   CHECK(c.take_stats().lag == -1);
 }
 
+// A weak signal on noise like the adapter's: a little heavier-tailed than Gaussian (each sample's noise power 1.274
+// or 0.726 times its mean at random, M4 / M2^2 = 2.15; the adapter's read 2.02 to 2.2 on the antenna recordings),
+// which M2M4 reads as less than no signal. The carrier (FM-like, as two_paths) is 8.2 dB under the noise, so neither
+// path's estimate reads a signal, yet one path has the picture: first neither (banks 0-60), then B (60-260), then A
+// (260-460). Combining used to fall back to A alone, losing B's picture; now the stream is the path with the carrier
+// (combine.h): B, then A again. In each check, how much of the stream is each path: per block, |out . conj(path)|
+// over sqrt(|out|^2 |path|^2), the mean over the blocks (the weights' angle may move between blocks).
+static void combiner_on_a_weak_signal_uses_the_path_with_the_carrier() {
+  constexpr size_t kBanks = 460, kB = 60, kA = 260;
+  const size_t n = kBanks * kBank;
+  std::mt19937 rng(31);
+  std::normal_distribution<float> nd(0.f, 1.f);
+  std::bernoulli_distribution coin(0.5);
+  const float g = std::sqrt(0.15f * 200);  // carrier size: S / N = 0.15 on noise of power 200 (10 a part)
+  TwoPaths t;
+  t.a.resize(n);
+  t.b.resize(n);
+  double u = 0, p = 0;
+  for (size_t i = 0; i < n; i++) {
+    u += (1.74 * nd(rng) - u) * 0.1;
+    p += u;
+    const cf carrier(static_cast<float>(g * std::cos(p)), static_cast<float>(g * std::sin(p)));
+    const auto noise = [&] {
+      const float k = 10 * std::sqrt(coin(rng) ? 1.274f : 0.726f);
+      return cf(k * nd(rng), k * nd(rng));
+    };
+    t.a[i] = noise() + (i >= kA * kBank ? carrier : cf{});
+    t.b[i] = noise() + (i >= kB * kBank && i < kA * kBank ? carrier : cf{});
+  }
+  Combiner c(40e6);
+  const auto part = [&](const std::vector<cf> &out, const std::vector<cf> &path, size_t from) {
+    double sum = 0;
+    size_t blocks = 0;
+    for (size_t at = 0; at + Combiner::kBlock <= out.size(); at += Combiner::kBlock, blocks++) {
+      std::complex<double> dot{};
+      double po = 0, pp = 0;
+      for (size_t i = at; i < at + Combiner::kBlock; i++) {
+        dot += std::complex<double>(out[i]) * std::conj(std::complex<double>(path[from + i]));
+        po += std::norm(out[i]);
+        pp += std::norm(path[from + i]);
+      }
+      sum += std::abs(dot) / std::sqrt(po * pp);
+    }
+    return sum / blocks;
+  };
+  feed(c, t, 0, 200 * kBank);  // B's carrier from bank 60: the noise's kurtosis is found, then B's reading comes up
+  c.take_stats();
+  std::vector<cf> out = feed(c, t, 200 * kBank, kA * kBank);
+  Combiner::Stats s = c.take_stats();
+  CHECK(s.snr_a_db < -20 && s.snr_b_db < -20);  // neither path's estimate reads a signal ...
+  CHECK(s.b_share > 0.95);                      // ... and the stream is B
+  CHECK(part(out, t.b, 200 * kBank) > 0.6 && part(out, t.a, 200 * kBank) < 0.2);
+  feed(c, t, kA * kBank, 400 * kBank);  // the carrier over to A
+  c.take_stats();
+  out = feed(c, t, 400 * kBank, n);
+  s = c.take_stats();
+  CHECK(s.snr_a_db < -20 && s.snr_b_db < -20 && s.b_share < 0.05);
+  CHECK(part(out, t.a, 400 * kBank) > 0.6 && part(out, t.b, 400 * kBank) < 0.2);
+}
+
+// The reading that choice goes by (m2m4.h), on moments worked out instead of measured: a carrier of power S on
+// noise of power N and kurtosis k has  M2 = S + N  and  M4 = S^2 + 4 S N + k N^2.  Noise like the adapter's (k =
+// 2.15) with a carrier 8.2 dB under it: the estimate with the Gaussian 2 reads no carrier, with the noise's own
+// kurtosis it reads it right. A WeakReading finds that kurtosis while the path has no carrier (blocks that are the
+// edge of a burst left out), keeps it once there is one (a carrier only lowers the path's kurtosis), and so reads
+// the carrier.
+static void weak_reading_reads_a_carrier_under_heavy_tailed_noise() {
+  constexpr double kN = 200, kKurt = 2.15, kSnr = 0.15, kFs = 20e6;
+  constexpr size_t kTenth = 2000;  // blocks of 1024 samples in a tenth of a second
+  const auto m4 = [](double s, double k) { return s * s + 4 * s * kN + k * kN * kN; };
+  const double s = kSnr * kN, m2 = s + kN;
+  CHECK(m2m4_signal(m2, m4(s, kKurt)) == 0);
+  CHECK(std::abs(m2m4_signal(m2, m4(s, kKurt), kKurt) - s) < 1e-6);
+  // on Gaussian noise the short form reads it, and the one for any kurtosis gives the same number
+  CHECK(std::abs(m2m4_signal(m2, m4(s, 2)) - s) < 1e-6 && m2m4_signal(m2, m4(s, 2), 2) == m2m4_signal(m2, m4(s, 2)));
+  CHECK(m2m4_signal(0, 0) == 0 && m2m4_signal(0, 0, kKurt) == 0);  // an empty path
+  WeakReading r;
+  for (size_t i = 0; i < kTenth; i++) r.block(kN, m4(0, kKurt), kN, m4(0, kKurt), Combiner::kBlock, kFs);
+  for (size_t i = 0; i < 100; i++) r.block(kN, m4(0, 5), kN, m4(0, kKurt), Combiner::kBlock, kFs);  // bursts' edges
+  CHECK(r.snr() < 1e-6);  // noise alone reads as none
+  for (size_t i = 0; i < kTenth; i++) r.block(m2, m4(s, kKurt), m2, m4(s, kKurt), Combiner::kBlock, kFs);
+  CHECK(std::abs(r.snr() - kSnr) < 0.01);
+  WeakReading empty;
+  for (size_t i = 0; i < kTenth; i++) empty.block(0, 0, 0, 0, Combiner::kBlock, kFs);
+  CHECK(empty.snr() == 0);
+}
+
 // Best (select): the cleaner path alone.
 // How far each phase step of the output (the discriminator's reading) is from the transmitter's own: e[i] for the
 // step into sample i, wrapped to +-pi (e[0] = 0).
@@ -1234,6 +1321,8 @@ int main(int argc, char **argv) {
   combiner_flat_picture_keeps_what_it_has();
   combiner_keeps_a_measured_offset_per_rate();
   combiner_first_verdict_is_not_held_to_the_start();
+  combiner_on_a_weak_signal_uses_the_path_with_the_carrier();
+  weak_reading_reads_a_carrier_under_heavy_tailed_noise();
   combiner_select_takes_the_cleaner_path();
   combiner_select_lines_the_paths_up();
   combiner_select_is_kept_over_a_reset();

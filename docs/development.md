@@ -116,8 +116,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
-  both antennas combined, fit two, though a missing one drops out by itself; it adds about half again to the work
-  of one of the two processing threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
+  both antennas combined, fit two, though a missing one drops out by itself, and on a signal too weak to weigh them
+  by, the one that has the picture is used alone; it adds about half again to the work of one of the two processing
+  threads. Best: the cleaner antenna alone at a time, judged on an eighth of each
   1024 samples, changing over when the other's SNR is 1.5 dB better with each counted up to 15 dB, the carrier's
   phase carried through the change; the combiner's own work is about a third of Combine's (`kp_radio_tests
   --time`), and path B is still read, repaired and watched for clipping. Off: antenna A alone. A phone that had the
@@ -186,7 +187,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
   hardware.
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
-  combining (`combine.cpp`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
+  combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
+  that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
   screen (`frame_gate.cpp`); a watch's samples saved for `kp_replay` (`recording.cpp`, the debug recording);
   Blind spot repair: where and when the adapter's DC filter is undone on a watch, each antenna's samples by a stage
   of their own, and what the log says of it (`blind_spot_repair.cpp`);

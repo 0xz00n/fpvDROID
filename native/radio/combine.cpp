@@ -252,8 +252,7 @@ __attribute__((always_inline)) inline Combiner::Power Combiner::estimate(const M
   _m4b += (m.m4b - _m4b) * k;
   _c += (std::complex<double>(m.cr, m.ci) - _c) * k;
   const auto split = [](double m2, double m4, double &s, double &nz) {
-    s = std::sqrt(std::max(0.0, 2 * m2 * m2 - m4));
-    s = std::min(s, m2);
+    s = m2m4_signal(m2, m4);
     nz = std::max({m2 - s, 1e-4 * m2, 0.5});
   };
   Power p;
@@ -312,7 +311,17 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   const Power p = estimate(m, _init ? 0.01 : 1.0);  // the noise over ~5 ms
   const std::complex<double> rot = phase();         // turns B into step with A
   double wa = std::sqrt(p.sa) / p.na, wb = std::sqrt(p.sb) / p.nb;
-  if (wa + wb <= 0) wa = 1, wb = 0;  // nothing on either: A as it is
+  // Neither estimate reads a signal: one path alone, by the paths' weak readings (combine.h). The readings are
+  // kept up on every block, and the path follows the weights while there are any.
+  _weak[0].block(m.m2a, m.m4a, _m2a, _m4a, n, _fs);
+  _weak[1].block(m.m2b, m.m4b, _m2b, _m4b, n, _fs);
+  const bool read = wa + wb > 0;
+  if (read) {
+    _alone = wb > wa;
+  } else {
+    if (_weak[1 - _alone].snr() > kSwitch * _weak[_alone].snr()) _alone = 1 - _alone;
+    wa = 1 - _alone, wb = _alone;
+  }
   const double tot = wa + wb;
   const float wa_new = static_cast<float>(wa / tot);
   const float wbr_new = static_cast<float>(wb / tot * rot.real()), wbi_new = static_cast<float>(wb / tot * rot.imag());
@@ -345,7 +354,7 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   _wbr = wbr_new;
   _wbi = wbi_new;
   const double snra = p.sa / p.na, snrb = p.sb / p.nb, snrc = snra + snrb;
-  tally(snra, snrb, snrc, snrc > 0 ? snrb / snrc : 0);
+  tally(snra, snrb, snrc, read ? snrb / snrc : _alone);  // no signal read: the path used alone
 }
 
 // Select: the statistics as combining takes them, but over the block's first kStat samples only; then the path in

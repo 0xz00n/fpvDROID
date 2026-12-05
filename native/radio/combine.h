@@ -26,6 +26,15 @@
 // (sqrt(S) / N), so a faded or missing antenna drops out by itself and two good ones add up (~3 dB more SNR,
 // and far fewer of the deep fades that make sparkles). Weights move smoothly from block to block.
 //
+// On a weak signal both estimates can read no signal at all for long stretches although one path carries the
+// picture (m2m4.h has why). There the stream is one path alone: the one whose weak reading (WeakReading: its SNR
+// with the path's own noise kurtosis in the estimate) is the higher, changed over as Select changes path, when the
+// other's is kSwitch times that of the one in use. While a signal is read, the path in use is the one weighted
+// the more, so that a fall-back starts from there. Falling back to A alone lost a picture that only B had (the
+// recordings ant4-232836, ant3-225940); keeping the last weights stayed on the wrong path where the two take
+// turns (ant3-225917, cap2-152510); using the weak reading for the weights themselves was worse still: two weak
+// paths added lose to one alone, and a dead path's noise read as a little signal.
+//
 // Select (Diversity "Best", as kepyur has it): the cleaner path alone instead of the weighted sum, for less work.
 // The same sums, but over the first kStat samples of each block only, and the stream out is one path without its
 // DC, turned by one angle. It changes over at the start of a block, when the other path's SNR (each counted up to
@@ -38,6 +47,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "m2m4.h"
+
 namespace kp {
 
 using cf = std::complex<float>;
@@ -48,7 +59,8 @@ public:
   static constexpr int kMaxLag = 12;  // the largest time offset between the paths looked for, in samples
 
   // Select: the statistics are over this many samples of each block; a change of path wants the other path's SNR
-  // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most.
+  // this many times the one in use (1.5 dB), each counted up to kSnrCap (15 dB) at most. Combining's one path alone
+  // on a weak signal changes at kSwitch too, by the paths' weak readings.
   static constexpr size_t kStat = kBlock / 8;
   static constexpr double kSwitch = 1.41, kSnrCap = 30;
   // Select: each path's DC is the mean of this many of those samples (64 blocks: 1.6 ms at 40 MS/s, 26 lines of
@@ -79,7 +91,9 @@ public:
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
-    float b_share = 0;      // B's part of the combined signal-to-noise (0 = A only, 0.5 = equal, 1 = B only)
+    // B's part of the combined signal-to-noise (0 = A only, 0.5 = equal, 1 = B only; where neither path reads a
+    // signal, the one used alone)
+    float b_share = 0;
     float a_fade = 0;       // fraction of the time A alone was below kFadeDb ...
     float rescued = 0;      // ... of which the combined stream was back above it
     float coherence = 0;    // |correlation| of A and B (1 = the same signal, 0 = no relation)
@@ -124,6 +138,9 @@ private:
   double _noise_a = 0, _noise_b = 0;  // noise power of each path, averaged slowly
   // the weights in effect at the end of the last block (A's is real: B is the one that is turned)
   float _wa = 1, _wbr = 0, _wbi = 0;
+  // combining where neither estimate reads a signal
+  WeakReading _weak[2];  // each path's weak reading: A's, B's
+  int _alone = 0;        // the path used alone (0 = A, 1 = B); while a signal is read, the one weighted the more
   // time offset between the paths
   double _fs;
   int _lag;                    // B leads A by this many samples
