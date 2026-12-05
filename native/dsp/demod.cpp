@@ -8,6 +8,7 @@
 #include <cstring>
 
 #include "channel_filter.h"
+#include "vec.h"
 #include "video.h"
 
 namespace kp {
@@ -53,7 +54,10 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
   const float centre = _chan ? _chan->centre() : 0.f;
   const float k = static_cast<float>(_fs_out / (2 * M_PI) / 1e6);  // rad/sample -> MHz
   constexpr int H = kHb - 1;
-  const int pad = _chan ? ChannelFilter::kHistory : 0;  // room for its history, in front of each chunk's samples
+  // The channel filter wants room for its history in front of each chunk it is given: the halfband's own in front of
+  // the mixed samples (not used at 20 MS/s), or as much in front of the decimated ones.
+  constexpr int P = ChannelFilter::kHistory;
+  static_assert(P == H);
   while (n > 0) {
     const int m = static_cast<int>(std::min<size_t>(n, kTab));
     // DC: block mean, smoothed across blocks (the adapter's DC line)
@@ -80,37 +84,46 @@ void FrontEnd::demod(const cf *xs, size_t n, std::vector<float> &out) {
     _rot /= std::abs(_rot);
     // halfband /2 (or pass through), then the discriminator
     const size_t o0 = out.size();
+    const float *yr = wr, *yi = wi;  // what the discriminator reads: the mixed samples, or every other one filtered
+    float *fr = _wr.data(), *fq = _wi.data();  // ... with the channel filter's room in front
+    int ny = m;
     if (_decimate) {
       const float *r = _wr.data(), *q = _wi.data();
-      int j0 = _phase;
-      const int nout = m - 1 - j0 >= 0 ? (m - 1 - j0) / 2 + 1 : 0;  // windows that end inside this chunk
-      _yr.resize(static_cast<size_t>(pad + nout));
-      _yi.resize(static_cast<size_t>(pad + nout));
-      float *yr_w = _yr.data() + pad, *yi_w = _yi.data() + pad;
-      for (int j = 0; j < nout; j++) {
-        const int s0 = j0 + 2 * j;
-        float a = 0.5f * r[s0 + kHb / 2], b = 0.5f * q[s0 + kHb / 2];
-        for (int t = 0; t < kHb; t += 2) {
-          a += _h[t] * r[s0 + t];
-          b += _h[t] * q[s0 + t];
+      const int j0 = _phase;
+      ny = m - 1 - j0 >= 0 ? (m - 1 - j0) / 2 + 1 : 0;  // windows that end inside this chunk
+      fr = _yr.data(), fq = _yi.data();
+      // Output j's window starts at j0 + 2 j. The filter is zero at its odd places but the centre (0.5): the even
+      // and the odd places as straight arrays of their own, so that four outputs go at a time (vec.h; past ny the
+      // last four work on what the arrays held, and are not used), each through the same arithmetic as one alone.
+      // (From kepyur, gilankpam/kepyur 3c9f51d, which also adds the taps that are the same from either end before
+      // multiplying: half the multiplies, but other sums.)
+      if (ny > 0) {
+        float *er = _er.data(), *ei = _ei.data(), *cr = _cr.data(), *ci = _ci.data();
+        // (the odd places: the centres from kHb / 4 on; the last may lie one past _wr's samples, in its spare)
+        for (int e = 0; e < ny + kHb / 2; e++) {
+          er[e] = r[j0 + 2 * e];
+          cr[e] = r[j0 + 2 * e + 1];
+          ei[e] = q[j0 + 2 * e];
+          ci[e] = q[j0 + 2 * e + 1];
         }
-        yr_w[j] = a;
-        yi_w[j] = b;
+        for (int j = 0; j < ny; j += 4) {
+          v4f a = 0.5f * load4(cr + j + kHb / 4), b = 0.5f * load4(ci + j + kHb / 4);
+          for (int t = 0; t <= kHb / 2; t++) {
+            a += _h[2 * t] * load4(er + j + t);
+            b += _h[2 * t] * load4(ei + j + t);
+          }
+          store4(fr + P + j, a);
+          store4(fq + P + j, b);
+        }
       }
-      _phase = j0 + 2 * nout - m;  // where the next window starts, relative to the next chunk
+      yr = fr + P, yi = fq + P;
+      _phase = j0 + 2 * ny - m;  // where the next window starts, relative to the next chunk
       std::memmove(_wr.data(), _wr.data() + m, H * sizeof(float));
       std::memmove(_wi.data(), _wi.data() + m, H * sizeof(float));
-    } else {
-      _yr.resize(static_cast<size_t>(pad + m));
-      _yi.resize(static_cast<size_t>(pad + m));
-      std::memcpy(_yr.data() + pad, wr, static_cast<size_t>(m) * sizeof(float));
-      std::memcpy(_yi.data() + pad, wi, static_cast<size_t>(m) * sizeof(float));
     }
-    const int ny = static_cast<int>(_yr.size()) - pad;
-    // What the discriminator reads: the chunk, or with the channel filter what that makes of it
-    const float *yr = _yr.data(), *yi = _yi.data();
+    // ... or with the channel filter what that makes of them
     if (_chan && ny > 0) {
-      const ChannelFilter::Stream f = _chan->run(_yr.data(), _yi.data(), ny);
+      const ChannelFilter::Stream f = _chan->run(fr, fq, ny);
       yr = f.r;
       yi = f.q;
     }

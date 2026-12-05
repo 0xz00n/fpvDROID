@@ -1,4 +1,4 @@
-// fpvDROID decoder: the discriminator's output, kept for the last kSize samples: what the notch chain made of it
+// fpvDROID decoder: the discriminator's output, kept for the last kLook + 1 samples: what the notch chain made of it
 // (picture_filters.h), or with the comb filter the output as it is (line_separator.h). The decoder draws each line
 // a line or so after it arrives, so everything that reads a line reads it from here, by absolute sample index:
 // ring[i & mask].
@@ -26,9 +26,14 @@ inline void ring_get(const float *ring, size_t mask, uint64_t at, float *dst, si
 }
 
 struct SampleRings {
-  static constexpr size_t kSize = 8192;  // 6.4 lines at 20 MS/s
+  // The filters fill the rings a piece of samples ahead of the pulse tracking (w), and the decoder reads them only
+  // as far as the tracking has got (n: Decoder::track). So the rings are twice what is read back: nothing written
+  // ahead lands on a sample still to be read. (From kepyur, gilankpam/kepyur 3c9f51d.)
+  static constexpr size_t kLook = 8191;  // how far back of n is read at most: 6.4 lines at 20 MS/s
+  static constexpr size_t kSize = 2 * (kLook + 1);
   static constexpr size_t mask = kSize - 1;
-  uint64_t n = 0;  // samples written so far: [n - kSize, n) are held
+  uint64_t n = 0;  // samples the decoder has: [n - kLook - 1, n) are there to read
+  uint64_t w = 0;  // samples written so far (n <= w <= n + a piece)
   // The notch chain's (PictureFilters::run): brightness, MHz of discriminator output, and colour at baseband (U/V
   // before the burst rotation). With the comb filter (put_raw): the discriminator's output as it is in `luma`,
   // brightness and colour still together, and nothing in `chroma`.
@@ -37,10 +42,10 @@ struct SampleRings {
 
   SampleRings() : luma(kSize, 0), chroma(kSize) {}
 
-  // The next cnt samples as they are; n moves on by cnt.
+  // The next cnt samples as they are; w moves on by cnt.
   void put_raw(const float *d, size_t cnt) {
-    ring_put(luma.data(), mask, n, d, cnt);
-    n += cnt;
+    ring_put(luma.data(), mask, w, d, cnt);
+    w += cnt;
   }
   // cnt samples of `luma` from sample `from` on, in one piece.
   void read(int64_t from, float *dst, size_t cnt) const {
@@ -51,7 +56,7 @@ struct SampleRings {
   bool written(int64_t i) const { return i < static_cast<int64_t>(n); }
   // Sample i has not been written over, nor will it be within the next `slack` samples.
   bool kept(int64_t i, int64_t slack = 0) const {
-    return static_cast<int64_t>(n) - i <= static_cast<int64_t>(mask) - slack;
+    return static_cast<int64_t>(n) - i <= static_cast<int64_t>(kLook) - slack;
   }
   // Samples from..to are all there to read.
   bool has(int64_t from, int64_t to, int64_t slack = 0) const { return written(to) && kept(from, slack); }

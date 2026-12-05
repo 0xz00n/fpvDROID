@@ -9,6 +9,8 @@
 #include <cstring>
 #include <iterator>
 
+#include "vec.h"
+
 namespace kp {
 
 namespace {
@@ -31,15 +33,6 @@ constexpr double kLagClear = 0.8;
 // Sums over a block are kept as this many partial sums side by side, one per position in a group of samples: the
 // compiler can then do a group at a time without being allowed to reorder float additions (-ffast-math).
 constexpr size_t kLanes = 8;
-
-// Four floats side by side (NEON on a phone, SSE on a PC), to and from memory wherever it lies.
-typedef float f4 __attribute__((vector_size(16)));
-inline f4 load4(const float *p) {
-  f4 v;
-  std::memcpy(&v, p, sizeof v);
-  return v;
-}
-inline void store4(float *p, f4 v) { std::memcpy(p, &v, sizeof v); }
 
 float sum(const float *s) {
   float t = 0;
@@ -333,13 +326,13 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
     // integers and made a float of every count (a fifth of this loop on a phone's middle cores), and put as
     // groups like the sums above it made half-width work of it. t: how far into the block each of the four is,
     // whole numbers up to kBlock, so exact as floats.
-    f4 t = {1, 2, 3, 4};
+    v4f t = {1, 2, 3, 4};
     size_t i = 0;
     for (; i + 4 <= n; i += 4, t += 4.f) {
-      const f4 ua = wa0 + t * dwa, ubr = wbr0 + t * dwbr, ubi = wbi0 + t * dwbi;
-      const f4 xr = load4(ar + i), xi = load4(ai + i), yr = load4(br + i), yi = load4(bi + i);
-      const f4 re = ua * xr + ubr * yr - ubi * yi;  // ua * x + ub * y
-      const f4 im = ua * xi + ubr * yi + ubi * yr;
+      const v4f ua = wa0 + t * dwa, ubr = wbr0 + t * dwbr, ubi = wbi0 + t * dwbi;
+      const v4f xr = load4(ar + i), xi = load4(ai + i), yr = load4(br + i), yi = load4(bi + i);
+      const v4f re = ua * xr + ubr * yr - ubi * yi;  // ua * x + ub * y
+      const v4f im = ua * xi + ubr * yi + ubi * yr;
       store4(x + 2 * i, __builtin_shufflevector(re, im, 0, 4, 1, 5));  // real, imaginary, real, ...
       store4(x + 2 * i + 4, __builtin_shufflevector(re, im, 2, 6, 3, 7));
     }
@@ -399,10 +392,10 @@ void Combiner::select_block(cf *a, const cf *b, size_t n) {
   {
     const float *in = _sel ? y : x;
     const float dr = _dc[2 * _sel], di = _dc[2 * _sel + 1], wr = _turn.real(), wi = _turn.imag();
-    const f4 dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
+    const v4f dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
     size_t i = 0;
     for (; i + 2 <= n; i += 2) {
-      const f4 u = load4(in + 2 * i) - dc;
+      const v4f u = load4(in + 2 * i) - dc;
       store4(x + 2 * i, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
     }
     for (; i < n; i++) {

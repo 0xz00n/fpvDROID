@@ -120,13 +120,14 @@ inline double on_the_grid(int64_t) { return 0; }
 
 constexpr double kT0 = 1000.0;  // when sample 0 was taken, as the decoder is told (sample i at kT0 + i / kFs)
 
-// The signal into a decoder in blocks of 4096, each with the time its last sample was taken. before(at): called
-// ahead of each block, with the sample the block begins at.
-inline void feed(FrontEnd &fe, const Signal &s, const std::function<void(size_t)> &before = nullptr) {
+// The signal into a decoder in blocks of 4096 (or `size`), each with the time its last sample was taken.
+// before(at): called ahead of each block, with the sample the block begins at.
+inline void feed(FrontEnd &fe, const Signal &s, const std::function<void(size_t)> &before = nullptr,
+                 size_t size = 4096) {
   std::vector<float> block;
-  for (size_t at = 0; at < s.d.size(); at += 4096) {
+  for (size_t at = 0; at < s.d.size(); at += size) {
     if (before) before(at);
-    block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + 4096));
+    block.assign(s.d.begin() + at, s.d.begin() + std::min(s.d.size(), at + size));
     fe.decode(block, kT0 + static_cast<double>(at + block.size() - 1) / kFs);
   }
 }

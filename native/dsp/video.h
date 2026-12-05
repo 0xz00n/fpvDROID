@@ -165,8 +165,11 @@ private:
   float _h[kHb];
   std::vector<float> _tr, _ti;     // step^i, i < kTab
   cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
-  std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front
-  std::vector<float> _yr, _yi;     // decimated
+  std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one more, see demod)
+  // At 40 MS/s: the halfband's input at the even places of its windows (_er, _ei) and the odd (_cr, _ci), and its
+  // output with room in front for the channel filter's history (_yr, _yi)
+  std::vector<float> _er, _ei, _cr, _ci;
+  std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)
   std::vector<float> _dbuf;
   std::atomic<PictureOpts> _picture;  // set_picture(): read by the decoder at each line

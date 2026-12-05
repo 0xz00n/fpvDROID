@@ -11,18 +11,12 @@
 #include <cstring>
 
 #include "pixels.h"
+#include "vec.h"
 
 namespace kp {
 
 namespace {
 
-inline v4f ld(const float *p) {
-  v4f v;
-  std::memcpy(&v, p, sizeof v);
-  return v;
-}
-inline void st(float *p, v4f v) { std::memcpy(p, &v, sizeof v); }
-inline v4f all(float x) { return v4f{x, x, x, x}; }
 inline v4f vmin(v4f a, v4f b) { return a < b ? a : b; }
 inline v4f vmax(v4f a, v4f b) { return a > b ? a : b; }
 inline v4f vabs(v4f a) { return vmax(a, -a); }
@@ -83,11 +77,11 @@ inline void held(const float *in, float *pad, int n, int k) {
 template <int TAPS> inline void fir(const float *in, float *out, const float *h, int n) {
   constexpr int k = TAPS / 2;
   v4f hv[k + 1];
-  for (int t = 0; t <= k; t++) hv[t] = all(h[t]);
+  for (int t = 0; t <= k; t++) hv[t] = all4(h[t]);
   for (int x = 0; x < n; x += 4) {
-    v4f acc = hv[k] * ld(in + x);
-    for (int t = 0; t < k; t++) acc += hv[t] * (ld(in + x - k + t) + ld(in + x + k - t));
-    st(out + x, acc);
+    v4f acc = hv[k] * load4(in + x);
+    for (int t = 0; t < k; t++) acc += hv[t] * (load4(in + x - k + t) + load4(in + x + k - t));
+    store4(out + x, acc);
   }
 }
 
@@ -202,9 +196,9 @@ std::optional<Burst> LineSeparator::take(const SampleRings &R, double ls, Place 
   float *mr = _mr.data() + kPad, *mi = _mi.data() + kPad;
   const float *ec = _ec.data(), *es = _es.data();
   for (int x = 0; x < n; x += 4) {
-    const v4f sv = ld(s + x);
-    st(mr + x, sv * ld(ec + x));
-    st(mi + x, -sv * ld(es + x));
+    const v4f sv = load4(s + x);
+    store4(mr + x, sv * load4(ec + x));
+    store4(mi + x, -sv * load4(es + x));
   }
   hold_ends(mr, n, kPad);
   hold_ends(mi, n, kPad);
@@ -230,7 +224,7 @@ void LineSeparator::onto_grid(Line &l, double base, int64_t first) {
     const int64_t i0 = static_cast<int64_t>(p);
     const int ph = static_cast<int>((p - static_cast<double>(i0)) * kPhases + 0.5);
     const float *h = tab + static_cast<size_t>(ph) * kTaps, *in = _in.data() + (i0 - off0);
-    const v4f a = ld(h) * ld(in) + ld(h + 4) * ld(in + 4) + ld(h + 8) * ld(in + 8) + ld(h + 12) * ld(in + 12);
+    const v4f a = load4(h) * load4(in) + load4(h + 4) * load4(in + 4) + load4(h + 8) * load4(in + 8) + load4(h + 12) * load4(in + 12);
     s[x] = ((a[0] + a[1]) + (a[2] + a[3]) - off) * kn;
   }
 }
@@ -263,13 +257,13 @@ void LineSeparator::refer(const LineColour &c) {
   // what the resampler kept)
   l.k_uv = 0.215f * 2.5f * l.depth / std::max(_kept * c.size, 1e-6f);
   if (!l.col) return;
-  const v4f rr = all(l.rr), ri = all(l.ri), vr = all(l.vr), vi = all(l.vi);
+  const v4f rr = all4(l.rr), ri = all4(l.ri), vr = all4(l.vr), vi = all4(l.vi);
   float *qr = l.qr.data(), *qi = l.qi.data();
   const int n = _n;
   for (int x = 0; x < n; x += 4) {
-    const v4f r = ld(qr + x), i = ld(qi + x);
-    st(qr + x, r * rr - i * ri);
-    st(qi + x, r * vr + i * vi);
+    const v4f r = load4(qr + x), i = load4(qi + x);
+    store4(qr + x, r * rr - i * ri);
+    store4(qi + x, r * vr + i * vi);
   }
 }
 
@@ -306,7 +300,7 @@ void LineSeparator::grey(uint32_t *row, const Line &l) {
   held(l.s.data(), _pad.data(), _n, kPad);
   float *y = _y.data() + kPad;
   fir<kLT>(_pad.data() + kPad, y, _h3, _n);
-  fill_row(row, _w, [&](int x) { return grey_px(ld(y + kPre + x)); });
+  fill_row(row, _w, [&](int x) { return grey_px(load4(y + kPre + x)); });
 }
 
 // The 3-line comb: mid with up and dn where they are given (the lines lag() rows above and below it). Its brightness
@@ -316,25 +310,25 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
   // (a neighbour that is not there: the line itself, at no weight)
   const float *uyl = up ? up->yl.data() : yl, *uqr = up ? up->qr.data() : qr, *uqi = up ? up->qi.data() : qi;
   const float *dyl = dn ? dn->yl.data() : yl, *dqr = dn ? dn->qr.data() : qr, *dqi = dn ? dn->qi.data() : qi;
-  const v4f gu = all(up ? 1.f : 0.f), gd = all(dn ? 1.f : 0.f), none = all(kNone), inv = all(1.f / (kNone - kFull));
-  const v4f zero = all(0.f), one = all(1.f), half = all(0.5f), two = all(2.f), tiny = all(1e-12f);
-  const v4f near2 = all(kNear * kNear);
-  const v4f rr = all(mid.rr), ri = all(mid.ri), vr = all(mid.vr), vi = all(mid.vi);
+  const v4f gu = all4(up ? 1.f : 0.f), gd = all4(dn ? 1.f : 0.f), none = all4(kNone), inv = all4(1.f / (kNone - kFull));
+  const v4f zero = all4(0.f), one = all4(1.f), half = all4(0.5f), two = all4(2.f), tiny = all4(1e-12f);
+  const v4f near2 = all4(kNear * kNear);
+  const v4f rr = all4(mid.rr), ri = all4(mid.ri), vr = all4(mid.vr), vi = all4(mid.vi);
   const float *ec = _ec.data(), *es = _es.data();
   float *y = _y.data() + kPad, *u = _u.data(), *v = _v.data();
   const bool calm = mid.calm.share > 0;
   const int n = _n;
   for (int x = 0; x < n; x += 4) {
-    const v4f l = ld(yl + x), cr = ld(qr + x), ci = ld(qi + x);
+    const v4f l = load4(yl + x), cr = load4(qr + x), ci = load4(qi + x);
     // each neighbour as far as its brightness below the colour band matches the line's
-    const v4f wu = gu * vmin(vmax((none - vabs(l - ld(uyl + x))) * inv, zero), one);
-    const v4f wd = gd * vmin(vmax((none - vabs(l - ld(dyl + x))) * inv, zero), one);
+    const v4f wu = gu * vmin(vmax((none - vabs(l - load4(uyl + x))) * inv, zero), one);
+    const v4f wd = gd * vmin(vmax((none - vabs(l - load4(dyl + x))) * inv, zero), one);
     const v4f m = vmax(wu, wd);
     // ... and of the two, more of the one whose colour band is nearer to this line's the same way round (the same
     // colour) or the other way round (the same brightness detail). Where the colour changes from one line to the
     // next and the brightness does not, that is the neighbour on this line's side of the change: the other one's
     // colour would leave a row of dots in the brightness. (kNear: within that of each other they count alike.)
-    const v4f ur = ld(uqr + x), ui = ld(uqi + x), dr = ld(dqr + x), di = ld(dqi + x);
+    const v4f ur = load4(uqr + x), ui = load4(uqi + x), dr = load4(dqr + x), di = load4(dqi + x);
     const v4f eu = vmin((cr - ur) * (cr - ur) + (ci - ui) * (ci - ui), (cr + ur) * (cr + ur) + (ci + ui) * (ci + ui));
     const v4f ed = vmin((cr - dr) * (cr - dr) + (ci - di) * (ci - di), (cr + dr) * (cr + dr) + (ci + di) * (ci + di));
     const v4f pu = wu * (ed + near2), pd = wd * (eu + near2), ws = one / vmax(pu + pd, tiny);
@@ -342,11 +336,11 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
     const v4f hr = cr - half * m * (cr - nr), hi = ci - half * m * (ci - ni);
     // brightness: the line less that colour put back on the subcarrier (turned off the reference again first)
     const v4f ar = hi * vr + hr * rr, ai = hi * vi - hr * ri;
-    st(y + x, ld(s + x) - two * (ar * ld(ec + x) - ai * ld(es + x)));
+    store4(y + x, load4(s + x) - two * (ar * load4(ec + x) - ai * load4(es + x)));
     // colour, faded where neither neighbour matches (a calm line's is not: it is smoothed, calm_colour)
     const v4f g = calm ? one : m;
-    st(u + x, hr * g);
-    st(v + x, hi * g);
+    store4(u + x, hr * g);
+    store4(v + x, hi * g);
   }
 }
 
@@ -355,14 +349,14 @@ void LineSeparator::separate(const Line *up, const Line &mid, const Line *dn) {
 // there: the line above is at hand (the row drawn last, in colour); else this line's colour is drawn as it is.
 void LineSeparator::mean_with_above(bool there) {
   float *u = _u.data(), *v = _v.data(), *pu = _pu.data(), *pv = _pv.data();
-  const v4f share = all(there ? 0.5f : 0.f);
+  const v4f share = all4(there ? 0.5f : 0.f);
   const int n = _n;
   for (int x = 0; x < n; x += 4) {
-    const v4f nu = ld(u + x), nv = ld(v + x);
-    st(u + x, nu + share * (ld(pu + x) - nu));
-    st(v + x, nv + share * (ld(pv + x) - nv));
-    st(pu + x, nu);
-    st(pv + x, nv);
+    const v4f nu = load4(u + x), nv = load4(v + x);
+    store4(u + x, nu + share * (load4(pu + x) - nu));
+    store4(v + x, nv + share * (load4(pv + x) - nv));
+    store4(pu + x, nu);
+    store4(pv + x, nv);
   }
 }
 
@@ -400,13 +394,13 @@ void LineSeparator::size_by_brightness(const Line &l) {
   const float *yl = l.yl.data() + kPre;
   float *u = _u.data() + kPre, *v = _v.data() + kPre;
   for (int x = 0; x < _w; x += kStretch) {
-    v4f sum = ld(yl + x);
-    for (int i = 4; i < kStretch; i += 4) sum += ld(yl + x + i);
+    v4f sum = load4(yl + x);
+    for (int i = 4; i < kStretch; i += 4) sum += load4(yl + x + i);
     const float y = ((sum[0] + sum[1]) + (sum[2] + sum[3])) * (1.f / kStretch);
-    const v4f size = all(k * _filter.gain(blank + y * white));
+    const v4f size = all4(k * _filter.gain(blank + y * white));
     for (int i = 0; i < kStretch; i += 4) {
-      st(u + x + i, ld(u + x + i) * size);
-      st(v + x + i, ld(v + x + i) * size);
+      store4(u + x + i, load4(u + x + i) * size);
+      store4(v + x + i, load4(v + x + i) * size);
     }
   }
 }
@@ -422,9 +416,9 @@ const float *LineSeparator::rolled_off() {
 
 // The picture's pixels: brightness y, and the colour in _u and _v by k_uv.
 void LineSeparator::paint(uint32_t *row, const float *y, float k_uv) {
-  const v4f k = all(-k_uv);
+  const v4f k = all4(-k_uv);
   const float *yp = y + kPre, *up = _u.data() + kPre, *vp = _v.data() + kPre;
-  fill_row(row, _w, [&](int x) { return yuv_px(ld(yp + x), ld(up + x) * k, ld(vp + x) * k); });
+  fill_row(row, _w, [&](int x) { return yuv_px(load4(yp + x), load4(up + x) * k, load4(vp + x) * k); });
 }
 
 }  // namespace kp

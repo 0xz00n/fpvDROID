@@ -9,10 +9,9 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 
-#include "biquad.h"
 #include "log.h"
+#include "vec.h"
 
 namespace kp {
 
@@ -53,20 +52,13 @@ constexpr double kLeast = 1e-5;    // ... and either by this much a stretch at t
                                    // (a recording that says something: 1e-4 and over)
 constexpr double kGain = 0.5;      // of the way to where they say the most even one is, a look
 
-// Four floats at p, as a vector (biquad.h's: NEON on a phone, SSE on a PC), and back; a vector's sum.
-inline v4f get(const float *p) {
-  v4f v;
-  std::memcpy(&v, p, sizeof v);
-  return v;
-}
-inline void put(float *p, v4f v) { std::memcpy(p, &v, sizeof v); }
+// A vector's sum (vec.h's vectors: NEON on a phone, SSE on a PC).
 inline float sum(v4f v) { return (v[0] + v[1]) + (v[2] + v[3]); }
 typedef int v4i __attribute__((vector_size(16)));  // what comparing two v4f gives: all ones where true
 
-// A vector of one value. And for two samples in one (I, Q, I, Q): the first sample where the second is and nothing
-// where it was; the two samples' sum, twice over; each sample's I and Q changed over; the first samples of two
-// such vectors; the larger and the smaller of two vectors' values, place by place.
-inline v4f all(float x) { return v4f{x, x, x, x}; }
+// For two samples in one (I, Q, I, Q): the first sample where the second is and nothing where it was; the two
+// samples' sum, twice over; each sample's I and Q changed over; the first samples of two such vectors; the larger
+// and the smaller of two vectors' values, place by place.
 inline v4f first_as_second(v4f v) { return __builtin_shufflevector(v4f{}, v, 0, 1, 4, 5); }
 inline v4f sum_twice(v4f v) { return v + __builtin_shufflevector(v, v, 2, 3, 0, 1); }
 inline v4f changed_over(v4f v) { return __builtin_shufflevector(v, v, 1, 0, 3, 2); }
@@ -119,14 +111,14 @@ namespace {
 // samples, two samples at each of four places along it; a last one cut short by the block's end counts for what
 // it has.
 inline Seen look(const float *f, int m, int step, const Circle &cir) {
-  const v4f own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, diag = all(kDiag2);
+  const v4f own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, diag = all4(kDiag2);
   // the first quarter, two samples to a vector (an odd one left over is not looked at); each sample's power, and
   // whether it is near a diagonal, come out twice over
   const int n = std::min(m, kMost) & ~1;
   v4f s4v{}, p2v{}, most{}, dsv{}, d2v{};
   v4i dnv{};
   for (int j = 0; j < 2 * n; j += 4) {
-    const v4f y = get(f + j) - own, sq = y * y, qs = changed_over(sq), power = sq + qs;
+    const v4f y = load4(f + j) - own, sq = y * y, qs = changed_over(sq), power = sq + qs;
     s4v += sq * sq;
     p2v += power * power;
     most = larger(most, sq);
@@ -143,7 +135,7 @@ inline Seen look(const float *f, int m, int step, const Circle &cir) {
   v4f acc[8] = {};
   int j = 0;
   for (; j + 32 <= 2 * m; j += 32)
-    for (int a = 0; a < 8; a++) acc[a] += get(f + j + 4 * a);
+    for (int a = 0; a < 8; a++) acc[a] += load4(f + j + 4 * a);
   const v4f all8 = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
   float mr = all8[0] + all8[2], mi = all8[1] + all8[3];
   for (; j < 2 * m; j += 2) mr += f[j], mi += f[j + 1];
@@ -154,7 +146,7 @@ inline Seen look(const float *f, int m, int step, const Circle &cir) {
     v4f p{};
     int pairs = 0;
     for (int i = at; pairs < 4 && i + 2 <= m; i += step / 4, pairs++) {
-      const v4f y = get(f + 2 * i) - own;
+      const v4f y = load4(f + 2 * i) - own;
       p += y * y;
     }
     float pw;
@@ -197,11 +189,11 @@ template <int N, bool Whole>
 inline Carried step(float *f, float g, float w, Carried c) {
   const Mean &s = c.mean;
   const Circle &cir = c.cir;
-  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g), wv = all(w);
-  const v4f half = all(0.5f), hv = all(0.5f / (cir.a * cir.a + kTiny)), least = all(-1.f);
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all4(g), wv = all4(w);
+  const v4f half = all4(0.5f), hv = all4(0.5f / (cir.a * cir.a + kTiny)), least = all4(-1.f);
   v4f before{}, d{};  // the samples so far; what they are short or over
   for (int j = 0; j < 2 * N; j += 8) {
-    const v4f f0 = get(f + j), f1 = get(f + j + 4);
+    const v4f f0 = load4(f + j), f1 = load4(f + j + 4);
     const v4f y0 = f0 - own, y1 = f1 - own;
     const v4f mid = before + sum_twice(y0);
     const v4f mean0 = m + gv * (before + first_as_second(y0));
@@ -209,8 +201,8 @@ inline Carried step(float *f, float g, float w, Carried c) {
     const v4f z0 = y0 + mean0, z1 = y1 + mean1;
     const v4f z = firsts(z0, z1), p = z * z;
     d += z * larger(half - hv * (p + changed_over(p)), least);
-    put(f + j, Whole ? z0 + own : f0 + wv * mean0);
-    put(f + j + 4, Whole ? z1 + own : f1 + wv * mean1);
+    store4(f + j, Whole ? z0 + own : f0 + wv * mean0);
+    store4(f + j + 4, Whole ? z1 + own : f1 + wv * mean1);
     before = mid + sum_twice(y1);
   }
   return {{s.r + g * (before[0] + 2 * s.dr), s.i + g * (before[1] + 2 * s.di), d[0] + d[2], d[1] + d[3]}, cir};
@@ -222,11 +214,11 @@ template <int N>
 inline Carried step_try(const float *f, float g, Carried c, float &s1, float &s2) {
   const Mean &s = c.mean;
   const Circle &cir = c.cir;
-  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g);
-  const v4f half = all(0.5f), one = all(1.f), hv = all(0.5f / (cir.a * cir.a + kTiny)), least = all(-1.f);
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all4(g);
+  const v4f half = all4(0.5f), one = all4(1.f), hv = all4(0.5f / (cir.a * cir.a + kTiny)), least = all4(-1.f);
   v4f before{}, d{}, t1{}, t2{};
   for (int j = 0; j < 2 * N; j += 8) {
-    const v4f y0 = get(f + j) - own, y1 = get(f + j + 4) - own;
+    const v4f y0 = load4(f + j) - own, y1 = load4(f + j + 4) - own;
     const v4f mid = before + sum_twice(y0);
     const v4f z0 = y0 + (m + gv * (before + first_as_second(y0)));
     const v4f z1 = y1 + (m + gv * (mid + first_as_second(y1)));
@@ -249,8 +241,8 @@ inline void sum_up(const float *f, int n, float or_, float oi, float *pp) {
   v4f before{};
   int j = 0;
   for (; j + 4 <= 2 * n; j += 4) {
-    const v4f y = get(f + j) - own;
-    put(pp + j, before + first_as_second(y));
+    const v4f y = load4(f + j) - own;
+    store4(pp + j, before + first_as_second(y));
     before += sum_twice(y);
   }
   if (j < 2 * n) pp[j] = before[0], pp[j + 1] = before[1];
@@ -287,14 +279,14 @@ template <int N>
 inline void make_whole(float *f, float g, float nr, float ni, const Carried &c) {
   const Mean &s = c.mean;
   const Circle &cir = c.cir;
-  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all(g);
+  const v4f m = {s.r, s.i, s.r, s.i}, own = {cir.own_r, cir.own_i, cir.own_r, cir.own_i}, gv = all4(g);
   const v4f limit = {nr, ni, nr, ni};
-  const v4f size = all(cir.a), a2 = all(cir.a * cir.a), ia2 = all(1.f / (cir.a * cir.a + kTiny));
-  const v4f one = all(1.f), half = all(0.5f), eighth = all(0.125f), sixteenth = all(0.0625f);
+  const v4f size = all4(cir.a), a2 = all4(cir.a * cir.a), ia2 = all4(1.f / (cir.a * cir.a + kTiny));
+  const v4f one = all4(1.f), half = all4(0.5f), eighth = all4(0.125f), sixteenth = all4(0.0625f);
   const v4i sign = {-2147483647 - 1, -2147483647 - 1, -2147483647 - 1, -2147483647 - 1};
   v4f before{};
   for (int j = 0; j < 2 * N; j += 4) {
-    const v4f f0 = get(f + j), y = f0 - own;
+    const v4f f0 = load4(f + j), y = f0 - own;
     const v4f p = m + gv * (before + first_as_second(y));
     const v4f x = y + p, xx = x * x, other = changed_over(xx);  // each component's square, and the other one's
     const v4i low = (xx + other) < a2;                          // the sample is short of the carrier
@@ -305,7 +297,7 @@ inline void make_whole(float *f, float g, float nr, float ni, const Carried &c) 
     const v4f t = smaller(other * ia2, one);
     const v4f made = size * (one - t * (half + t * (eighth + sixteenth * t)));
     const v4f whole = (v4f)((v4i)made | ((v4i)y & sign)) - p;
-    put(f + j, f0 + (v4f)((v4i)(whole - y) & mend));
+    store4(f + j, f0 + (v4f)((v4i)(whole - y) & mend));
     before += sum_twice(y);
   }
 }

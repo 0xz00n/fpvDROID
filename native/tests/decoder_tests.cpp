@@ -770,6 +770,44 @@ static void the_comb_comes_and_goes_while_decoding() {
   CHECK(before >= 3 && on >= 4 && off >= 4);
 }
 
+// The filters run a piece of samples ahead of the pulse tracking, and a change to them falls on a sample inside a
+// piece: the standard, found as the decoder locks on (PAL), and the comb filter, switched on or off at a line's
+// start. It is taken back to that sample (Decoder::filters_change), so where the pieces fall makes no difference:
+// blocks of 300 samples (a piece each) give the same pictures as blocks of 4096 (pieces of 512), with the comb
+// filter switched every 15 ms. To the byte without fast-math; with it (the decoder's own flags) a filter's last bits
+// change where a run of it ends, as they did when the filters followed the tracking: by a level at most.
+static void the_pieces_do_not_show_in_the_picture() {
+  constexpr size_t kSwitch = 307200;  // samples between switches: a block start in both
+  DecoderOpts o;
+  o.channel_filter = false;  // (it is steered block by block)
+  for (const Tv *tv : kBothTv) {
+    const Signal &s = bars(*tv).s;
+    std::vector<std::vector<uint8_t>> got[2];
+    DecoderStats st[2];
+    for (int k = 0; k < 2; k++) {
+      FrontEnd fe(kFs, 0, [&](const Frame &f) {
+        if (f.finished()) got[k].emplace_back(f.data, f.data + static_cast<size_t>(f.width) * f.height * 4);
+      }, o, PictureOpts{});
+      feed(fe, s, [&](size_t at) { fe.set_picture(at / kSwitch % 2 ? kComb : PictureOpts{}); }, k ? 300 : 4096);
+      st[k] = fe.stats();
+    }
+    CHECK(std::string_view(st[1].std_name) == tv->std.name && st[1].acquisitions == 1 && st[1].losses == 0);
+    int furthest = 0;
+    size_t differ = 0;
+    for (size_t i = 0; i < std::min(got[0].size(), got[1].size()); i++)
+      for (size_t q = 0; q < got[0][i].size(); q++) {
+        const int d = std::abs(got[0][i][q] - got[1][i][q]);
+        furthest = std::max(furthest, d);
+        differ += d > 0;
+      }
+    const bool ok = got[0].size() >= 16 && got[0].size() == got[1].size() && furthest <= 1;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %s: %zu pictures in blocks of 4096, %zu in blocks of 300: %zu bytes differ, by %d at "
+                   "most\n", tv->std.name, got[0].size(), got[1].size(), differ, furthest);
+  }
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   locks_on_a_clean_signal();
@@ -792,6 +830,7 @@ int main() {
   flat_colours_come_out_as_sent();
   a_third_of_the_burst_keeps_the_colour();
   the_comb_comes_and_goes_while_decoding();
+  the_pieces_do_not_show_in_the_picture();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
