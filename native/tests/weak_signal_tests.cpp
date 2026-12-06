@@ -1,7 +1,7 @@
 // kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal"): the hold and its fold, a fade,
 // a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise, the channel
-// filter and the colour behind it, and how noisy a clean signal's sync reads. What it shares with kp_decoder_tests
-// (decoder_tests.cpp) is in decoder_tests.h.
+// filter and the colour behind it, how noisy a clean signal's sync reads, and a signal upside down (from the start,
+// and only at first). What it shares with kp_decoder_tests (decoder_tests.cpp) is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -212,6 +212,14 @@ static void a_dropout_is_coasted_through() {
                  (unsigned long long)bare.acquisitions);
 }
 
+// The pictures of v begun from t0 s on, and before t1, as when they began, without their pixels (in_place).
+static std::vector<Picture> begun(const std::vector<Picture> &v, double t0, double t1 = 1e9) {
+  std::vector<Picture> out;
+  for (const Picture &p : v)
+    if (p.times.t_first >= kT0 + t0 && p.times.t_first < kT0 + t1) out.push_back(Picture{{}, p.times});
+  return out;
+}
+
 // A block of samples missing from such a signal, as when the phone drops one: 30 lines and a part of a line. From
 // there on the signal's lines are not where the grid has them, and its fields begin 30 lines early. The fold of
 // the whole line shows where the hsync has gone, and the grid is put there; the pictures go on coming meanwhile,
@@ -238,15 +246,8 @@ static void a_block_missing_from_a_weak_signal() {
     const Watched w = watched(f, PictureOpts{}, nullptr, DecoderOpts{}, 18);
     const std::vector<Picture> &got = w.pics;
     const DecoderStats &st = w.st;
-    // (when they began, without their pixels)
-    const auto from = [](const std::vector<Picture> &v, double t0, double t1) {
-      std::vector<Picture> out;
-      for (const Picture &p : v)
-        if (p.times.t_first >= kT0 + t0 && p.times.t_first < kT0 + t1) out.push_back(Picture{{}, p.times});
-      return out;
-    };
-    const std::vector<Picture> after = from(got, 0.8, 1.6);
-    const size_t meanwhile = from(got, 0.6, 0.8).size(), due = from(whole, 0.8, 1.6).size(), placed = in_place(whole, after);
+    const std::vector<Picture> after = begun(got, 0.8, 1.6);
+    const size_t meanwhile = begun(got, 0.6, 0.8).size(), due = begun(whole, 0.8, 1.6).size(), placed = in_place(whole, after);
     const bool ok = st.losses == 0 && st.acquisitions == 1 && st.rephases >= 1 && st.rephases <= 2 && meanwhile >= 10 &&
                     after.size() + 1 >= due && placed + 1 >= after.size();
     CHECK(ok);
@@ -649,6 +650,33 @@ static void a_signal_upside_down_is_the_same_picture() {
   }
 }
 
+// ... and a signal acquired upside down that is the right way up after it. A VTX that was just powering up passed
+// acquisition with its sync at the wrong end (2026-12-06: "sync high end ... score 0.44"); once its picture was
+// there, the grid found the picture's bright parts for pulses, re-phased from one to the next, and the lock was never
+// given up: a grey flicker until the channel was changed. Here the first 0.1 s of a clean signal in colour are
+// upside down (acquired as such, rightly), and the rest upright: the decoder sees that it is plainly the other way up
+// now (UpsideDown, acquire.h), acquires it again within a few tenths of a second, and from half a second on every
+// picture is there, in its place, the last 8 the upright signal's to a rounding.
+static void acquired_upside_down_then_upright() {
+  const double above = 1.5, tuned = above - 1.0;  // as above
+  const Signal s = coloured(1.2, 1.0);
+  Signal f = s;
+  for (size_t i = 0; i < static_cast<size_t>(0.1 * kFs); i++) f.d[i] = -f.d[i];
+  const Watched up = watch(on_a_carrier(s, 99, above), tuned), w = watch(on_a_carrier(f, 99, above), tuned);
+  const DecoderStats &st = w.st;
+  const std::vector<Picture> after = begun(w.pics, 0.5);
+  const size_t due = begun(up.pics, 0.5).size(), placed = in_place(up.pics, after);
+  const bool ok = st.losses == 1 && st.acquisitions == 2 && st.sign > 0 && st.colour && st.lock_recent > 0.9f &&
+                  after.size() == due && placed == due && same_pictures(up.pics, w.pics, 8, 3);
+  CHECK(ok);
+  if (shown(ok))
+    std::fprintf(stderr, "  acquired upside down, then upright: %llu losses, %llu acquisitions, sign %+.0f, lock %.2f; "
+                 "%zu pictures in all (upright %zu), from 0.5 s %zu of %zu, %zu in place, the last 8 the same: %s\n",
+                 (unsigned long long)st.losses, (unsigned long long)st.acquisitions, st.sign, st.lock_recent,
+                 w.pics.size(), up.pics.size(), after.size(), due, placed,
+                 same_pictures(up.pics, w.pics, 8, 3) ? "yes" : "no");
+}
+
 int main() {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
   the_fold_finds_the_hsync();
@@ -666,6 +694,7 @@ int main() {
   the_filter_takes_of_a_colour_by_its_brightness();
   the_colour_is_evened_out_behind_the_filter();
   a_signal_upside_down_is_the_same_picture();
+  acquired_upside_down_then_upright();
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
