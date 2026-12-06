@@ -197,18 +197,23 @@ void chroma_coefficients(const uint8_t bits[36], int32_t out[64]) {
   chroma(pack(bits, 36), out);
 }
 
-void decode_frame(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof) { decode_rows(cells, n_cells, rgbx, 0, ROWS, prof); }
+void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof) {
+  decode_rows(mode, cells, n_cells, rgbx, 0, mode.rows, prof);
+}
 
-void decode_rows(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
-  n_cells = std::min(n_cells, STREAM);
+void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
+                 Profile *prof) {
+  n_cells = std::min(n_cells, mode.stream);
+  const int units = mode.units, w = mode.w;
   uint8_t pad[UNIT];
   int32_t coef[32];
-  float Y[8][W], Cb[8][W], Cr[8][W];  // one picture row of 8 lines; the colour at the luma's width (each value twice)
+  // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (each value twice)
+  float Y[8][MAX_W], Cb[8][MAX_W], Cr[8][MAX_W];
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
-    for (int u = 0; u < UNITS; u++) {
-      const size_t at = (size_t(r) * UNITS + u) * UNIT;
+    for (int u = 0; u < units; u++) {
+      const size_t at = (size_t(r) * units + u) * UNIT;
       const uint8_t *unit = cells + at;
       if (at + UNIT > n_cells) {  // the stream ends inside or before this unit
         std::memset(pad, 0, UNIT);
@@ -218,15 +223,15 @@ void decode_rows(const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, 
       // a unit of 62 cells: two luma blocks (22 cells each), then its chroma halves (Cb = cells 44-52, Cr = 53-61)
       for (int j = 0; j < 2; j++) {
         luma(luma_bits(unit + 22 * j), coef);
-        idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
+        idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], MAX_W);
         chroma(chroma_bits(unit + 44 + 9 * j), coef);
-        idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], W);
+        idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], MAX_W);
       }
     }
     const double t1 = prof ? now() : 0;
     for (int i = 0; i < 8; i++) {
-      uint8_t *p = rgbx + (size_t(r) * 8 + i) * W * 4;
-      for (int x = 0; x < W; x++) {
+      uint8_t *p = rgbx + (size_t(r) * 8 + i) * w * 4;
+      for (int x = 0; x < w; x++) {
         const float L = 128 + Y[i][x], cb = Cb[i][x], cr = Cr[i][x];  // three straight arrays: the loop vectorises
         const uint32_t px = uint32_t(clip(L + 1.402f * cr)) | uint32_t(clip(L - 0.344f * cb - 0.714f * cr)) << 8 |
                             uint32_t(clip(L + 1.772f * cb)) << 16 | 0xffu << 24;

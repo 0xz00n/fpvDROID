@@ -16,7 +16,7 @@ class RadioStatus private constructor(s: JSONObject) {
     /** The decoder's view of the picture. */
     class Video(o: JSONObject) {
         val locked = o.optBoolean("locked")
-        val std: String = o.optString("std")   // "NTSC" / "PAL"; "HDZero"
+        val std: String = o.optString("std")   // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" (the VTX's mode)
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
     }

@@ -1,7 +1,8 @@
 // kp_hdz_tests: HDZero, kepyur's decoder (dsp/hdz), on the synthetic transmitter (tools/hdz_tx.h) (ctest: "hdz").
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
-// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two.
+// its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in either
+// of the VTX modes it takes (mode.h), and a VTX that changes mode.
 //
 //   kp_hdz_tests          every case; exits 1 if any fails
 //   kp_hdz_tests -v       ... with each run's numbers
@@ -37,7 +38,8 @@ static bool g_verbose = false;
   } while (0)
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
-// symbol's quarter of the scattered ones), and room in a frame's picture symbols for a whole picture.
+// symbol's quarter of the scattered ones), and room in a frame's picture symbols for a whole picture, in each mode
+// (540p90 crop's odd symbols in 62 aside: a frame with four of them is 25 cells short, as the VTX's are).
 static void the_carriers() {
   const hdztx::Layout &L = hdztx::layout();
   for (int ph = 0; ph < 4; ph++) {
@@ -52,7 +54,7 @@ static void the_carriers() {
     CHECK(on_pilot == 0);
     CHECK(on_scattered == 0);
     CHECK(off_band == 0);
-    CHECK(size_t(L.n_cell[ph]) * (hdz::FRAME - 17) >= hdz::STREAM);
+    for (const hdz::Mode *m : hdz::kModes) CHECK(size_t(L.n_cell[ph]) * (m->frame - m->picture_from) >= m->stream);
   }
 }
 
@@ -62,30 +64,33 @@ static void expected_rgb(const hdztx::Picture &p, int x, int y, float rgb[3]) {
   rgb[0] = L + 1.402f * cr, rgb[1] = L - 0.344f * cb - 0.714f * cr, rgb[2] = L + 1.772f * cb;
 }
 
-// The test card's cells through the decoder's block decoder: every block's middle pixel as the card has it. Its
-// blocks carry their mean alone and three ripples at their least, so within a few levels.
+// The test card's cells through the decoder's block decoder, in each mode: every block's middle pixel as the card
+// has it. Its blocks carry their mean alone and three ripples at their least, so within a few levels.
 static void the_picture() {
-  const hdztx::Picture card = hdztx::test_card(5);
-  std::vector<uint8_t> cells;
-  hdztx::encode(card, cells);
-  CHECK(cells.size() == hdz::STREAM);
-  std::vector<uint8_t> rgbx(size_t(hdz::W) * hdz::H * 4);
-  hdz::decode_frame(cells.data(), cells.size(), rgbx.data());
-  float worst = 0;
-  int sent = 0;
-  for (int y = 4; y < hdz::H - 8; y += 8)  // (the last row's last units are not sent)
-    for (int x = 4; x < hdz::W; x += 8) {
-      float want[3];
-      expected_rgb(card, x, y, want);
-      const uint8_t *px = &rgbx[(size_t(y) * hdz::W + x) * 4];
-      for (int c = 0; c < 3; c++) worst = std::max(worst, std::fabs(std::clamp(want[c], 0.f, 255.f) - px[c]));
-      sent++;
-    }
-  if (g_verbose) std::printf("picture: %d blocks, worst %.1f levels off\n", sent, worst);
-  CHECK(worst <= 6);
-  // and the box is where the card puts it: white on the ramp
-  const uint8_t *box = &rgbx[(size_t(70 * 8 + 4) * hdz::W + 5 * 16 + 8) * 4];
-  CHECK(box[0] > 220 && box[1] > 220 && box[2] > 220);
+  for (const hdz::Mode *mp : hdz::kModes) {
+    const hdz::Mode &m = *mp;
+    const hdztx::Picture card = hdztx::test_card(5, m);
+    std::vector<uint8_t> cells;
+    hdztx::encode(card, m, cells);
+    CHECK(cells.size() == m.stream);
+    std::vector<uint8_t> rgbx(size_t(m.w) * m.h * 4);
+    hdz::decode_frame(m, cells.data(), cells.size(), rgbx.data());
+    float worst = 0;
+    int sent = 0;
+    for (int y = 4; y < m.h - 8; y += 8)  // (the last row's last units are not sent)
+      for (int x = 4; x < m.w; x += 8) {
+        float want[3];
+        expected_rgb(card, x, y, want);
+        const uint8_t *px = &rgbx[(size_t(y) * m.w + x) * 4];
+        for (int c = 0; c < 3; c++) worst = std::max(worst, std::fabs(std::clamp(want[c], 0.f, 255.f) - px[c]));
+        sent++;
+      }
+    if (g_verbose) std::printf("picture %s: %d blocks, worst %.1f levels off\n", m.name, sent, worst);
+    CHECK(worst <= 6);
+    // and the box is where the card puts it (rows 70 to 77 of 720p60's 90): white on the ramp
+    const uint8_t *box = &rgbx[(size_t(m.rows * 7 / 9 * 8 + 4) * m.w + 5 * 16 + 8) * 4];
+    CHECK(box[0] > 220 && box[1] > 220 && box[2] > 220);
+  }
 }
 
 // ---------------------------------------------------------------------------------------- decoding the air
@@ -96,6 +101,25 @@ struct Run {
   double worst = 1, mean = 0;  // of those, the share of cells equal to the frame sent that they are nearest
   hdz::Status st{};
   uint64_t switches = 0;   // Best: changes of antenna
+  int other_mode = 0;      // frames delivered in another mode than the transmitter's
+};
+
+// What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
+// that far.
+struct Sent {
+  const hdztx::Transmitter &tx;
+  std::vector<std::vector<uint8_t>> frames = {};
+  // The share of a decoded frame's cells (of its mode's stream) equal to the sent frame it is nearest.
+  double nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
+    double best = 0;
+    for (const auto &s : frames) {
+      size_t eq = 0;
+      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
+      best = std::max(best, double(eq) / double(mode.stream));
+    }
+    return best;
+  }
 };
 
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
@@ -107,16 +131,11 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
-  std::vector<std::vector<uint8_t>> sent;  // each frame's cells as sent, made as the decoder gets that far
+  Sent sent{tx};
   double sum = 0;
-  const auto on_frame = [&](const uint8_t *cells, size_t n) {
-    while (int(sent.size()) < tx.frames_begun()) sent.push_back(tx.cells_of(int(sent.size())));
-    double best = 0;
-    for (const auto &s : sent) {
-      size_t eq = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-      best = std::max(best, double(eq) / double(hdz::STREAM));
-    }
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    const double best = sent.nearest(cells, n, mode);
+    r.other_mode += &mode != &tx.mode();
     r.frames++;
     r.worst = std::min(r.worst, best);
     sum += best;
@@ -166,6 +185,7 @@ static void a_clean_signal() {
   CHECK(std::fabs(r.st.carrier_hz - 1e6) < 2e3);
   CHECK(r.st.evm_db < -25);
   CHECK(r.st.ant_snr_db[0] > 28);
+  CHECK(r.st.mode == &hdz::k720p60 && r.other_mode == 0);  // (its header goes on to symbol 18, as a real VTX's)
 }
 
 // The VTX's clock and carrier a little off, more noise, the channel on the other side of the centre.
@@ -202,7 +222,7 @@ static void nothing_there() {
   std::vector<int16_t> x(2 * 16384);
   for (int bank = 0; bank < 400; bank++) {
     for (auto &v : x) v = int16_t(std::lround(nd(rng)) * 16);
-    fe.push(x.data(), 16384, [&](const uint8_t *, size_t) { frames++; });
+    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &) { frames++; });
   }
   CHECK(frames == 0);
   CHECK(!fe.status().locked);
@@ -309,8 +329,9 @@ static void hdz_tries_from_the_band_picture() {
 // the hardware centre on the 5 MHz grid): the VTX's channel gives its pilot; its neighbour 6 MHz away (F4 beside R5,
 // the nearest two of HDZero's channels) and noise alone give none.
 static void the_scans_try() {
-  const auto capture = [](double offset_hz, double snr_db) {
+  const auto capture = [](double offset_hz, double snr_db, const hdz::Mode &mode = hdz::k720p60) {
     hdztx::Options o;
+    o.mode = &mode;
     o.offset_hz = offset_hz;
     o.snr_db = snr_db;
     hdztx::Transmitter tx(o);
@@ -329,6 +350,129 @@ static void the_scans_try() {
   // the same VTX in the step tuned for F4 (5800 MHz): 6 MHz off the channel tried
   CHECK(!try_hdz({{"F4", 5800e6}, 28.f}, capture(6e6, 30), 5800e6, 1234));
   CHECK(!try_hdz({{"R5", 5806e6}, 0.f}, capture(1e6, -40), 5805e6, 1234));  // noise
+  // a VTX in 540p90 crop is found the same way (the lock is the carriers', whatever the frames)
+  const std::optional<Pilot> p90 = try_hdz({{"R5", 5806e6}, 28.f}, capture(1e6, 30, hdz::k540p90crop), 5805e6, 1234);
+  CHECK(p90 && p90->kind == Kind::Hdz && p90->mhz == 5806);
+}
+
+// A clean signal in 540p90 crop: after the lock and the frames that settle the mode, every frame comes, 90 a second,
+// cell for cell as sent (25 cells short when four odd symbols fall in it, as the VTX's frames are).
+static void a_clean_540p90_signal() {
+  hdztx::Options o;
+  o.mode = &hdz::k540p90crop;
+  o.offset_hz = 1e6;
+  o.snr_db = 35;
+  const Run r = decode(o, 0.3, Ants::A);
+  show("540p90 crop, clean", r);
+  CHECK(r.frames >= 22);  // 27 sent in 0.3 s
+  CHECK(r.worst >= 0.999);
+  CHECK(r.other_mode == 0);
+  CHECK(r.st.locked && r.st.mode == &hdz::k540p90crop);
+  CHECK(r.st.evm_db < -22);  // (720p60's -26: a sixth of 540p90's symbols are the header's, of more power)
+  // and with both antennas combined, and through a 25 ppm clock
+  o.clock_ppm = 25, o.snr_db = 25;
+  const Run c = decode(o, 0.3, Ants::Combine);
+  show("540p90 crop, two antennas, 25 ppm", c);
+  CHECK(c.frames >= 22 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k540p90crop);
+}
+
+// How the VTX's mode is settled from what its frames' headers say (mode.h ModeVote): 720p60 for a start, another
+// mode from a fresh one's first headers at once, from a settled one only by MODE_CHANGE more headers for it than
+// against, so a burst of misread headers moves nothing.
+static void the_modes_vote() {
+  const hdz::Mode &a = hdz::k720p60, &b = hdz::k540p90crop;
+  const auto tell = [](hdz::ModeVote &v, const hdz::Mode &m, int times) {  // how often that changed the mode
+    int changes = 0;
+    for (int i = 0; i < times; i++) changes += v.told(m);
+    return changes;
+  };
+  hdz::ModeVote v;
+  CHECK(&v.mode() == &a);
+  CHECK(tell(v, b, hdz::MODE_FIRST - 1) == 0 && &v.mode() == &a);
+  CHECK(v.told(b) && &v.mode() == &b);
+  // settled: ten headers misread leave it, and count for nothing once as many right ones have followed
+  CHECK(tell(v, a, 10) == 0 && tell(v, b, 10) == 0);
+  CHECK(tell(v, a, hdz::MODE_CHANGE - 1) == 0 && &v.mode() == &b);
+  CHECK(v.told(a) && &v.mode() == &a);  // the VTX was set to another mode
+  // a fresh one whose first headers say 720p60 is settled on it: as many of another mode no longer move it ...
+  hdz::ModeVote agreed;
+  CHECK(tell(agreed, a, hdz::MODE_FIRST) == 0 && tell(agreed, b, hdz::MODE_FIRST) == 0 && &agreed.mode() == &a);
+  // ... unless the lock broke among them: those were not headers in a row
+  hdz::ModeVote broken;
+  tell(broken, a, hdz::MODE_FIRST - 1), broken.stream_broken(), tell(broken, a, 1);
+  CHECK(tell(broken, b, hdz::MODE_FIRST) == 1 && &broken.mode() == &b);
+}
+
+// A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 720p60 again, each a fresh transmitter (the
+// VTX starts its stream again). The fresh front end takes the first mode at once; each change takes 60 headers of
+// the new mode (about a second: mode.h ModeVote), after which every frame comes in it; no frame is ever
+// delivered in the wrong mode. (The frame under way when the stream changes may end before the new stream's first
+// header and come out of both streams: the one frame a restarted stream can cost, whatever the mode. It is left
+// out.)
+static void a_vtx_that_changes_mode() {
+  hdz::FrontEnd fe(1e6);
+  struct Seg { const hdz::Mode *mode; double seconds; int frames = 0, wrong = 0; double worst = 1; bool first = true; };
+  Seg segs[] = {{&hdz::k720p60, 0.3}, {&hdz::k540p90crop, 1.2}, {&hdz::k720p60, 1.4}};
+  constexpr size_t kBank = 16384;
+  std::vector<int16_t> a(2 * kBank);
+  for (Seg &seg : segs) {
+    hdztx::Options o;
+    o.mode = seg.mode;
+    o.offset_hz = 1e6;
+    o.snr_db = 35;
+    o.seed = 7 + uint64_t(&seg - segs);
+    hdztx::Transmitter tx(o);
+    Sent sent{tx};
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+      const double best = sent.nearest(cells, n, mode);
+      const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
+      seg.first = false;
+      if (straddles) return;
+      seg.frames++, seg.wrong += &mode != seg.mode;
+      seg.worst = std::min(seg.worst, best);
+    };
+    for (size_t done = 0; done < size_t(seg.seconds * hdztx::kFs); done += kBank) {
+      tx.next(a.data(), nullptr, kBank);
+      fe.push(a.data(), kBank, on_frame);
+    }
+    const int sent_n = int(seg.seconds * seg.mode->fps());
+    if (g_verbose)
+      std::printf("mode change, %s: %d frames of %d sent, %d in the wrong mode, worst %.4f\n", seg.mode->name,
+                  seg.frames, sent_n, seg.wrong, seg.worst);
+    if (&seg == segs) {
+      CHECK(seg.frames >= sent_n - 5);  // the lock, and the first headers
+    } else {
+      CHECK(seg.frames >= sent_n - 66 && seg.frames <= sent_n - 55);  // 59 headers of the new mode not delivered
+    }
+    CHECK(seg.wrong == 0);
+    CHECK(seg.worst >= 0.999);
+  }
+  CHECK(fe.status().mode == &hdz::k720p60);
+}
+
+// A burst of misread headers: a VTX in 540p90 crop whose signal fades over the frames' symbols 19 to 26 ten times in a
+// row (the header itself seen, its run of the header's kind gone where the mode is read: it reads as 720p60, and
+// the 13 or more that follow look like another header). Those ten frames go, the mode stays, and every frame after
+// them comes.
+static void a_burst_of_misread_headers() {
+  const hdz::Mode &m = hdz::k540p90crop;
+  hdztx::Options o;
+  o.mode = &m;
+  o.offset_hz = 1e6;
+  o.snr_db = 30;
+  const auto sym_s = [&](int64_t f, int s) {  // when symbol s of frame f starts (every 11th frame one symbol longer)
+    return double(m.frame * f + f / m.long_every + s) * hdz::T / 27e6;
+  };
+  o.fade_a = [&](double t) {
+    for (int f = 40; f < 50; f++)
+      if (t >= sym_s(f, 19) && t < sym_s(f, 27)) return 0.001;
+    return 1.0;
+  };
+  const Run r = decode(o, 0.8, Ants::A);  // 72 frames sent
+  show("540p90 crop, ten headers misread", r);
+  CHECK(r.st.mode == &hdz::k540p90crop && r.other_mode == 0);
+  CHECK(r.frames >= 72 - 10 - 5 && r.frames <= 72 - 10);
+  CHECK(r.worst >= 0.999);
 }
 
 // The OSD drawn into the picture (osd_draw.h): each glyph at the goggles' place on their 1280 x 720 screen, squeezed to
@@ -347,13 +491,14 @@ static void the_osd_in_the_picture() {
   osd.cols = 50, osd.rows = 18;
   osd.cell[0][0] = 65;        // top left
   osd.cell[17][49] = 256 + 3;  // bottom right, the second page
-  std::vector<uint8_t> pic(size_t(hdz::W) * hdz::H * 4, 9);
-  p.draw(osd, pic.data(), hdz::W, hdz::H);
+  const int W = hdz::k720p60.w, H = hdz::k720p60.h;  // (a 720p60 picture)
+  std::vector<uint8_t> pic(size_t(W) * H * 4, 9);
+  p.draw(osd, pic.data(), W, H);
   CHECK(std::all_of(pic.begin(), pic.end(), [](uint8_t v) { return v == 9; }));  // no font: nothing
   CHECK(!p.set_font(font.data(), fw, fh - 1));
   CHECK(p.set_font(font.data(), fw, fh));
-  p.draw(osd, pic.data(), hdz::W, hdz::H);
-  const auto at = [&](int x, int y) { return &pic[(size_t(y) * hdz::W + x) * 4]; };
+  p.draw(osd, pic.data(), W, H);
+  const auto at = [&](int x, int y) { return &pic[(size_t(y) * W + x) * 4]; };
   // glyph 65's cell: x from 20 x 3/4 = 15 for 18 px, y from 40 for 36
   CHECK(at(20, 50)[0] == 65 && at(20, 50)[1] == 190 && at(20, 50)[2] == 7 && at(20, 50)[3] == 255);
   CHECK(at(15, 50)[0] == 9);  // its left column: transparent
@@ -365,12 +510,12 @@ static void the_osd_in_the_picture() {
   hdz::Osd big;
   big.cols = 53, big.rows = 20;
   big.cell[0][0] = 1;
-  std::vector<uint8_t> pic2(size_t(hdz::W) * hdz::H * 4, 9);
-  p.draw(big, pic2.data(), hdz::W, hdz::H);
-  CHECK(pic2[(size_t(5) * hdz::W + 8) * 4] == 1);
+  std::vector<uint8_t> pic2(size_t(W) * H * 4, 9);
+  p.draw(big, pic2.data(), W, H);
+  CHECK(pic2[(size_t(5) * W + 8) * 4] == 1);
   // an empty screen (no OSD row yet): nothing
-  std::vector<uint8_t> pic3(size_t(hdz::W) * hdz::H * 4, 9);
-  p.draw(hdz::Osd{}, pic3.data(), hdz::W, hdz::H);
+  std::vector<uint8_t> pic3(size_t(W) * H * 4, 9);
+  p.draw(hdz::Osd{}, pic3.data(), W, H);
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
@@ -382,7 +527,11 @@ int main(int argc, char **argv) {
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
+  the_modes_vote();
   a_clean_signal();
+  a_clean_540p90_signal();
+  a_vtx_that_changes_mode();
+  a_burst_of_misread_headers();
   an_off_clock_and_noise();
   nothing_there();
   two_antennas_combined_through_fades();

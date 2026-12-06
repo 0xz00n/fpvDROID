@@ -84,6 +84,11 @@ if(NOT ANDROID)
   add_executable(kp_gen tools/kp_gen.cpp)  # a synthetic transmitter: recordings to test with, no hardware
   target_link_libraries(kp_gen PRIVATE fpvdroid_dsp hdz_dsp)  # the digital transmitter's FFT; HDZero's tables
   target_compile_options(kp_gen PRIVATE -O2 -Wall)
+  # the HDZero decoder over a recording (kepyur's hdz_replay, with the VTX's modes and the app's OSD drawing)
+  add_executable(hdz_replay tools/hdz_replay.cpp radio/osd_draw.cpp)
+  target_include_directories(hdz_replay PRIVATE radio)
+  target_link_libraries(hdz_replay PRIVATE hdz_dsp)
+  target_compile_options(hdz_replay PRIVATE -O2 -Wall)
   if(TARGET fpvdroid_render)
     add_executable(kp_render tools/kp_render.cpp)  # the app's renderer off screen (needs EGL + OpenGL ES 3)
     target_link_libraries(kp_render PRIVATE fpvdroid_render)

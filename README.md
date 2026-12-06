@@ -2,7 +2,7 @@
 
 fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
 Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 with the pilot's OSD.
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps mode) with the pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
 processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
@@ -22,9 +22,9 @@ one of TP-Link's Archer T4U v3, T3U and T3U Plus. The two T3U models are unteste
 fpvDROID has been tested on a Pixel 8 Pro, a Pixel 7a and an LG G7+. The adapter takes the phone's USB-C port, so the
 phone cannot charge by cable while you watch.
 
-It shows analog video and HDZero. HDZero support is new: it is kepyur's decoder, and in fpvDROID it has so far only
-been tried on a simulated HDZero signal, not yet on a real VTX. DJI and Walksnail signals appear on the Spectrum tab,
-but the app cannot decode them.
+It shows analog video and HDZero. HDZero support is new: it is kepyur's decoder, and in fpvDROID it has so far been
+tried on one phone (a Pixel 8 Pro) with a real VTX. DJI and Walksnail signals appear on the Spectrum tab, but the app
+cannot decode them.
 
 ## Install
 
@@ -69,9 +69,11 @@ The app remembers your channel for next time.
 
 - Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
   F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, with the flight controller's OSD drawn over it as the HDZero
-  goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to see the OSD's characters in
-  their own proportions.
+- The picture is 960 × 720 at 60 frames a second, or 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop);
+  the app tells which by itself and says it on the status line. The VTX's other modes (1080p30, 720p30 and 50,
+  540p60, 16:9 540p90) are not decoded yet: their picture comes out scrambled. The flight controller's OSD is drawn
+  over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to
+  see the OSD's characters in their own proportions.
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.

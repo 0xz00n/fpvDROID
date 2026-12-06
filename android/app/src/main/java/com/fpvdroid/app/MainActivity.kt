@@ -671,7 +671,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
-        val field = when (std) { "PAL" -> 50f; "NTSC" -> 59.94f; "HDZero" -> 60f; else -> 0f }
+        // (HDZero's, from the VTX's mode: native/dsp/hdz/mode.h)
+        val field = when (std) { "PAL" -> 50f; "NTSC" -> 59.94f; "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; else -> 0f }
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
         val key = ask to if (ask == RefreshAsk.FIELD) std else ""
         if (key == asked) return

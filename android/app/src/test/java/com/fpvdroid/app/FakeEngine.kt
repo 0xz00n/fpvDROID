@@ -55,6 +55,8 @@ class FakeEngine : Engine {
     var mode = "idle"
     var watchHz = 0.0
     var watchHdz = false   // the watch is HDZero
+    /** What an HDZero watch says it is ("std"): its VTX's mode. */
+    var hdzStd = "HDZero 720p60"
     /** HDZero's OSD drawn into the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
@@ -354,7 +356,7 @@ class FakeEngine : Engine {
         if (mode == "scan") { o.put("scan_step", 3); o.put("scan_steps", 29) }
         o.put("video", JSONObject().apply {
             put("locked", locked); put("lock", if (locked) 0.95 else 0.0)
-            put("std", if (!locked) "" else if (watchHdz) "HDZero" else videoStd)
+            put("std", if (!locked) "" else if (watchHdz) hdzStd else videoStd)
             put("fps", if (locked) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
             put("colour", locked)
         })

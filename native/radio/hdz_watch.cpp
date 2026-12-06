@@ -24,10 +24,10 @@ constexpr double kFs = 40e6;   // HDZero is only ever watched at 40 MS/s
 constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel estimate averages
 // When a frame's lines were taken, from the bank whose symbols completed it: its last picture symbol came a few
 // symbols before the frame's end, and the equalizer waits for half its channel window after that (FrontEnd look_);
-// its first, the picture's 406 symbols before that. For the screen's latency (render/latency.h).
+// its first, the picture's symbols before that (Mode::picture_symbols: 406 in 720p60). For the screen's latency
+// (render/latency.h).
 constexpr double kSymS = double(hdz::T) / 27e6;
 constexpr double kLastLineAgoS = (4 * kAvgCycles / 2 - 1 + 3) * kSymS;
-constexpr double kPictureS = (hdz::FRAME - 17 - 3) * kSymS;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
@@ -120,10 +120,11 @@ public:
     _cv.notify_all();
     _helper.join();
   }
-  // One frame's picture stream to its hdz::W x hdz::H x 4 bytes. Back when every row is done.
-  void decode(const std::vector<uint8_t> &cells, uint8_t *rgbx) {
+  // One frame's picture stream to its mode.w x mode.h x 4 bytes. Back when every row is done.
+  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx) {
     _next = 0;
     _rgbx = rgbx;
+    _mode = &mode;
     {
       std::lock_guard<std::mutex> l(_m);
       _job = &cells;
@@ -137,7 +138,8 @@ public:
 
 private:
   void rows(const std::vector<uint8_t> &cells) {
-    for (int r; (r = _next.fetch_add(1)) < hdz::ROWS;) hdz::decode_rows(cells.data(), cells.size(), _rgbx, r, r + 1);
+    for (int r; (r = _next.fetch_add(1)) < _mode->rows;)
+      hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1);
   }
   void help(bool fast_cores) {
     boost_thread("hdz decode helper");
@@ -160,7 +162,8 @@ private:
   std::condition_variable _cv;
   const std::vector<uint8_t> *_job = nullptr;  // under _m: a frame the helper has not joined yet
   bool _helping = false, _quit = false;        // under _m
-  uint8_t *_rgbx = nullptr;                    // where the frame under way goes (set before _job)
+  uint8_t *_rgbx = nullptr;                    // where the frame under way goes, and its mode (set before _job)
+  const hdz::Mode *_mode = &hdz::k720p60;
   std::atomic<int> _next{0};
   std::thread _helper;  // last: it starts with the rest in place
 };
@@ -337,8 +340,8 @@ void HdzWatch::equalize_loop() {
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
   // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes
-  const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n) {
-    Cells f{_cpool.take(), t_sampled};
+  const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    Cells f{_cpool.take(), &mode, t_sampled};
     f.cells.assign(cells, cells + n);
     _dq.push(std::move(f), [this](Cells &lost, Cells &) { _cpool.give(std::move(lost.cells)); });
   };
@@ -365,7 +368,7 @@ void HdzWatch::equalize_loop() {
 void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   keep_off_slow_cores("hdz decode", _setup.fast_cores);
-  std::vector<uint8_t> rgbx(size_t(hdz::W) * hdz::H * 4);
+  std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   RowPair rows(_setup.fast_cores);
   hdz::Osd osd;
   Load load(_load_decode);
@@ -374,16 +377,18 @@ void HdzWatch::decode_loop() {
   while (!_stop) {
     if (_dq.pop(f, kPopMs, _stop)) {
       const auto ta = Clock::now();
-      rows.decode(f.cells, rgbx.data());
+      const hdz::Mode &m = *f.mode;
+      rows.decode(f.cells, m, rgbx.data());
       if (_set.osd_shown && _set.osd.has_font()) {  // the OSD into the picture, as the data link has it now
         {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;
         }
-        _set.osd.draw(osd, rgbx.data(), hdz::W, hdz::H);
+        _set.osd.draw(osd, rgbx.data(), m.w, m.h);
       }
-      Frame out{rgbx.data(), hdz::W, hdz::H, 0, hdz::H, {}};
-      if (f.t_sampled > 0) out.times = {f.t_sampled - kLastLineAgoS - kPictureS, f.t_sampled - kLastLineAgoS};
+      Frame out{rgbx.data(), m.w, m.h, 0, m.h, {}};
+      const double picture_s = m.picture_symbols() * kSymS;
+      if (f.t_sampled > 0) out.times = {f.t_sampled - kLastLineAgoS - picture_s, f.t_sampled - kLastLineAgoS};
       _frames(out);
       decoded++;
       _last_frame_ms = ms_now();
@@ -437,13 +442,14 @@ void HdzWatch::Status::json(std::ostream &o) const {
   // which comes and goes on a transmitter a channel away with no frame decoded)
   const bool pic = fe.locked && fps > 0;
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
-    << ",\"std\":\"HDZero\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
+    << ",\"std\":\"" << std_name() << "\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
     << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
   // of the keys an analog watch's "antennas" has, those the decoder has a figure for
   o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
     << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
-  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"carrier_hz\":" << num(fe.carrier_hz)
+  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << fe.mode->name << "\""
+    << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
     << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
     << ",\"ant_snr_db\":[" << num(snr_db[0]) << "," << num(snr_db[1]) << "],\"antennas\":"
@@ -460,12 +466,13 @@ std::string HdzWatch::Status::log() const {
   char s[512];
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
-                "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s carrier %.0f Hz clock %.1f "
+                "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s carrier %.0f Hz clock %.1f "
                 "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, link packets %llu bad %llu",
                 antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
-                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.carrier_hz, fe.clock_ppm, fe.evm_db,
+                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.mode->name,
+                fe.carrier_hz, fe.clock_ppm, fe.evm_db,
                 (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
                 (unsigned long long)link_bad);
   return s;

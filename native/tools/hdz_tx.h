@@ -8,14 +8,17 @@
 //   (-8..3) empty.
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
-// - Frames of 426 symbols (every 7th 427): 3 symbols, 13 QPSK-like ones (the header the decoder finds the frame by),
-//   one more, then the picture: its cells on each symbol's data carriers from the highest down (tables.h DATA_CELL),
-//   XORed with the pattern, as 16QAM on levels 1 and 2.
+// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
+//   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
+//   to symbol 18) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data carriers from the
+//   highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. In 540p90 crop one
+//   symbol in 62 is of the header's kind and carries no cells, as the real VTX's were seen to (mode.h); so a frame
+//   with four of them is 25 cells short of the whole picture, which is how the decoder gets it.
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
 // Not sent: the data link (the VTX's status and the OSD, on carriers -9..-11: random points here, which the decoder
-// finds no packets in) and the 540p narrow mode.
+// finds no packets in), the 540p narrow mode, and the VTX's other picture modes (1080p30 and the like).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -36,10 +39,13 @@ constexpr double kFs = 40e6, kFsOfdm = 27e6;
 
 // ---- the picture ----
 
+// Of any mode's size: its mode.rows x mode.w are used.
 struct Picture {
-  float y[hdz::ROWS][hdz::W / 8];    // brightness 0..255 of each 8 x 8 block
-  float cb[hdz::ROWS][hdz::W / 16];  // colour differences -128..127 of each 16 x 8 block (as decode_frame turns them
-  float cr[hdz::ROWS][hdz::W / 16];  // into RGB: R = Y + 1.402 Cr, G = Y - 0.344 Cb - 0.714 Cr, B = Y + 1.772 Cb)
+  float y[hdz::MAX_ROWS][hdz::MAX_W / 8];    // brightness 0..255 of each 8 x 8 block
+  // colour differences -128..127 of each 16 x 8 block (as decode_frame turns them into RGB: R = Y + 1.402 Cr,
+  // G = Y - 0.344 Cb - 0.714 Cr, B = Y + 1.772 Cb)
+  float cb[hdz::MAX_ROWS][hdz::MAX_W / 16];
+  float cr[hdz::MAX_ROWS][hdz::MAX_W / 16];
 };
 
 struct Ycc {
@@ -51,27 +57,28 @@ inline Ycc ycc(float r, float g, float b) {
 }
 
 // 75 % colour bars over the top two thirds, a grey ramp under them, and a white box that moves across the ramp a
-// block a frame (so a frozen picture shows), like kp_gen's analog card.
-inline Picture test_card(int frame) {
+// block a frame (so a frozen picture shows), like kp_gen's analog card. In 720p60 the bars are 60 rows of 8 and the
+// box rows 70 to 77.
+inline Picture test_card(int frame, const hdz::Mode &m = hdz::k720p60) {
   Picture p;
   static const float bars[8][3] = {{191, 191, 191}, {191, 191, 0}, {0, 191, 191}, {0, 191, 0},
                                    {191, 0, 191},   {191, 0, 0},   {0, 0, 191},   {0, 0, 0}};
-  constexpr int kBarRows = 60;  // picture rows of 8 lines: 480 of 720
-  const int box = (frame * 16) % (hdz::W - 64);  // its left edge, px (on a colour block's edge)
-  for (int r = 0; r < hdz::ROWS; r++)
-    for (int x = 0; x < hdz::W; x += 8) {
+  const int W = m.w, kBarRows = m.rows * 2 / 3, box_row = m.rows * 7 / 9;  // picture rows of 8 lines
+  const int box = (frame * 16) % (W - 64);  // its left edge, px (on a colour block's edge)
+  for (int r = 0; r < m.rows; r++)
+    for (int x = 0; x < W; x += 8) {
       Ycc c;
       if (r < kBarRows) {
-        const float *rgb = bars[std::min(7, (x + 4) / (hdz::W / 8))];
+        const float *rgb = bars[std::min(7, (x + 4) / (W / 8))];
         c = ycc(rgb[0], rgb[1], rgb[2]);
       } else {
-        const bool in_box = r >= 70 && r < 78 && x >= box && x < box + 64;
-        c = {in_box ? 235.f : 16.f + 220.f * x / (hdz::W - 8), 0, 0};
+        const bool in_box = r >= box_row && r < box_row + 8 && x >= box && x < box + 64;
+        c = {in_box ? 235.f : 16.f + 220.f * x / (W - 8), 0, 0};
       }
       p.y[r][x / 8] = c.y;
       if (x % 16 == 0) {
         // the colour of a 16 px block: its two halves' mean (a bar's edge falls inside some)
-        const float *rgb2 = r < kBarRows ? bars[std::min(7, (x + 12) / (hdz::W / 8))] : nullptr;
+        const float *rgb2 = r < kBarRows ? bars[std::min(7, (x + 12) / (W / 8))] : nullptr;
         const Ycc c2 = rgb2 ? ycc(rgb2[0], rgb2[1], rgb2[2]) : c;
         p.cb[r][x / 16] = (c.cb + c2.cb) / 2;
         p.cr[r][x / 16] = (c.cr + c2.cr) / 2;
@@ -101,15 +108,15 @@ inline void chroma_bits(float c, uint8_t bits[36]) {
 }
 }  // namespace detail
 
-// The picture as its frame's stream of cells (hdz::STREAM, 4 bits each), as the decoder's block parse reads them:
+// The picture as its frame's stream of cells (m.stream, 4 bits each), as the decoder's block parse reads them:
 // units of 62 cells, two luma blocks of 22 then the colour's two halves of 9 (blocks.h unit_bits).
-inline void encode(const Picture &p, std::vector<uint8_t> &cells) {
-  cells.assign(hdz::STREAM, 0);
+inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
+  cells.assign(m.stream, 0);
   uint8_t lb[88], cb[36];
-  for (int r = 0; r < hdz::ROWS; r++)
-    for (int u = 0; u < hdz::UNITS; u++) {
-      const size_t at = (size_t(r) * hdz::UNITS + u) * hdz::UNIT;
-      if (at + hdz::UNIT > hdz::STREAM) return;  // the last row's last 10 units are not sent
+  for (int r = 0; r < m.rows; r++)
+    for (int u = 0; u < m.units; u++) {
+      const size_t at = (size_t(r) * m.units + u) * hdz::UNIT;
+      if (at + hdz::UNIT > m.stream) return;  // the last row's last units are not sent
       uint8_t *unit = &cells[at];
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
@@ -169,6 +176,7 @@ inline cf qam(unsigned bits) {
 // ---- the transmitter ----
 
 struct Options {
+  const hdz::Mode *mode = &hdz::k720p60;  // its video mode (dsp/hdz/mode.h)
   double offset_hz = 0;  // its centre (the channel), from the samples' centre
   double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
@@ -180,7 +188,7 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
-  std::function<Picture(int frame)> picture;  // empty: test_card
+  std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   uint64_t seed = 1;
 };
 
@@ -190,7 +198,7 @@ public:
   static constexpr int kPhases = 512, kTaps = 32;  // the 27 -> 40 MS/s interpolator: phases, taps per phase
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
-    if (!_o.picture) _o.picture = test_card;
+    if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
     // windowed sinc, cut off at 13.5 MHz (27 MS/s's Nyquist): flat to the outermost carrier (11.7 MHz), 60 dB down
     // from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65)
     const auto bessel0 = [](double x) {
@@ -254,9 +262,10 @@ public:
   // The cells of frame f as sent (encode of the picture), for the tests to compare the decoder's frames with.
   std::vector<uint8_t> cells_of(int f) const {
     std::vector<uint8_t> c;
-    encode(_o.picture(f), c);
+    encode(_o.picture(f), *_o.mode, c);
     return c;
   }
+  const hdz::Mode &mode() const { return *_o.mode; }
 
 private:
   // One 40 MS/s sample of the signal at the transmitter's centre, before the channel.
@@ -280,8 +289,9 @@ private:
   // The next symbol of the frame under way, with its prefix, onto the 27 MS/s stream.
   void add_symbol() {
     const Layout &L = layout();
-    const int frame_len = hdz::FRAME + (_frame % 7 == 6);
-    if (_fsym == 0) encode(_o.picture(_frame), _cells), _ncell = 0;
+    const hdz::Mode &m = *_o.mode;
+    const int frame_len = m.frame + (_frame % m.long_every == m.long_every - 1);
+    if (_fsym == 0) encode(_o.picture(_frame), m, _cells), _ncell = 0;
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
@@ -293,7 +303,12 @@ private:
       scattered[L.comb[n]] = true;
     }
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
-    const bool header = _fsym >= 3 && _fsym < 16, picture = _fsym >= 17 && _fsym < hdz::FRAME;
+    // header-like (QPSK on the corners): the header and the symbols of its kind after it, as real VTXs send them
+    // (720p60: 3, to symbol 18; 540p90 crop: 39, to 54), and the 540p90 crop's odd symbol in 62
+    const bool crop90 = &m == &hdz::k540p90crop;
+    const int header_end = crop90 ? m.picture_from : 19;
+    const bool in_picture = _fsym >= header_end && _fsym < m.frame, odd = crop90 && in_picture && _sym % 62 == 0;
+    const bool header = (_fsym >= 3 && _fsym < header_end) || odd, picture = in_picture && !odd;
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
       // the header: QPSK on the 16QAM's corners, which the decoder tells from the picture's points by their size
@@ -316,7 +331,7 @@ private:
     const float g = float(_o.level / std::sqrt(used + 28 * (16.0 / 9 - 1)));
     const size_t at = _in.size();
     _in.resize(at + T);
-    for (int m = 0; m < T; m++) _in[at + m] = std::conj(x[(m + N - CP) % N]) * g;
+    for (int i = 0; i < T; i++) _in[at + i] = std::conj(x[(i + N - CP) % N]) * g;
     _sym++;
     if (++_fsym == frame_len) _fsym = 0, _frame++;
   }

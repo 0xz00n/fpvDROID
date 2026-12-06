@@ -38,14 +38,15 @@ static bool g_verbose = false;
   } while (0)
 
 constexpr size_t kBank = wsdr::Stream8822b::kBankSamples;
-constexpr double kSeconds = 0.3, kOffsetHz = 1e6;  // of the transmitter: 18 frames; R4 on the 5770 MHz grid point
+constexpr double kSeconds = 0.3, kOffsetHz = 1e6;  // of the transmitter: 18 frames (27 at 90 fps); R4 on 5770 MHz
 
 using Banks = std::vector<std::vector<uint8_t>>;
 
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
-// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b).
-static Banks banks_of_the_vtx() {
+// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`.
+static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60) {
   hdztx::Options o;
+  o.mode = &mode;
   o.offset_hz = kOffsetHz;
   o.snr_db = 30;
   o.b_gain = 0.8;
@@ -66,8 +67,9 @@ static Banks banks_of_the_vtx() {
 }
 
 // A watch of the banks, `rounds` times over (the stream jumps where they start again, as a restarted stream does, and
-// the decoder locks again), at the adapter's pace: its pictures, its level readings, what it says of itself.
-static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
+// the decoder locks again), at the adapter's pace: its pictures, its level readings, what it says of itself. The
+// banks are of a VTX in `mode`.
+static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60) {
   using Clock = std::chrono::steady_clock;
   HdzWatch::Settings settings;
   std::atomic<int> frames{0}, wrong{0};
@@ -76,9 +78,9 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   HdzWatch::Status st;
   {
     HdzWatch watch({kOffsetHz, antennas, true}, settings, [&](const Frame &f) {
-      // a whole 960 x 720 picture of the test card: its first bar is 75 % grey
-      const bool card = f.width == hdz::W && f.height == hdz::H && f.y0 == 0 && f.y1 == hdz::H &&
-                        std::abs(f.data[(100 * hdz::W + 60) * 4] - 191) <= 8 && f.times.t_first < f.times.t_last;
+      // a whole picture of the test card, of the mode's size: its first bar is 75 % grey
+      const bool card = f.width == mode.w && f.height == mode.h && f.y0 == 0 && f.y1 == mode.h &&
+                        std::abs(f.data[(100 * mode.w + 60) * 4] - 191) <= 8 && f.times.t_first < f.times.t_last;
       frames++;
       if (!card) wrong++;
     });
@@ -97,11 +99,12 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   const int ended_with = frames;
   std::this_thread::sleep_for(std::chrono::milliseconds(50));
   CHECK(frames == ended_with);  // nothing of it comes after it
-  const int sent = static_cast<int>(rounds * kSeconds * 60);
+  const int sent = static_cast<int>(rounds * kSeconds * mode.fps());
   if (g_verbose)
-    std::printf("%s: %d frames of %d sent (%d wrong), %d level readings (last %.0f), front end frames %llu, fps %.0f, "
+    std::printf("%s, %s: %d frames of %d sent (%d wrong), %d level readings (last %.0f), front end frames %llu, "
+                "fps %.0f, "
                 "snr %.1f / %.1f dB, active %d, loads b %.2f fe %.2f eq %.2f decode %.2f, dropped %llu %llu %llu\n",
-                diversity_name(antennas), frames.load(), sent, wrong.load(), levels, level,
+                mode.name, diversity_name(antennas), frames.load(), sent, wrong.load(), levels, level,
                 (unsigned long long)st.fe.frames, st.fps, st.snr_db[0], st.snr_db[1], st.active, st.load_b, st.load_fe,
                 st.load_eq, st.load_decode, (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
                 (unsigned long long)st.dropped_decode);
@@ -111,6 +114,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   CHECK(level > 120 && level < 180);                               // the transmitter's 150, the stronger antenna's
   // what it says of itself (the front end's part is renewed once a second: there after a round or more of 1 s)
   CHECK(st.antennas == antennas);
+  CHECK(st.fe.mode == &mode && st.std_name() == std::string("HDZero ") + mode.name);
   CHECK(st.fe.frames >= static_cast<uint64_t>(sent / 3) && st.fps > 0);  // (fps: by the clock, whatever the pace)
   CHECK(st.level == level && st.level_a > 120 && (antennas == Diversity::Off ? st.level_b == 0 : st.level_b > 90));
   CHECK(st.active == (antennas == Diversity::Best ? 0 : -1));  // A is the stronger
@@ -123,7 +127,9 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
   st.json(o);
   const std::string json = o.str();
   CHECK(json.rfind(",\"decode_load\":", 0) == 0);
-  CHECK(json.find("\"video\":{\"locked\":") != std::string::npos && json.find("\"std\":\"HDZero\"") != std::string::npos);
+  CHECK(json.find("\"video\":{\"locked\":") != std::string::npos &&
+        json.find("\"std\":\"" + st.std_name() + "\"") != std::string::npos);
+  CHECK(json.find(std::string("\"mode\":\"") + mode.name + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
   CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":0") != std::string::npos);
   CHECK(!st.log().empty());
@@ -196,6 +202,7 @@ int main(int argc, char **argv) {
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);
   a_watch(banks, Diversity::Best, 4);
+  a_watch(banks_of_the_vtx(hdz::k540p90crop), Diversity::Combine, 4, hdz::k540p90crop);
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);

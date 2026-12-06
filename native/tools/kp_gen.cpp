@@ -6,6 +6,7 @@
 //              [--wifi CH | --wifi-quiet CH] [--wifi-db 20]
 //   kp_gen OUT --digital KIND [--mhz 5769] [--centre MHZ] [--snr 20] [--width MHZ] [--seconds 0.25]
 //   kp_gen OUT --hdz [--mhz 5769] [--centre MHZ (default the 5 MHz grid point nearest)] [--snr 30] [--seconds 1]
+//              [--hdz-mode 720p60 | 540p90]
 //
 // Writes OUT.cs16 (int16 I,Q at 40 MS/s, 12-bit values << 4, like wsdr_probe) and OUT.json (sample_rate,
 // centre_hz, and what is on the air), which kp_replay and the simulated receiver (kp_sim, KP_SIM_FILE) read.
@@ -25,7 +26,8 @@
 //
 // --hdz: an HDZero VTX the decoder takes (tools/hdz_tx.h: built from what the decoder reads, not the VTX's firmware),
 // sending a test card (bars, a ramp, a box that moves a block a frame) at the level the radio's gain aims for, --snr
-// its density over the noise's. kp_sim plays it as the adapter would: watch it with kp_sim --watch MHZ --hdz, or find
+// its density over the noise's, in 720p60 or (--hdz-mode 540p90) the VTX's 540p90 crop (dsp/hdz/mode.h). kp_sim plays
+// it as the adapter would: watch it with kp_sim --watch MHZ --hdz, or find
 // it with --scan. Where kp_sim loops the recording the stream jumps, and the decoder locks again (a frame or two).
 //
 // --wifi CH adds a 5 GHz Wi-Fi network in use on channel CH (802.11a OFDM, --wifi-db over the noise: digital_tx.h),
@@ -172,8 +174,10 @@ int write_digital(const std::string &out, const std::string &kind, double vtx_mh
 }
 
 // --hdz: the synthetic HDZero VTX (hdz_tx.h) as a recording.
-int write_hdz(const std::string &out, double vtx_mhz, double centre_mhz, double snr_db, double seconds) {
+int write_hdz(const std::string &out, double vtx_mhz, double centre_mhz, double snr_db, double seconds,
+              const hdz::Mode &mode) {
   kp::hdztx::Options o;
+  o.mode = &mode;
   o.offset_hz = (vtx_mhz - centre_mhz) * 1e6;
   o.snr_db = snr_db;
   kp::hdztx::Transmitter tx(o);
@@ -190,11 +194,13 @@ int write_hdz(const std::string &out, double vtx_mhz, double centre_mhz, double 
   std::fclose(f);
   if (FILE *j = std::fopen((out + ".json").c_str(), "w")) {
     std::fprintf(j, "{\"sample_rate\": %.0f, \"centre_hz\": %.0f, \"vtx_hz\": %.0f, \"hdzero\": true, \"snr_db\": %.1f, "
-                 "\"synthetic\": true}\n", kp::hdztx::kFs, centre_mhz * 1e6, vtx_mhz * 1e6, snr_db);
+                 "\"hdzero_mode\": \"%s\", \"synthetic\": true}\n", kp::hdztx::kFs, centre_mhz * 1e6, vtx_mhz * 1e6,
+                 snr_db, mode.name);
     std::fclose(j);
   }
   std::fprintf(stderr, "wrote %s.cs16: %zu samples (%.3f s), HDZero at %.1f MHz (%d frames), centre %.1f MHz, %.0f dB\n",
                out.c_str(), n, n / kp::hdztx::kFs, vtx_mhz, tx.frames_begun(), centre_mhz, snr_db);
+  std::fprintf(stderr, "  mode %s: %d x %d at %.0f fps\n", mode.name, mode.w, mode.h, mode.fps());
   return 0;
 }
 
@@ -207,7 +213,7 @@ int main(int argc, char **argv) {
                          "              [--wifi CH | --wifi-quiet CH] [--wifi-db DB]\n"
                          "       kp_gen OUT --digital hdzero|narrow|dji|dji_idle|wifi|ofdm [--mhz F] [--centre F] [--snr DB]"
                          " [--width MHZ] [--seconds S]\n"
-                         "       kp_gen OUT --hdz [--mhz F] [--centre F] [--snr DB] [--seconds S]\n");
+                         "       kp_gen OUT --hdz [--mhz F] [--centre F] [--snr DB] [--seconds S] [--hdz-mode 720p60|540p90]\n");
     return 2;
   }
   const std::string out = argv[1];
@@ -221,6 +227,7 @@ int main(int argc, char **argv) {
   double wifi_db = 20;
   std::string digital;  // --digital: a digital transmitter instead
   bool hdz = false;     // --hdz: an HDZero VTX the decoder takes
+  const hdz::Mode *hdz_mode = &hdz::k720p60;  // --hdz-mode
   double snr_db = 20, width_mhz = 0, seconds = 0.25;
   for (int i = 2; i < argc; i++) {
     const std::string k = argv[i];
@@ -239,6 +246,12 @@ int main(int argc, char **argv) {
     else if (k == "--wifi-db") wifi_db = v();
     else if (k == "--digital" && i + 1 < argc) digital = argv[++i];
     else if (k == "--hdz") hdz = true;
+    else if (k == "--hdz-mode" && i + 1 < argc) {
+      const std::string m = argv[++i];
+      if (m == "720p60") hdz_mode = &hdz::k720p60;
+      else if (m == "540p90") hdz_mode = &hdz::k540p90crop;
+      else { std::fprintf(stderr, "--hdz-mode: 720p60 or 540p90, not %s\n", m.c_str()); return 2; }
+    }
     else if (k == "--snr") snr_db = v();
     else if (k == "--width") width_mhz = v();
     else if (k == "--seconds") seconds = v();
@@ -246,7 +259,7 @@ int main(int argc, char **argv) {
   }
   if (hdz) {  // centred as the radio tunes it: the grid point nearest the channel
     if (std::isnan(centre_mhz)) centre_mhz = std::round(vtx_mhz / 5) * 5;
-    return write_hdz(out, vtx_mhz, centre_mhz, snr_db == 20 ? 30 : snr_db, seconds == 0.25 ? 1 : seconds);
+    return write_hdz(out, vtx_mhz, centre_mhz, snr_db == 20 ? 30 : snr_db, seconds == 0.25 ? 1 : seconds, *hdz_mode);
   }
   if (std::isnan(centre_mhz)) centre_mhz = vtx_mhz;  // the recording centred on its transmitter
   if (!digital.empty()) return write_digital(out, digital, vtx_mhz, centre_mhz, snr_db, width_mhz, seconds);

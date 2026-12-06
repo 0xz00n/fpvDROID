@@ -1,19 +1,12 @@
-// kepyur-hd native decoder: 40 MS/s IQ of an HDZero VTX -> 960 x 720 frames.
+// kepyur-hd native decoder: 40 MS/s IQ of an HDZero VTX -> its frames (960 x 720 at 60 fps; 720 x 536 at 90: mode.h).
 #pragma once
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <vector>
 
-namespace hdz {
-
-constexpr int W = 960, H = 720;
-constexpr int ROWS = 90, UNITS = 60, UNIT = 62;              // picture rows of 8 lines, units per row, cells per unit
-constexpr size_t STREAM = size_t(89 * UNITS + 50) * UNIT;    // cells of picture in a 426-symbol frame
-
-}  // namespace hdz
-
 #include "frontend.h"
+#include "mode.h"
 
 namespace hdz {
 
@@ -28,7 +21,8 @@ struct DecoderOptions {  // outside Decoder: GCC rejects `= {}` of a nested stru
 class Decoder {
  public:
   using Options = DecoderOptions;
-  using FrameFn = std::function<void(const uint8_t *rgbx)>;  // W * H * 4 bytes, valid during the call
+  // mode.w * mode.h * 4 bytes, valid during the call
+  using FrameFn = std::function<void(const uint8_t *rgbx, const Mode &mode)>;
   explicit Decoder(Options o = {});
   Decoder(const Decoder &) = delete;  // the front end's callback points at this object: hold it by pointer
   Decoder &operator=(const Decoder &) = delete;

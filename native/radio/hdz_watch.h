@@ -7,8 +7,9 @@
 //                      full (both resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
 //   equalizer thread   each frame's picture stream from the symbols (FrontEnd::equalize), and the data link (OSD)
-//   decode thread      the picture stream to a 960 x 720 RGBX frame, with a helper that takes every other row, and
-//                      the OSD drawn into it (osd_draw.h)
+//   decode thread      the picture stream to an RGBX frame of the VTX's mode (960 x 720, or 720 x 536 at 90 fps:
+//                      dsp/hdz/mode.h), with a helper that takes every other row, and the OSD drawn into it
+//                      (osd_draw.h)
 // No single core keeps up with the whole decoder, and a Quest 3S core at 1.65 GHz not even with the front end and the
 // equalizer together (dsp/hdz/README.md). Each queue loses its oldest entry when full, never waits (but B's).
 //
@@ -57,7 +58,7 @@ public:
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {
     Diversity antennas = Diversity::Off;
-    hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames
+    hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
     float snr_db[2] = {};    // each antenna's signal over noise (0: none). Best: the idle one's is an estimate
     int active = -1;         // Best: the antenna receiving (0 = A, 1 = B); -1: not Best
     uint64_t switches = 0;   // Best: its changes of antenna
@@ -71,13 +72,15 @@ public:
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
-    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" "HDZero"; "antennas"), then its own
-    // detail: "hdz" (the decoder, its threads) and "link" (the data link). Each begins with a comma.
+    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(); "antennas"), then its
+    // own detail: "hdz" (the decoder, its threads, "mode") and "link" (the data link). Each begins with a comma.
     void json(std::ostream &o) const;
+    // "HDZero 720p60", "HDZero 540p90 crop" (dsp/hdz/mode.h)
+    std::string std_name() const { return std::string("HDZero ") + fe.mode->name; }
     std::string log() const;  // the same for the log, in a line
   };
 
-  // frames: its pictures (960 x 720), on its decode thread. settings is read for as long as the watch lives.
+  // frames: its pictures (of the VTX's mode), on its decode thread. settings is read for as long as the watch lives.
   HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames);
   ~HdzWatch();
   HdzWatch(const HdzWatch &) = delete;
@@ -112,7 +115,8 @@ private:
   // one frame's picture stream on its way to the decoder
   struct Cells {
     std::vector<uint8_t> cells;
-    double t_sampled = 0;  // of the bank whose symbols completed the frame
+    const hdz::Mode *mode = &hdz::k720p60;  // how the cells make a picture
+    double t_sampled = 0;                   // of the bank whose symbols completed the frame
   };
   static constexpr size_t kBQueue = 16;          // ~3 ms
   static constexpr size_t kFrontEndQueue = 256;  // ~50 ms
