@@ -81,6 +81,21 @@ class KeepingUpScenariosTest : MenuScenarioSteps() {
         assertEquals(State.RUNNING, link.state)
     }
 
+    /** An HDZero watch's queues losing blocks: counted on the Signal tab, and HDZero's advice for five seconds. */
+    @Test
+    fun anHdzeroWatchThatFallsBehindSaysSoInItsOwnWords() {
+        running()
+        fake.watchHdz = true
+        advance(6000)
+        assertNotEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+        fake.decodeDropped = 3
+        advance(500)
+        assertEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+        assertTrue("counted: ${statsText()}", statsText().contains(" 3 dropped"))
+        advance(6000)
+        assertNotEquals(MainActivity.HDZERO_OVERLOAD_ADVICE, detail)
+    }
+
     @Test
     fun lateUsbBlocksSayItOnlyWhileTheRadioHoldsEnoughOfThemAgainstThePhone() {
         running()

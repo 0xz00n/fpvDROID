@@ -35,6 +35,12 @@ void Recording::bank(const Stream &s, const std::vector<cf> &a, const PathB &pat
   if (_left == 0) end(s.gain_db);
 }
 
+bool Recording::wanted() {
+  if (_a) return true;
+  std::lock_guard<std::mutex> l(_m);
+  return _req_s > 0;
+}
+
 void Recording::close() {
   if (_a) std::fclose(_a), _a = nullptr;
   if (_b) std::fclose(_b), _b = nullptr;

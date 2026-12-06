@@ -30,8 +30,8 @@ enum class Tab(val title: String) {
     CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal")
 }
 
-/** A signal a scan found. */
-data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String)
+/** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
+data class Found(val mhz: Double, val name: String, val snrDb: Float, val std: String, val hdz: Boolean = false)
 
 /** What the menu shows about the adapter and the radio; everything else on it is a [Settings] value. */
 data class MenuState(
@@ -156,6 +156,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     // channel page
     private lateinit var bandPicker: Segmented
+    private lateinit var systemPicker: Segmented
     private val bandName = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val tiles = List(8) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
@@ -498,8 +499,15 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private fun buildChannelPage(): View {
         val p = page()
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(caption(context, "Band"), LinearLayout.LayoutParams(0, -2, 1f))
-        head.addView(bandName)
+        head.addView(caption(context, "Band"))
+        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f) })
+        // what the channel is watched as: analog video, or HDZero (its VTX on the same channels: Raceband, E1, F1, F2, F4)
+        systemPicker = Segmented(context, listOf("Analog", "HDZero"), if (s.hdzero) 1 else 0) { i ->
+            s.hdzero = i == 1
+            syncChannel()
+            if (s.channelMhz > 0) on.onTune()
+        }.apply { label = "System" }
+        head.addView(systemPicker, LinearLayout.LayoutParams(dpi(176f), dpi(32f)))
         p.addView(head)
         bandPicker = Segmented(context, Channels.bands.map { it.first.toString() }, bandIndex()) { i ->
             s.band = Channels.bands[i].first
@@ -541,6 +549,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     /** The pickers follow [Settings.band] / [Settings.channelMhz] (after a tap here, or when a scan chose a channel). */
     fun syncChannel() {
         bandPicker.select(bandIndex())
+        systemPicker.select(if (s.hdzero) 1 else 0)
         bandName.text = Channels.bands[bandIndex()].second
         val list = Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
@@ -661,6 +670,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         vsyncRow = toggle("Vsync", "On: Show only complete video frames. Off: Draw rows of each frame as they arrive, minimises latency",
             s.vsync) { s.vsync = it }
         p.addView(vsyncRow)
+        p.addView(divider(context))
+        p.addView(toggle("HDZero OSD", "The flight controller's on-screen display over an HDZero picture, as the goggles show it",
+            s.osd) { s.osd = it })
         return p
     }
 
@@ -807,9 +819,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             for (f in st.found.sortedByDescending { it.snrDb }) {
                 // a signal further than that from any channel is shown, saved and tuned by its own frequency
                 val ch = Channels.nearest(f.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
-                val chip = FoundChip(context, ch?.name ?: "${f.mhz.roundToInt()}", barsFor(f.snrDb).coerceAtLeast(1))
+                val name = ch?.name ?: "${f.mhz.roundToInt()}"
+                val chip = FoundChip(context, if (f.hdz) "HDZ $name" else name, barsFor(f.snrDb).coerceAtLeast(1))
                 chip.setOnClickListener {
-                    s.choose(ch, f.mhz)
+                    s.choose(ch, f.mhz, f.hdz)
                     syncChannel()
                     on.onTune()
                 }

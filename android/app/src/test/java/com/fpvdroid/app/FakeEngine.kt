@@ -27,7 +27,7 @@ class FakeEngine : Engine {
         override fun toString() = "$name(${args.joinToString()})"
     }
 
-    data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC")
+    data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false)
 
     private val log = ArrayList<Call>()
 
@@ -54,6 +54,10 @@ class FakeEngine : Engine {
     var isOpen = false
     var mode = "idle"
     var watchHz = 0.0
+    var watchHdz = false   // the watch is HDZero
+    /** HDZero's OSD drawn into the picture, as last set; null: never. */
+    var osdShown: Boolean? = null
+        private set
     var reqHz = 0.0
     var banks = 0L
     /** The bank counter stops (a stream that has silently stalled). */
@@ -67,6 +71,8 @@ class FakeEngine : Engine {
     var locked = false
     var videoStd = "NTSC"
     var dropped = 0L
+    /** Lost in the queues after the DSP thread ("decode_dropped"), either system's. */
+    var decodeDropped = 0L
     /** Blocks lost on the USB link itself ("stream_dropped" in the status). */
     var streamDropped = 0L
     /** How many of those the radio holds against the watch now running ("late_busy": its last 5 s, lost while busy). */
@@ -92,6 +98,7 @@ class FakeEngine : Engine {
     /** The stream test's result object ("test" in the status), null until a test has run. */
     var testResult: JSONObject? = null
     private var resumeHz = 0.0
+    private var resumeHdz = false
     var statusCalls = 0
         private set
 
@@ -117,11 +124,15 @@ class FakeEngine : Engine {
         }
         pilots.sortByDescending { it.snr }
         var next = 0.0
-        if (resumeHz > 0) found.firstOrNull { abs(it.mhz * 1e6 - resumeHz) < 4e6 }?.let { next = it.mhz * 1e6 }
-        if (next == 0.0) found.maxByOrNull { it.snr }?.let { next = it.mhz * 1e6 }
+        var hdz = resumeHdz
+        // as the real one (Pilots::watch_after_scan): the channel asked for, of its system first; else the strongest
+        if (resumeHz > 0) (found.firstOrNull { it.hdz == resumeHdz && abs(it.mhz * 1e6 - resumeHz) < 4e6 }
+            ?: found.firstOrNull { abs(it.mhz * 1e6 - resumeHz) < 4e6 })?.let { next = it.mhz * 1e6; hdz = it.hdz }
+        if (next == 0.0) found.maxByOrNull { it.snr }?.let { next = it.mhz * 1e6; hdz = it.hdz }
         if (next == 0.0 && resumeHz > 0) next = resumeHz
         if (next > 0) {
             watchHz = next
+            watchHdz = hdz
             mode = "watch"
         } else {
             mode = "idle"
@@ -174,17 +185,20 @@ class FakeEngine : Engine {
 
     @Synchronized override fun superspeed(): Boolean { rec("superspeed"); return superspeed }
 
-    @Synchronized override fun scan(preferHz: Double) {
-        rec("scan", preferHz)
+    // (as analog, recorded as before; HDZero with "hdzero" after the rest)
+    @Synchronized override fun scan(preferHz: Double, hdzero: Boolean) {
+        if (hdzero) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
         if (!isOpen) return
         resumeHz = if (preferHz > 0) preferHz else if (mode == "watch") watchHz else 0.0
+        resumeHdz = if (preferHz > 0) hdzero else watchHdz
         mode = "scan"
     }
 
-    @Synchronized override fun watch(hz: Double, fresh: Boolean) {
-        rec("watch", hz, fresh)
+    @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
+        if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
         if (!isOpen) return
         watchHz = hz
+        watchHdz = hdzero
         mode = "watch"
     }
 
@@ -282,6 +296,12 @@ class FakeEngine : Engine {
     @Synchronized override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean) =
         rec("setPicture", comb, smoothLines, strips)
 
+    // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
+    // comes from a thread of its own at launch
+    @Synchronized override fun setOsd(on: Boolean) { osdShown = on }
+
+    override fun setOsdFont(argb: IntArray, w: Int, h: Int) = true
+
     @Synchronized override fun setView(view: ViewOpts) = rec("setView", view)
 
     @Synchronized override fun setBackdrop(on: Boolean, now: Boolean) = rec("setBackdrop", on, now)
@@ -314,12 +334,13 @@ class FakeEngine : Engine {
         o.put("mode", mode)
         o.put("freq_hz", reqHz)
         o.put("watch_hz", watchHz)
+        o.put("kind", if (watchHdz) "hdzero" else "analog")
         o.put("fs", 40e6)
         o.put("banks", banks)
         o.put("dropped", dropped)
         o.put("stream_dropped", streamDropped)
         o.put("late_busy", if (mode == "watch") lateBusy else 0)
-        o.put("decode_dropped", 0)
+        o.put("decode_dropped", decodeDropped)
         o.put("restarts", 0)
         o.put("dsp_load", dspLoad)
         o.put("decode_load", dspLoad)
@@ -332,7 +353,8 @@ class FakeEngine : Engine {
         if (mode == "watch" && locked) o.put("snr_db", 27.0)
         if (mode == "scan") { o.put("scan_step", 3); o.put("scan_steps", 29) }
         o.put("video", JSONObject().apply {
-            put("locked", locked); put("lock", if (locked) 0.95 else 0.0); put("std", if (locked) videoStd else "")
+            put("locked", locked); put("lock", if (locked) 0.95 else 0.0)
+            put("std", if (!locked) "" else if (watchHdz) "HDZero" else videoStd)
             put("fps", if (locked) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
             put("colour", locked)
         })
@@ -345,6 +367,7 @@ class FakeEngine : Engine {
         o.put("pilots", JSONArray().apply {
             for (p in pilots) put(JSONObject().apply {
                 put("mhz", p.mhz); put("name", p.name); put("std", p.std); put("snr", p.snr); put("age_s", seenAt[p.mhz]?.let { (SystemClock.elapsedRealtime() - it) / 1000 } ?: 0L)
+                put("kind", if (p.hdz) "hdzero" else "analog")
             })
         })
         return o.toString()

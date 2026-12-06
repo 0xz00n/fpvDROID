@@ -18,6 +18,13 @@ target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 if(ANDROID)
   target_link_libraries(fpvdroid_dsp PUBLIC log)
 endif()
+# HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
+# __mulsc3) and float sums vectorise
+set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
+    dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
+add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
+target_include_directories(hdz_dsp PUBLIC dsp/hdz)
+target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
 
 # ---- the picture on screen: an OpenGL ES 3 renderer (the app's Surface; off screen in kp_render) ----
 if(ANDROID)
@@ -57,12 +64,14 @@ if(FPVDROID_RADIO)
     target_link_libraries(devourer PUBLIC usb-1.0-static)
   endif()
   # web/CMakeLists.txt lists the same sources
-  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/blind_spot_repair.cpp radio/combine.cpp radio/decode_queue.cpp
-      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/pilots.cpp radio/recording.cpp
-      radio/scan.cpp radio/steps.cpp radio/sweep.cpp radio/thread_placement.cpp)
+  set(FPVDROID_RADIO_SOURCES radio/radio.cpp radio/radio_hdz.cpp radio/radio_status.cpp radio/blind_spot_repair.cpp
+      radio/combine.cpp
+      radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/hdz_scan.cpp radio/hdz_watch.cpp
+      radio/osd_draw.cpp radio/pilots.cpp radio/recording.cpp radio/scan.cpp radio/steps.cpp radio/sweep.cpp
+      radio/thread_placement.cpp)
   add_library(fpvdroid_radio STATIC ${FPVDROID_RADIO_SOURCES})
   target_include_directories(fpvdroid_radio PUBLIC radio)
-  target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp wsdrcore)
+  target_link_libraries(fpvdroid_radio PUBLIC fpvdroid_dsp hdz_dsp wsdrcore)
   target_compile_options(fpvdroid_radio PRIVATE -O2 -Wall -Wextra)
 endif()
 
@@ -73,7 +82,7 @@ if(NOT ANDROID)
   target_link_libraries(kp_replay PRIVATE fpvdroid_dsp)
   target_compile_options(kp_replay PRIVATE -O2 -Wall)
   add_executable(kp_gen tools/kp_gen.cpp)  # a synthetic transmitter: recordings to test with, no hardware
-  target_link_libraries(kp_gen PRIVATE fpvdroid_dsp)  # the digital transmitter's FFT
+  target_link_libraries(kp_gen PRIVATE fpvdroid_dsp hdz_dsp)  # the digital transmitter's FFT; HDZero's tables
   target_compile_options(kp_gen PRIVATE -O2 -Wall)
   if(TARGET fpvdroid_render)
     add_executable(kp_render tools/kp_render.cpp)  # the app's renderer off screen (needs EGL + OpenGL ES 3)
@@ -89,7 +98,7 @@ if(NOT ANDROID)
     # wsdr::Receiver symbol, so the archive's receiver.o is never pulled in.
     add_executable(kp_sim tools/kp_live.cpp ${FPVDROID_RADIO_SOURCES} tools/sim_receiver.cpp)
     target_include_directories(kp_sim PRIVATE radio)
-    target_link_libraries(kp_sim PRIVATE fpvdroid_dsp wsdrcore Threads::Threads)
+    target_link_libraries(kp_sim PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
     target_compile_options(kp_sim PRIVATE -O2 -Wall)
   endif()
 endif()
@@ -99,8 +108,8 @@ if(NOT ANDROID)
   enable_testing()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
-                 radio/decode_queue.cpp radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp
-                 radio/recording.cpp radio/steps.cpp)
+                 radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
+                 radio/steps.cpp)
   target_include_directories(kp_radio_tests PRIVATE radio tests)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
@@ -145,6 +154,23 @@ if(NOT ANDROID)
   target_link_libraries(kp_wifi_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_wifi_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME wifi COMMAND kp_wifi_tests)
+  # HDZero: kepyur's decoder on the synthetic transmitter (tools/hdz_tx.h): its carriers and picture, one antenna, two;
+  # the scan's HDZero part (which channels it tries, and the try); the OSD's drawing
+  add_executable(kp_hdz_tests tests/hdz_tests.cpp radio/hdz_scan.cpp radio/osd_draw.cpp)
+  target_include_directories(kp_hdz_tests PRIVATE tools radio)
+  target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
+  target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz COMMAND kp_hdz_tests)
+  if(FPVDROID_RADIO)
+    # ... and one HDZero watch's decoder as the radio runs it (radio/hdz_watch.h): the adapter's banks in, pictures
+    # out of its threads. With the radio: it reads the adapter's words (wifi-sdr)
+    add_executable(kp_hdz_watch_tests tests/hdz_watch_tests.cpp radio/hdz_watch.cpp radio/osd_draw.cpp
+                   radio/thread_placement.cpp)
+    target_include_directories(kp_hdz_watch_tests PRIVATE tools radio)
+    target_link_libraries(kp_hdz_watch_tests PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
+    target_compile_options(kp_hdz_watch_tests PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME hdz_watch COMMAND kp_hdz_watch_tests)
+  endif()
   # the screen's picture delay (render/latency.h: no GL in it)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
   target_include_directories(kp_screen_tests PRIVATE render)

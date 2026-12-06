@@ -1,0 +1,203 @@
+// kp_hdz_watch_tests: one HDZero watch's decoder (radio/hdz_watch.h) as the radio runs it, on the synthetic
+// transmitter (tools/hdz_tx.h): the adapter's banks in at the adapter's pace, pictures out of its threads (ctest:
+// "hdz_watch"). Built with the radio only: it packs the samples as the adapter's stream has them (wifi-sdr
+// stream88xx.h).
+//
+// A watch keeps up or loses blocks, and so does this: how many frames come depends on the computer, and the bounds
+// are loose (a third of what was sent). What kp_hdz_tests checks of the decoder itself is exact.
+//
+//   kp_hdz_watch_tests          every case; exits 1 if any fails
+//   kp_hdz_watch_tests -v       ... with each watch's numbers
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "hdz_tx.h"
+#include "hdz_watch.h"
+#include "stream88xx.h"
+
+using namespace kp;
+
+static int g_checks = 0, g_failed = 0;
+static bool g_verbose = false;
+#define CHECK(c)                                                                  \
+  do {                                                                            \
+    g_checks++;                                                                   \
+    if (!(c)) {                                                                   \
+      g_failed++;                                                                 \
+      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
+    }                                                                             \
+  } while (0)
+
+constexpr size_t kBank = wsdr::Stream8822b::kBankSamples;
+constexpr double kSeconds = 0.3, kOffsetHz = 1e6;  // of the transmitter: 18 frames; R4 on the 5770 MHz grid point
+
+using Banks = std::vector<std::vector<uint8_t>>;
+
+// The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
+// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b).
+static Banks banks_of_the_vtx() {
+  hdztx::Options o;
+  o.offset_hz = kOffsetHz;
+  o.snr_db = 30;
+  o.b_gain = 0.8;
+  hdztx::Transmitter tx(o);
+  std::vector<int16_t> a(2 * kBank), b(2 * kBank);
+  Banks out;
+  const auto field = [](int16_t v) { return static_cast<uint64_t>(v / 16) & 0xFFF; };  // (the value x 16 -> 12 bits)
+  for (size_t done = 0; done < static_cast<size_t>(kSeconds * hdztx::kFs); done += kBank) {
+    tx.next(a.data(), b.data(), kBank);
+    std::vector<uint8_t> bank(8 * kBank);
+    for (size_t i = 0; i < kBank; i++) {
+      const uint64_t w = field(a[2 * i]) | field(a[2 * i + 1]) << 12 | field(b[2 * i]) << 24 | field(b[2 * i + 1]) << 36;
+      std::memcpy(bank.data() + 8 * i, &w, 8);
+    }
+    out.push_back(std::move(bank));
+  }
+  return out;
+}
+
+// A watch of the banks, `rounds` times over (the stream jumps where they start again, as a restarted stream does, and
+// the decoder locks again), at the adapter's pace: its pictures, its level readings, what it says of itself.
+static void a_watch(const Banks &banks, Diversity antennas, int rounds) {
+  using Clock = std::chrono::steady_clock;
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0}, wrong{0};
+  int levels = 0;
+  double level = 0;
+  HdzWatch::Status st;
+  {
+    HdzWatch watch({kOffsetHz, antennas, true}, settings, [&](const Frame &f) {
+      // a whole 960 x 720 picture of the test card: its first bar is 75 % grey
+      const bool card = f.width == hdz::W && f.height == hdz::H && f.y0 == 0 && f.y1 == hdz::H &&
+                        std::abs(f.data[(100 * hdz::W + 60) * 4] - 191) <= 8 && f.times.t_first < f.times.t_last;
+      frames++;
+      if (!card) wrong++;
+    });
+    const auto t0 = Clock::now();
+    size_t n = 0;
+    for (int r = 0; r < rounds; r++)
+      for (const auto &bank : banks) {
+        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+        const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+        if (const std::optional<double> lv = watch.bank(bank, now)) levels++, level = *lv;
+      }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
+    st = watch.status();
+    CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
+  }  // the watch ends here, and its threads with it
+  const int ended_with = frames;
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  CHECK(frames == ended_with);  // nothing of it comes after it
+  const int sent = static_cast<int>(rounds * kSeconds * 60);
+  if (g_verbose)
+    std::printf("%s: %d frames of %d sent (%d wrong), %d level readings (last %.0f), front end frames %llu, fps %.0f, "
+                "snr %.1f / %.1f dB, active %d, loads b %.2f fe %.2f eq %.2f decode %.2f, dropped %llu %llu %llu\n",
+                diversity_name(antennas), frames.load(), sent, wrong.load(), levels, level,
+                (unsigned long long)st.fe.frames, st.fps, st.snr_db[0], st.snr_db[1], st.active, st.load_b, st.load_fe,
+                st.load_eq, st.load_decode, (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
+                (unsigned long long)st.dropped_decode);
+  CHECK(frames >= sent / 3);
+  CHECK(wrong == 0);
+  CHECK(levels >= static_cast<int>(rounds * kSeconds * 10) - 1);  // one every 100 ms
+  CHECK(level > 120 && level < 180);                               // the transmitter's 150, the stronger antenna's
+  // what it says of itself (the front end's part is renewed once a second: there after a round or more of 1 s)
+  CHECK(st.antennas == antennas);
+  CHECK(st.fe.frames >= static_cast<uint64_t>(sent / 3) && st.fps > 0);  // (fps: by the clock, whatever the pace)
+  CHECK(st.level == level && st.level_a > 120 && (antennas == Diversity::Off ? st.level_b == 0 : st.level_b > 90));
+  CHECK(st.active == (antennas == Diversity::Best ? 0 : -1));  // A is the stronger
+  if (st.fe.locked) {  // (not while it is locking again after a jump)
+    CHECK(st.snr_db[0] > 20);
+    CHECK(antennas == Diversity::Off ? st.snr_db[1] == 0 : st.snr_db[1] > 15);  // Best: the idle one's, estimated
+  }
+  CHECK(st.load_fe > 0 && st.load_eq > 0 && st.load_decode > 0 && (st.load_b > 0) == (antennas == Diversity::Combine));
+  std::ostringstream o;
+  st.json(o);
+  const std::string json = o.str();
+  CHECK(json.rfind(",\"decode_load\":", 0) == 0);
+  CHECK(json.find("\"video\":{\"locked\":") != std::string::npos && json.find("\"std\":\"HDZero\"") != std::string::npos);
+  CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
+  CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":0") != std::string::npos);
+  CHECK(!st.log().empty());
+}
+
+// A watch whose pictures go nowhere (a screen that takes one and then no more): its decode queue fills and loses
+// frames, and lost() counts them with the status's own count. Whatever the computer's speed: the queue loses its
+// first frame once the decoder has made six, however long that takes it (under the thread sanitizer it makes ten a
+// second, and a screen that only took its time kept up with it).
+static void a_watch_that_falls_behind(const Banks &banks) {
+  using Clock = std::chrono::steady_clock;
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0};
+  std::atomic<bool> stuck{true};
+  HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) {
+    frames++;
+    while (stuck) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  });
+  const auto t0 = Clock::now();
+  size_t n = 0;
+  for (int r = 0; r < 3; r++)
+    for (const auto &bank : banks) {
+      std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+      watch.bank(bank, 0);
+    }
+  // what is still on its way through the threads: until a frame is lost, for 10 s at most
+  for (int i = 0; i < 1000 && watch.status().dropped_decode == 0; i++)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  const auto sum = [](const HdzWatch::Status &s) { return s.dropped_fe + s.dropped_eq + s.dropped_decode; };
+  const HdzWatch::Status st = watch.status();
+  const uint64_t lost = watch.lost();
+  const HdzWatch::Status later = watch.status();  // (frames may still be coming, and going)
+  const int shown = frames;
+  stuck = false;  // the watch ends with its decode thread free
+  if (g_verbose)
+    std::printf("behind: %d frames shown, lost %llu (front end %llu, equalizer %llu, decode %llu)\n", shown,
+                (unsigned long long)lost, (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
+                (unsigned long long)st.dropped_decode);
+  CHECK(st.dropped_decode > 0);
+  CHECK(lost >= sum(st) && lost <= sum(later));
+  CHECK(shown == 1);  // the one the screen took
+}
+
+// A watch that ends with its queues full and its threads at work ends all the same.
+static void a_watch_cut_short(const Banks &banks) {
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0};
+  for (const Diversity d : {Diversity::Off, Diversity::Combine, Diversity::Best}) {
+    HdzWatch watch({kOffsetHz, d, true}, settings, [&](const Frame &) { frames++; });
+    for (size_t i = 0; i < 300 && i < banks.size(); i++) watch.bank(banks[i], 0);  // as fast as they go in
+  }
+  CHECK(frames >= 0);  // (it came back)
+}
+
+// A watch before its first bank says so in the same keys.
+static void a_watch_not_yet_begun() {
+  std::ostringstream o;
+  HdzWatch::Status().json(o);
+  const std::string json = o.str();
+  CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
+  CHECK(json.find("\"snr_db\"") == std::string::npos);  // none until it locks
+  CHECK(json.find("\"antennas\":{\"diversity\":\"off\",\"active\":0") != std::string::npos);
+  CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
+}
+
+int main(int argc, char **argv) {
+  g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
+  a_watch_not_yet_begun();
+  const Banks banks = banks_of_the_vtx();
+  a_watch(banks, Diversity::Off, 4);
+  a_watch(banks, Diversity::Combine, 4);
+  a_watch(banks, Diversity::Best, 4);
+  a_watch_that_falls_behind(banks);
+  a_watch_cut_short(banks);
+  std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);
+  return g_failed ? 1 : 0;
+}

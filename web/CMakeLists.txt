@@ -30,22 +30,32 @@ add_library(fpvdroid_dsp STATIC ${ROOT}/native/dsp/video.cpp ${ROOT}/native/dsp/
             ${ROOT}/native/dsp/sync_levels.cpp ${ROOT}/native/dsp/vert_sync.cpp ${ROOT}/native/dsp/log.cpp)
 target_include_directories(fpvdroid_dsp PUBLIC ${ROOT}/native/dsp)
 target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math)
+# HDZero's decoder (native/dsp/hdz): built in, as the radio has it, though the page never asks for an HDZero watch
+# (it needs 40 MS/s, which WebUSB cannot carry)
+add_library(hdz_dsp STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/dsp/hdz/blocks.cpp
+            ${ROOT}/native/dsp/hdz/resample.cpp ${ROOT}/native/dsp/hdz/fft.cpp ${ROOT}/native/dsp/hdz/frontend.cpp
+            ${ROOT}/native/dsp/hdz/datalink.cpp ${ROOT}/native/dsp/hdz/hdz.cpp ${ROOT}/native/dsp/hdz/select.cpp)
+target_include_directories(hdz_dsp PUBLIC ${ROOT}/native/dsp/hdz)
+target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math)
 
 set(LIBUSB_PREFIX "" CACHE PATH "where web/libusb installed libusb-1.0.a")
 # usb_abort.cpp: WebUSB cannot cancel a transfer; a stopped stream's reads are aborted instead (--wrap)
 add_executable(fpvdroid fpvdroid_web.cpp usb_abort.cpp ${ROOT}/native/radio/radio.cpp
+  ${ROOT}/native/radio/radio_hdz.cpp ${ROOT}/native/radio/radio_status.cpp
   ${ROOT}/native/radio/blind_spot_repair.cpp ${ROOT}/native/radio/combine.cpp
-  ${ROOT}/native/radio/decode_queue.cpp ${ROOT}/native/radio/fallback_policy.cpp
+  ${ROOT}/native/radio/fallback_policy.cpp
   ${ROOT}/native/radio/frame_gate.cpp ${ROOT}/native/radio/gain_control.cpp ${ROOT}/native/radio/pilots.cpp
   ${ROOT}/native/radio/recording.cpp ${ROOT}/native/radio/scan.cpp
-  ${ROOT}/native/radio/steps.cpp ${ROOT}/native/radio/sweep.cpp ${ROOT}/native/radio/thread_placement.cpp)
+  ${ROOT}/native/radio/steps.cpp ${ROOT}/native/radio/sweep.cpp ${ROOT}/native/radio/thread_placement.cpp
+  ${ROOT}/native/radio/hdz_scan.cpp ${ROOT}/native/radio/hdz_watch.cpp ${ROOT}/native/radio/osd_draw.cpp)
 target_include_directories(fpvdroid PRIVATE ${ROOT}/native/radio)
 target_compile_options(fpvdroid PRIVATE -O2 -Wall)
-target_link_libraries(fpvdroid fpvdroid_dsp wsdrcore)
+target_link_libraries(fpvdroid fpvdroid_dsp hdz_dsp wsdrcore)
 target_link_directories(fpvdroid PRIVATE ${LIBUSB_PREFIX}/lib)
-# A fixed heap (growth + pthreads slows every heap access), a thread pool (the radio starts ~6), 1 MB stacks.
+# A fixed heap (growth + pthreads slows every heap access), a thread pool (the radio starts ~6, and up to 6 more
+# for as long as it watches HDZero), 1 MB stacks.
 target_link_options(fpvdroid PRIVATE ${KP_EXC} -sJSPI -lembind -sENVIRONMENT=web,worker -sMODULARIZE -sEXPORT_ES6
-  -sINITIAL_MEMORY=512MB -sSTACK_SIZE=1MB -sDEFAULT_PTHREAD_STACK_SIZE=1MB -sPTHREAD_POOL_SIZE=12
+  -sINITIAL_MEMORY=512MB -sSTACK_SIZE=1MB -sDEFAULT_PTHREAD_STACK_SIZE=1MB -sPTHREAD_POOL_SIZE=18
   -sEXPORT_NAME=createFpvDroid
   -Wl,--wrap=libusb_cancel_transfer -Wl,--wrap=libusb_submit_transfer
   -sEXPORTED_FUNCTIONS=_kp_init,_kp_cmd,_kp_frame_ack,_malloc,_free

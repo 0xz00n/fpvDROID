@@ -26,12 +26,16 @@
 // would drop 150 ms of samples. What a change does show is the line it falls in, for a few microseconds (one
 // step's offset, as above). That is why the times below are short.
 //
+// An HDZero watch has another pick: its OFDM is not of one size, and the gain follows the samples' level (hdz_gain.h).
+// Whose the gain is, and how a change reaches the chip, are the same.
+//
 // The stream's size with no signal, for scale (Pixel 8 Pro, 20 MS/s, counts rms, with the stream's own DC line of
 // about 10 in it): 0 dB 10, 5 dB 12.5, 10 dB 20, 15 dB 29, 20 dB 57, 30 dB 128, 40 dB 393.
 //
 // Whose the gain is, is kept here too, so that the radio only asks (for_tune) and feeds (watch):
 //   by hand           the Gain setting holds it, for a watch and for a scan alike;
-//   left to the app   the pick above for the carrier being watched; a scan, a sweep and the stream test have kHigh;
+//   left to the app   the pick above for the carrier being watched (HDZero's for an HDZero watch); a scan, a sweep
+//                     and the stream test have kHigh;
 //   the chip's own    never, but for the debug switch KP_APP_GAIN=0 (to see its steps beside the app's gain).
 //
 // The clock is the caller's, in ms of one steady clock. The Gain setting, the debug switch, automatic() and
@@ -42,6 +46,9 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+
+#include "hdz_gain.h"
 
 namespace kp {
 
@@ -80,9 +87,19 @@ public:
   double asked_db() const { return _asked_db.load(); }    // the gain the receiver was last given (for_tune)
 
   // ---- the DSP thread
-  // A watch of the carrier at hz begins. Another carrier than the last one watched: kHigh again, and nothing
+  // An analog watch of the carrier at hz begins. Another carrier than the last one watched: kHigh again, and nothing
   // known about where it clips.
   void watch_started(double hz);
+  // An HDZero watch begins: the app's pick is HdzGain's until the next analog watch, from HdzGain::kStart, up to the
+  // receiver's top gain max_db. What is known of the analog carrier watched last stays.
+  void hdz_watch_started(double max_db) { _hdz.emplace(max_db); }
+  // One stretch's level of the HDZero watch (rms: HdzGain::update). True: the app's pick has changed, as watch()
+  // says it. Like the analog pick it only moves while the gain is the app's.
+  bool hdz_level(double rms) {
+    if (!_hdz || !ours()) return false;
+    const double before = _hdz->gain();
+    return _hdz->update(rms) != before;
+  }
   // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
   // watched; otherwise for a scan, a sweep or the stream test.
   Setting for_tune(bool watching);
@@ -90,7 +107,8 @@ public:
   // changed, and the receiver is to be given for_tune(true), the gain alone. The stream is read whoever has the
   // gain (shape(), size()); it is only ever moved while it is left to the app.
   bool watch(const std::complex<float> *iq, size_t n, int64_t t_ms);
-  double picked_db() const { return _c.low ? kLow : kHigh; }  // the app's pick for the carrier being watched
+  // the app's pick for the carrier being watched
+  double picked_db() const { return _hdz ? _hdz->gain() : _c.low ? kLow : kHigh; }
   // The last reading: the shape less 3/4, and the stream's size (counts rms).
   float shape() const { return _c.shape; }
   float size() const { return _c.size; }
@@ -111,12 +129,15 @@ private:
   };
   void next_window(int64_t t_ms);
   void changed(int64_t t_ms);
+  // The gain is the app's to move: not held by hand, nor given to the chip's own gain control (set_enabled).
+  bool ours() const { return automatic() && _enabled.load(); }
 
   std::atomic<double> _hand_db{-1};        // set_by_hand()
   std::atomic<bool> _enabled{true};        // set_enabled()
   std::atomic<double> _asked_db{kHigh};    // for_tune()
   Carrier _c;
   double _hz = 0;  // the carrier _c is of
+  std::optional<HdzGain> _hdz;  // the pick of the HDZero watch that is on (none: an analog watch's, _c)
 };
 
 }  // namespace kp

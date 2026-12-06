@@ -18,4 +18,13 @@ void boost_thread(const char *what);
 // load. on = false: left to the OS, and the log says so (Radio::set_fast_cores). Linux and Android only.
 void keep_off_slow_cores(const char *what, bool on = true);
 
+// For HDZero's front-end thread (kepyur's radio/cores.h), which no core but a phone's fastest runs with room to spare
+// (dsp/hdz/README.md): the core with the highest top clock, -1 if none is readable; alone: whether no other core is as
+// fast (a Quest 3S has four alike). Android resets a thread's affinity whenever it moves the app between cpusets, so a
+// pin has to be put back, not set once: keep_on_core pins the calling thread to cpu unless it already is, alone, and
+// says whether it changed anything; any_core undoes it.
+int fastest_core(bool *alone = nullptr);
+bool keep_on_core(int cpu);
+void any_core();
+
 }  // namespace kp

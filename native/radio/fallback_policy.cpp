@@ -41,9 +41,10 @@ uint64_t FallbackPolicy::late_busy(int64_t now_ms) const {
   return 0;
 }
 
-void FallbackPolicy::watch_started(int64_t now_ms) {
+void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
   std::lock_guard<std::mutex> l(_m);
   _watching = true;
+  _may_fall_back = may_fall_back;
   _t0_ms = now_ms;
   _next_poll_ms = now_ms;  // the first block of the watch gives the count to measure from
   _first_ms = -1;
@@ -54,14 +55,16 @@ void FallbackPolicy::watch_started(int64_t now_ms) {
 void FallbackPolicy::watch_ended() {
   std::lock_guard<std::mutex> l(_m);
   _watching = false;
+  _may_fall_back = true;
   _first_ms = -1;
   _restarts.clear();
   _marks.clear();
 }
 
-// Evidence towards a fallback is only taken at 40 MS/s, after the grace, and while falling back is still allowed.
+// Evidence towards a fallback is only taken at 40 MS/s, after the grace, in a watch that may fall back, and while
+// falling back is still allowed.
 bool FallbackPolicy::counts(int64_t now_ms, double fs) const {
-  return fs == 40e6 && !_disabled && now_ms - _t0_ms >= kGraceMs;
+  return fs == 40e6 && _may_fall_back && !_disabled && now_ms - _t0_ms >= kGraceMs;
 }
 
 void FallbackPolicy::fall_back(Fallback to) {
@@ -115,7 +118,7 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
 
 void FallbackPolicy::receiver_stopped(Stopped why, bool watching, double fs) {
   std::lock_guard<std::mutex> l(_m);
-  if (!watching || _disabled) return;
+  if (!watching || !_may_fall_back || _disabled) return;
   if (why == Stopped::Wedged && _fb == Fallback::Evidence) {
     // not after a held fallback: there 20 MS/s is not the worse of the two, it is all there is
     _disabled = true;

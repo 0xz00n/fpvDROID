@@ -1,13 +1,12 @@
 // fpvDROID radio: demodulated blocks on their way from the DSP thread to the decode thread.
 #pragma once
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
-#include <deque>
 #include <memory>
-#include <mutex>
+#include <utility>
 #include <vector>
 
+#include "thread_queue.h"
 #include "video.h"
 
 namespace kp {
@@ -27,28 +26,32 @@ public:
   static constexpr size_t kPool = 256;  // buffers kept for reuse
 
   // DSP thread: a block to fill, with the buffer of an earlier one where there is one.
-  DemodBlock blank();
+  DemodBlock blank() {
+    DemodBlock b;
+    b.d = _pool.take();
+    return b;
+  }
   // DSP thread. A full queue loses its oldest block. That is not a hole for FrameGate to hide: a decoder that
   // falls behind loses blocks many times a second (a hot phone, a weak signal), and hiding a frame for each
   // would freeze the picture. A stream gap the lost block carried moves on to the block after it.
-  void push(DemodBlock &&b);
+  void push(DemodBlock &&b) {
+    _q.push(std::move(b), [this](DemodBlock &lost, DemodBlock &next) {
+      next.gap |= lost.gap;
+      _pool.give(std::move(lost.d));
+    });
+  }
   // Decode thread: the oldest block, waiting up to wait_ms for one (or for wake() with stop set). False: none.
-  bool pop(DemodBlock &out, int wait_ms, const std::atomic<bool> &stop);
+  bool pop(DemodBlock &out, int wait_ms, const std::atomic<bool> &stop) { return _q.pop(out, wait_ms, stop); }
   // Decode thread: a decoded block's buffer, for blank().
-  void recycle(DemodBlock &&b);
-  void wake();   // a pop() that is waiting looks at `stop` again
-  void clear();  // the blocks queued go (their buffers too)
-  uint64_t dropped() const { return _dropped; }  // blocks lost to a full queue since reset_dropped()
-  void reset_dropped() { _dropped = 0; }
+  void recycle(DemodBlock &&b) { _pool.give(std::move(b.d)); }
+  void wake() { _q.wake(); }    // a pop() that is waiting looks at `stop` again
+  void clear() { _q.clear(); }  // the blocks queued go (their buffers too)
+  uint64_t dropped() const { return _q.dropped(); }  // blocks lost to a full queue since reset_dropped()
+  void reset_dropped() { _q.reset_dropped(); }
 
 private:
-  void keep(DemodBlock &b);  // under _m
-
-  std::mutex _m;
-  std::condition_variable _cv;
-  std::deque<DemodBlock> _q;
-  std::vector<std::vector<float>> _pool;
-  std::atomic<uint64_t> _dropped{0};
+  ThreadQueue<DemodBlock> _q{kCap};
+  Pool<std::vector<float>> _pool{kPool};
 };
 
 }  // namespace kp

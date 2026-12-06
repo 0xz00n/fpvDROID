@@ -144,42 +144,90 @@ static void pilots_a_chosen_copy_hides_nothing() {
 static void after_scan_the_channel_seen() {
   Pilots l;
   l.add({seen(5806, 35), seen(5770.3, 15)}, 0);
-  CHECK(l.watch_after_scan(5769) == 5770.3);
-  CHECK(l.watch_after_scan(5806.5) == 5806);
-  CHECK(l.watch_after_scan(5735.9) == 5806);  // not seen: the strongest
+  CHECK(l.watch_after_scan(5769).mhz == 5770.3);
+  CHECK(l.watch_after_scan(5806.5).mhz == 5806);
+  CHECK(l.watch_after_scan(5735.9).mhz == 5806);  // not seen: the strongest
   l.begin_scan();
   l.add({seen(5806, 35), seen(5766, 16), seen(5770.3, 15)}, 0);
-  CHECK(l.watch_after_scan(5767) == 5770.3);
+  CHECK(l.watch_after_scan(5767).mhz == 5770.3);
   l.begin_scan();
   l.add({seen(5806, 35), seen(5766, 15), seen(5770.3, 16)}, 0);
-  CHECK(l.watch_after_scan(5769) == 5766);
+  CHECK(l.watch_after_scan(5769).mhz == 5766);
 }
 
 // Else the strongest this scan saw; with nothing seen, the channel all the same; with no channel either, nothing.
 static void after_scan_the_strongest_else_the_channel() {
   Pilots l;
-  CHECK(l.watch_after_scan(0) == 0);
-  CHECK(l.watch_after_scan(5769) == 5769);
+  CHECK(l.watch_after_scan(0).mhz == 0);
+  CHECK(l.watch_after_scan(5769).mhz == 5769);
   l.add({seen(5732, 20), seen(5806, 30)}, 0);
-  CHECK(l.watch_after_scan(0) == 5806);
-  CHECK(l.watch_after_scan(5735.9) == 5732);
-  CHECK(l.watch_after_scan(5736.1) == 5806);  // just over kSameMhz away
+  CHECK(l.watch_after_scan(0).mhz == 5806);
+  CHECK(l.watch_after_scan(5735.9).mhz == 5732);
+  CHECK(l.watch_after_scan(5736.1).mhz == 5806);  // just over kSameMhz away
   // the last scan's pilots are gone: the one asked for is not there, and this scan's strongest is
   l.begin_scan();
   l.add({seen(5769, 10)}, 0);
-  CHECK(l.watch_after_scan(5806) == 5769);
+  CHECK(l.watch_after_scan(5806).mhz == 5769);
   l.begin_scan();
-  CHECK(l.watch_after_scan(5806) == 5806);
+  CHECK(l.watch_after_scan(5806).mhz == 5806);
 }
 
 // A copy is never the strongest. On the user's channel it is kept, and watched: the scan does not move them off it.
 static void after_scan_a_copy() {
   Pilots l;
   l.add({seen(5743.4, 32), seen(5731.4, 35)}, 0);
-  CHECK(l.watch_after_scan(0) == 5731.4);
+  CHECK(l.watch_after_scan(0).mhz == 5731.4);
   l.begin_scan();
   l.add({seen(5743.4, 32), seen(5731.4, 35)}, 5743.4);
-  CHECK(l.watch_after_scan(5743.4) == 5743.4);
+  CHECK(l.watch_after_scan(5743.4).mhz == 5743.4);
+}
+
+// ----------------------------------------------------------------------------------------- HDZero's pilots
+static Pilot hdz_seen(double mhz, float snr, int64_t t = 1000) {
+  Pilot p = seen(mhz, snr, t);
+  p.kind = Kind::Hdz;
+  p.std_name = "HDZero";
+  return p;
+}
+
+// An HDZero pilot is merged with HDZero sightings only, is never taken as an analog VTX's copy, and makes none of an
+// analog pilot beside it, however much stronger.
+static void pilots_of_two_systems() {
+  Pilots l;
+  l.add({hdz_seen(5769, 30), seen(5780, 20)}, 0);  // analog 11 MHz off, 10 dB weaker: not a copy of the HDZero one
+  CHECK(mhz_of(l) == Mhz({5769, 5780}));
+  Pilots m;
+  m.add({hdz_seen(5769, 30)}, 0);
+  m.add({seen(5770, 15)}, 0);  // an analog sighting on the HDZero channel: its own pilot, not the HDZero one again
+  CHECK(m.list().size() == 2);
+  m.add({hdz_seen(5769, 31, 2000)}, 0);  // the HDZero one seen again
+  CHECK(m.list().size() == 2);
+  CHECK(m.list().front().kind == Kind::Hdz && m.list().front().seen_ms == 2000);
+  l.begin_scan();
+  l.add({seen(5769, 30), hdz_seen(5780, 25)}, 0);  // an HDZero pilot 2 dB+ weaker than an analog one 11 MHz off
+  CHECK(mhz_of(l) == Mhz({5769, 5780}));
+}
+
+// After the scan, the channel asked for as the system asked for; on that channel only the other system's VTX: that
+// one (the VTX was changed); otherwise the strongest, of either system, with its system.
+static void after_scan_by_system() {
+  Pilots l;
+  l.add({seen(5806, 35), hdz_seen(5769, 20), seen(5769.5, 15)}, 0);
+  WatchPick w = l.watch_after_scan(5769, Kind::Hdz);
+  CHECK(w.mhz == 5769 && w.kind == Kind::Hdz);
+  w = l.watch_after_scan(5769, Kind::Analog);
+  CHECK(w.mhz == 5769.5 && w.kind == Kind::Analog);
+  l.begin_scan();
+  l.add({seen(5806, 35), hdz_seen(5769, 20)}, 0);
+  w = l.watch_after_scan(5769, Kind::Analog);
+  CHECK(w.mhz == 5769 && w.kind == Kind::Hdz);
+  l.begin_scan();
+  l.add({hdz_seen(5843, 25), seen(5806, 20)}, 0);
+  w = l.watch_after_scan(0);
+  CHECK(w.mhz == 5843 && w.kind == Kind::Hdz);
+  l.begin_scan();
+  w = l.watch_after_scan(5843, Kind::Hdz);  // nothing seen: the one asked for, as asked
+  CHECK(w.mhz == 5843 && w.kind == Kind::Hdz);
 }
 
 // ------------------------------------------------------------------------------- the plan and its extra steps
@@ -429,6 +477,8 @@ int main() {
   after_scan_the_channel_seen();
   after_scan_the_strongest_else_the_channel();
   after_scan_a_copy();
+  pilots_of_two_systems();
+  after_scan_by_system();
   the_plan_and_a_new_scan();
   extra_step_centred_on_a_signal_cut_by_two();
   no_extra_step_for_a_signal_seen_whole();

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.hardware.display.DisplayManager
 import android.hardware.usb.UsbManager
@@ -116,6 +117,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         applySignal()
         applyView()
         showChannel()
+        loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
         matchDisplayTo(displayStd)   // Max screen Hz holds the display's fastest mode with or without a picture
@@ -257,6 +259,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // ---------------------------------------------------------------------------------------- settings -> native
     private fun applyPicture() {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
+        engine.setOsd(settings.osd)
         // Max screen Hz asks the display for another refresh rate
         if (::video.isInitialized) matchDisplayTo(displayStd)
     }
@@ -296,7 +299,26 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      */
     private fun showChannel() {
         val mhz = settings.channelMhz
-        engine.setCardLabel(if (mhz <= 0) "" else channelAt(mhz.toDouble())?.name ?: "$mhz")
+        val name = if (mhz <= 0) "" else channelAt(mhz.toDouble())?.name ?: "$mhz"
+        engine.setCardLabel(if (name.isNotEmpty() && settings.hdzero) "HDZero $name" else name)
+    }
+
+    /**
+     * HDZero's OSD font, the goggles' (assets/osd/BTFL_000.bmp, from hdzero-goggle: MIT), to the radio, which draws the
+     * flight controller's characters with it into the picture. Off the main thread: it is a 1.3 MB bitmap.
+     */
+    private fun loadOsdFont() {
+        Thread {
+            try {
+                val b = assets.open("osd/BTFL_000.bmp").use { BitmapFactory.decodeStream(it) } ?: return@Thread
+                val px = IntArray(b.width * b.height)
+                b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+                if (!engine.setOsdFont(px, b.width, b.height)) engine.log("osd: font not taken (${b.width} x ${b.height})")
+                b.recycle()
+            } catch (e: Exception) {
+                engine.log("osd: no font ($e)")
+            }
+        }.start()
     }
 
     /** The channel [mhz] is on, the chosen band's if two share it; null: on none (a transmitter off every channel). */
@@ -306,7 +328,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun channelHz(): Double {
         val mhz = settings.channelMhz
         if (mhz <= 0) return 0.0
-        val seen = found.filter { abs(it.mhz - mhz) < Channels.SAME_CHANNEL_MHZ }.maxByOrNull { it.snrDb }
+        val seen = found.filter { it.hdz == settings.hdzero && abs(it.mhz - mhz) < Channels.SAME_CHANNEL_MHZ }
+            .maxByOrNull { it.snrDb }
         return (seen?.mhz ?: mhz.toDouble()) * 1e6
     }
 
@@ -316,7 +339,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (hz <= 0) return
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
-        engine.watch(hz, fresh)
+        engine.watch(hz, fresh, settings.hdzero)
         mode = Mode.WATCH
     }
 
@@ -384,7 +407,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
         found = emptyList()   // what earlier scans saw is history: this one starts from nothing
-        engine.scan(channelHz())
+        engine.scan(channelHz(), settings.hdzero)
         mode = Mode.SCAN
         refresh()
     }
@@ -553,12 +576,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val sinceScan = android.os.SystemClock.elapsedRealtime() - scanStartedAt
         found = if (scanStartedAt == 0L) emptyList() else st.pilots
             .filter { it.mhz > 0 && it.ageS * 1000 <= sinceScan + 1500 }   // seen in this scan
-            .map { Found(it.mhz, it.name, it.snrDb, it.std) }
+            .map { Found(it.mhz, it.name, it.snrDb, it.std, it.hdz) }
         // a scan has just ended: it left the radio on the channel it judged best, and the picker follows; a sweep
         // the Spectrum tab was waiting for starts now
         if (before == Mode.SCAN && st.mode != Mode.SCAN) {
             noVideoFound = found.isEmpty()
-            if (st.mode == Mode.WATCH) adoptChannel(watchHz / 1e6)
+            if (st.mode == Mode.WATCH) adoptChannel(watchHz / 1e6, st.hdzero)
             if (sweepWanted()) startSweep()
         }
         if (testRunning && st.mode == Mode.IDLE) {
@@ -573,7 +596,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
         val name = channelAt(watchHz / 1e6)?.name
-        val where = (if (name != null) "$name · " else "") + "${(watchHz / 1e6).roundToInt()} MHz"   // finite: RadioStatus
+        val where = (if (st.hdzero) "HDZero " else "") + (if (name != null) "$name · " else "") +
+            "${(watchHz / 1e6).roundToInt()} MHz"   // finite: RadioStatus
         val stats = buildString {
             append(if (st.usb3) "USB 3" else "USB 2")
             if (st.watchMsps > 0) append(" · %.0f MS/s".format(st.watchMsps))
@@ -585,7 +609,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             st.antennas?.let { a ->
                 val each = "\nAntenna A %.0f dB · B %.0f dB".format(a.snrA, a.snrB)
                 when (a.diversity) {
-                    Diversity.COMBINE -> append(each).append(" · together %.0f dB".format(a.snrC))
+                    // (HDZero combines carrier by carrier, in its decoder: there is no figure for the two together)
+                    Diversity.COMBINE -> append(each).append(if (st.hdzero) " · combined" else " · together %.0f dB".format(a.snrC))
                     Diversity.BEST -> append(each).append(" · using ").append(if (a.active == 1) "B" else "A")
                     Diversity.OFF -> {}
                 }
@@ -603,6 +628,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             } ?: "Starting…")
             Mode.WATCH -> when {
                 // again on the Signal tab (a small screen may cut the status line short), where the sample rate is
+                overloaded && st.hdzero -> base.copy(tone = Tone.WARN, headline = where, detail = HDZERO_OVERLOAD_ADVICE,
+                    stats = "$HDZERO_OVERLOAD_ADVICE\n$stats")
                 overloaded -> base.copy(tone = Tone.WARN, headline = where, detail = OVERLOAD_ADVICE,
                     stats = "$OVERLOAD_ADVICE Or set Sample rate to 20.\n$stats")
                 locked -> base.copy(tone = Tone.LIVE, headline = where, detail = buildString {
@@ -620,14 +647,14 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
     }
 
-    /** The radio is on [mhz] by its own choice (after a scan): the picker and the saved channel follow. */
-    private fun adoptChannel(mhz: Double) {
+    /** The radio is on [mhz] by its own choice (after a scan), as HDZero or not: the picker and the saved channel follow. */
+    private fun adoptChannel(mhz: Double, hdz: Boolean) {
         if (!mhz.isFinite() || mhz <= 0) return
         // a transmitter further than that from a channel is not on it: it is kept by its own frequency
         val ch = channelAt(mhz)
         val to = ch?.mhz ?: mhz.roundToInt()
-        if (to == settings.channelMhz && (ch == null || ch.band == settings.band)) return
-        settings.choose(ch, mhz)
+        if (to == settings.channelMhz && (ch == null || ch.band == settings.band) && hdz == settings.hdzero) return
+        settings.choose(ch, mhz, hdz)
         menu.syncChannel()
         showChannel()
     }
@@ -644,7 +671,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
-        val field = when (std) { "PAL" -> 50f; "NTSC" -> 59.94f; else -> 0f }
+        val field = when (std) { "PAL" -> 50f; "NTSC" -> 59.94f; "HDZero" -> 60f; else -> 0f }
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
         val key = ask to if (ask == RefreshAsk.FIELD) std else ""
         if (key == asked) return
@@ -848,6 +875,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         const val BACKGROUND_CLOSE_MS = 30000L
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
+        const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

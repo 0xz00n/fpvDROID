@@ -25,6 +25,7 @@
 #include "fallback_policy.h"
 #include "frame_gate.h"
 #include "gain_control.h"
+#include "hdz_gain.h"
 #include "log.h"
 #include "recording.h"
 #include "steps.h"
@@ -223,6 +224,32 @@ static void fallback_not_held_after_giving_up() {
   CHECK(q.active());
   q.adapter_opened();
   CHECK(!q.active());
+}
+
+// A watch that may not fall back (HDZero's): restarts, lost blocks and a receiver that gives up, past the grace, take
+// it to 20 MS/s no more than they do a later watch; its lost blocks while busy count for late_busy as any watch's.
+static void no_fallback_for_a_watch_that_may_not() {
+  FP p;
+  p.watch_started(0, /*may_fall_back=*/false);
+  const int64_t g = FP::kGraceMs;
+  for (int64_t t = g; t < g + 2000; t += 100) CHECK(!p.stream_restarted(t, k40));
+  CHECK(!poll(p, 0, g + 2000, k40, 0));
+  CHECK(!poll(p, g + 2050, g + 4000, k40, 500));
+  p.receiver_stopped(kFailing, true, k40);
+  p.receiver_stopped(kWedged, true, k40);
+  CHECK(!p.active() && !p.disabled() && p.rate_for(1) == 1);
+  CHECK(p.late_busy(g + 4000) == 500);
+  p.adapter_opened();
+  CHECK(!p.active() && p.rate_for(1) == 1);
+  // the next watch, one that may, falls back as ever: on the receiver giving up, and on evidence after its grace
+  p.watch_started(100000);
+  p.receiver_stopped(kFailing, true, k40);
+  CHECK(p.active());
+  p.watch_rate_set();
+  p.watch_started(200000);
+  CHECK(!poll(p, 200000, 200000 + g + 500, k40, 500));
+  CHECK(poll(p, 200000 + g + 550, 200000 + g + 1500, k40, 500 + FP::kDrops));
+  CHECK(p.active());
 }
 
 static void late_busy_counts_the_current_watch() {
@@ -476,8 +503,56 @@ static void queue_pop_gives_up_when_told_to_stop() {
   CHECK(!q.pop(b, 10000, stop));  // at once, not after the 10 s
 }
 
+// --------------------------------------------------------------------------------------------- HdzGain
+// HDZero's gain follows the level: still inside kLow..kHigh; outside, towards kTarget in whole dB, at most kUp up and
+// kDown down, the stretch after a change not read; within the receiver's range.
+static void hdz_gain_follows_the_level() {
+  HdzGain g(49);
+  CHECK(g.gain() == HdzGain::kStart);
+  CHECK(g.update(150) == 12 && g.update(90) == 12 && g.update(250) == 12);
+  CHECK(g.update(10) == 18);   // 23.5 dB too weak: kUp at most
+  CHECK(g.update(10) == 18);   // the stretch after a change: not read
+  CHECK(g.update(10) == 24);
+  CHECK(g.update(1250) == 24);  // (not read)
+  CHECK(g.update(1250) == 6);   // overloaded: kDown at most
+  CHECK(g.update(1250) == 6);
+  CHECK(g.update(270) == 1);    // just over kHigh: towards kTarget, 5.1 dB rounded
+  HdzGain top(30);
+  for (int i = 0; i < 20; i++) top.update(5);
+  CHECK(top.gain() == 30);     // no more than the receiver has
+  for (int i = 0; i < 20; i++) top.update(2000);
+  CHECK(top.gain() == 0);
+  CHECK(HdzGain(8).gain() == 8);  // a receiver with less than kStart starts at its top
+}
+
 // --------------------------------------------------------------------------------------------- GainControl
 using GC = GainControl;
+
+// An HDZero watch: the app's pick is HdzGain's, which follows the level; by hand, or with the chip's own gain
+// control, the level moves nothing; the next analog watch has its own pick again, with what it knew of its carrier.
+static void gain_of_an_hdzero_watch() {
+  GC g;
+  g.watch_started(5769e6);
+  CHECK(g.for_tune(true).db == GC::kHigh);
+  g.hdz_watch_started(49);
+  CHECK(g.for_tune(true).db == HdzGain::kStart && g.asked_db() == HdzGain::kStart && !g.for_tune(true).chip);
+  CHECK(!g.hdz_level(150));                              // in range: no change
+  CHECK(g.hdz_level(10) && g.for_tune(true).db == 18);   // too weak: up (HdzGain::kUp at most)
+  CHECK(!g.hdz_level(10));                               // the stretch after a change is not read
+  CHECK(g.for_tune(false).db == GC::kHigh);              // a scan step: not the watch's pick
+  g.set_by_hand(30);
+  CHECK(!g.hdz_level(10) && g.for_tune(true).db == 30);  // by hand: held, and the pick stays where it was
+  g.set_by_hand(-1);
+  CHECK(g.for_tune(true).db == 18);
+  g.set_enabled(false);                                  // the chip's own gain control (KP_APP_GAIN=0): the same
+  CHECK(!g.hdz_level(10) && g.for_tune(true).chip && g.picked_db() == 18);
+  g.set_enabled(true);
+  CHECK(g.hdz_level(10) && g.for_tune(true).db == 24);   // the app's again: on from where it was
+  g.hdz_watch_started(49);                               // each HDZero watch starts at kStart
+  CHECK(g.for_tune(true).db == HdzGain::kStart);
+  g.watch_started(5769e6);                               // analog again
+  CHECK(g.for_tune(true).db == GC::kHigh && !g.hdz_level(10) && g.picked_db() == GC::kHigh);
+}
 
 // A bank of an FM carrier of one size at any phase, with noise, as the chip gives it: cut off at +-limit on I
 // and on Q (0: not cut).
@@ -1312,6 +1387,8 @@ int main(int argc, char **argv) {
     time_combiner();
     return 0;
   }
+  hdz_gain_follows_the_level();
+  gain_of_an_hdzero_watch();
   decoder_helps_one_row_each();
   decoder_helps_start_on();
   decoder_helps_by_name();
@@ -1338,6 +1415,7 @@ int main(int argc, char **argv) {
   fallback_disabled_by_a_wedge_at_20();
   fallback_when_40_never_streams();
   fallback_not_held_after_giving_up();
+  no_fallback_for_a_watch_that_may_not();
   late_busy_counts_the_current_watch();
   late_busy_leaves_out_a_streams_first_moments();
   late_busy_goes_when_the_stream_stops();

@@ -51,6 +51,9 @@ public:
   void request(double seconds, const std::string &prefix);
   // A watched bank: s, its stream; a, path A's samples.
   void bank(const Stream &s, const std::vector<cf> &a, const PathB &path_b);
+  // A recording is under way or waiting for the next bank: bank() has something to do (a watch that keeps its samples
+  // in another form only unpacks them for it then).
+  bool wanted();
   // A recording under way ends here, without its .json.
   void close();
 

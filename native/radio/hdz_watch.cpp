@@ -1,0 +1,474 @@
+#include "hdz_watch.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <ostream>
+
+#include "blocks.h"
+#include "hdz_gain.h"
+#include "log.h"
+#include "stream88xx.h"
+#include "tables.h"
+#include "thread_placement.h"
+
+namespace kp {
+
+namespace {
+using Clock = std::chrono::steady_clock;
+
+constexpr double kFs = 40e6;   // HDZero is only ever watched at 40 MS/s
+constexpr int kAvgCycles = 8;  // scattered-pilot cycles the front end's channel estimate averages
+// When a frame's lines were taken, from the bank whose symbols completed it: its last picture symbol came a few
+// symbols before the frame's end, and the equalizer waits for half its channel window after that (FrontEnd look_);
+// its first, the picture's 406 symbols before that. For the screen's latency (render/latency.h).
+constexpr double kSymS = double(hdz::T) / 27e6;
+constexpr double kLastLineAgoS = (4 * kAvgCycles / 2 - 1 + 3) * kSymS;
+constexpr double kPictureS = (hdz::FRAME - 17 - 3) * kSymS;
+constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
+
+double since_s(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+int64_t ms_now() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+}
+
+// One bank of 64-bit words -> int16 I, Q of path A (and of path B: its 12-bit values 24 bits up, kDmaBothPaths8822b),
+// the 12-bit value x 16 as .cs16 recordings have it.
+void unpack16(const std::vector<uint8_t> &data, std::vector<int16_t> &a, std::vector<int16_t> *b) {
+  const size_t ns = data.size() / 8;
+  a.resize(2 * ns);
+  if (b) b->resize(2 * ns);
+  const uint8_t *p = data.data();
+  for (size_t i = 0; i < ns; i++) {
+    uint64_t w;
+    std::memcpy(&w, p + 8 * i, 8);
+    a[2 * i] = static_cast<int16_t>(wsdr::la_i(w) * 16);
+    a[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w) * 16);
+    if (b) {
+      (*b)[2 * i] = static_cast<int16_t>(wsdr::la_i(w >> 24) * 16);
+      (*b)[2 * i + 1] = static_cast<int16_t>(wsdr::la_q(w >> 24) * 16);
+    }
+  }
+}
+
+// The share of its time one thread spends working, renewed about once a second for the status.
+class Load {
+public:
+  explicit Load(std::atomic<double> &shown) : _shown(shown) {}
+  void add(double busy_s) { _busy += busy_s; }
+  // Once a second: the load renewed, and the seconds it was taken over (for whatever else the thread counts at that
+  // pace). 0 otherwise.
+  double second() {
+    const double dt = span_s();
+    if (dt < 1) return 0;
+    _shown = _busy / dt;
+    _busy = 0;
+    _t0 = Clock::now();
+    return dt;
+  }
+  double busy_s() const { return _busy; }      // of the span_s() since the load was last renewed
+  double span_s() const { return since_s(_t0); }
+
+private:
+  std::atomic<double> &_shown;
+  double _busy = 0;
+  Clock::time_point _t0 = Clock::now();
+};
+
+// The front-end thread's place. One core faster than the rest (a phone's X925, the only one with room for the front
+// end: dsp/hdz/README.md): the thread stays on it. Cores alike (a Quest 3S): kept off the slow ones only. Pinned to one
+// of four there, the thread stood still for milliseconds whenever that core was given to something else.
+class CorePin {
+public:
+  explicit CorePin(bool fast_cores) : _fast_cores(fast_cores) { _fastest = fastest_core(&_alone); }
+  // The calling thread where `mode` (Settings::pin) wants it. Android resets a thread's affinity as often as every
+  // second (vivo X200 Pro), so this is called often. True: the thread had been moved off its core, and was put back.
+  bool keep(int mode) {
+    const int want = mode > 0 || (mode < 0 && _alone) ? _fastest : -1;
+    if (want == _core) return keep_on_core(_core);
+    _core = want;
+    if (_core < 0) {
+      any_core();
+      keep_off_slow_cores("hdz front end", _fast_cores);
+    } else {
+      KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
+    }
+    return false;
+  }
+  int core() const { return _core; }
+
+private:
+  const bool _fast_cores;
+  bool _alone = false;
+  int _fastest = -1;
+  int _core = -2;  // where the thread is kept: -1 nowhere, -2 not decided yet
+};
+
+// A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
+// split follows whichever core is faster at the moment and a helper that wakes late costs nothing.
+class RowPair {
+public:
+  explicit RowPair(bool fast_cores) : _helper([this, fast_cores] { help(fast_cores); }) {}
+  ~RowPair() {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _quit = true;
+    }
+    _cv.notify_all();
+    _helper.join();
+  }
+  // One frame's picture stream to its hdz::W x hdz::H x 4 bytes. Back when every row is done.
+  void decode(const std::vector<uint8_t> &cells, uint8_t *rgbx) {
+    _next = 0;
+    _rgbx = rgbx;
+    {
+      std::lock_guard<std::mutex> l(_m);
+      _job = &cells;
+    }
+    _cv.notify_all();
+    rows(cells);
+    std::unique_lock<std::mutex> l(_m);
+    _job = nullptr;  // if the helper never woke, this thread did every row
+    _cv.wait(l, [&] { return !_helping; });
+  }
+
+private:
+  void rows(const std::vector<uint8_t> &cells) {
+    for (int r; (r = _next.fetch_add(1)) < hdz::ROWS;) hdz::decode_rows(cells.data(), cells.size(), _rgbx, r, r + 1);
+  }
+  void help(bool fast_cores) {
+    boost_thread("hdz decode helper");
+    keep_off_slow_cores("hdz decode helper", fast_cores);
+    std::unique_lock<std::mutex> l(_m);
+    for (;;) {
+      _cv.wait(l, [&] { return _job || _quit; });
+      if (!_job) return;
+      const std::vector<uint8_t> *cells = _job;
+      _job = nullptr, _helping = true;
+      l.unlock();
+      rows(*cells);
+      l.lock();
+      _helping = false;
+      _cv.notify_all();
+    }
+  }
+
+  std::mutex _m;
+  std::condition_variable _cv;
+  const std::vector<uint8_t> *_job = nullptr;  // under _m: a frame the helper has not joined yet
+  bool _helping = false, _quit = false;        // under _m
+  uint8_t *_rgbx = nullptr;                    // where the frame under way goes (set before _job)
+  std::atomic<int> _next{0};
+  std::thread _helper;  // last: it starts with the rest in place
+};
+}  // namespace
+
+HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
+    : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz) {
+  if (two()) _rs.remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
+  if (best()) _active = 0;
+  if (two()) _threads.emplace_back([this] { resample_b_loop(); });
+  _threads.emplace_back([this] { frontend_loop(); });
+  _threads.emplace_back([this] { equalize_loop(); });
+  _threads.emplace_back([this] { decode_loop(); });
+}
+
+HdzWatch::~HdzWatch() {
+  _stop = true;
+  _bq.wake(), _fq.wake(), _eq.wake(), _dq.wake();
+  for (auto &t : _threads) t.join();
+}
+
+// One bank of the watch: unpacked, its level read, the antenna taken (Best), resampled, on to the front end.
+std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t_sampled) {
+  unpack16(words, _iq, uses_b() ? &_iq_b : nullptr);
+  const std::optional<double> level = read_level();
+  const size_t pairs = _iq.size() / 2;
+  if (best()) {  // one antenna from here on: the one in use, as the front end reads it now (select.h)
+    _sel.process(_iq.data(), _iq_b.data(), pairs, _fe_locked, _fe_reading);
+    _active = _sel.active();
+    _switches = _sel.switches();
+  }
+  Block blk;
+  blk.t_sampled = t_sampled;
+  blk.y = _ypool.take();
+  blk.y.resize(pairs * hdz::Resampler::UP / hdz::Resampler::DOWN + 2);
+  blk.y.resize(_rs.process(_iq.data(), pairs, blk.y.data()));
+  if (two()) {  // on to antenna B's resampler (resample_b_loop), which queues it for the front end
+    blk.iq_b = std::move(_iq_b);
+    _iq_b = _bpool.take();
+    _bq.push_waiting(std::move(blk));
+  } else {
+    to_front_end(std::move(blk));
+  }
+  return level;
+}
+
+// The level of the samples, a stretch at a time. Two antennas share the gain: it follows the stronger, or that one
+// would overload.
+std::optional<double> HdzWatch::read_level() {
+  // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
+  const auto add = [](const std::vector<int16_t> &iq, double &power) {
+    for (size_t i = 0; i + 1 < iq.size(); i += 32) {
+      const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
+      power += a * a + q * q;
+    }
+  };
+  add(_iq, _lv_power);
+  if (uses_b()) add(_iq_b, _lv_power_b);
+  _lv_samples += _iq.size() / 2;
+  if (_lv_samples < HdzGain::kStretchS * kFs) return std::nullopt;
+  const double n = static_cast<double>(_lv_samples) / 16;
+  const double rms_a = std::sqrt(_lv_power / n), rms_b = std::sqrt(_lv_power_b / n), rms = std::max(rms_a, rms_b);
+  _lv_power = _lv_power_b = 0;
+  _lv_samples = 0;
+  std::lock_guard<std::mutex> l(_sm);
+  _level = rms, _level_a = rms_a, _level_b = rms_b;
+  return rms;
+}
+
+void HdzWatch::to_front_end(Block &&blk) {
+  // the front end is behind: its oldest block goes (it locks again), the writer never waits
+  _fq.push(std::move(blk), [this](Block &lost, Block &) { recycle(lost); });
+}
+
+void HdzWatch::recycle(Block &blk) {
+  _ypool.give(std::move(blk.y));
+  if (blk.y_b.capacity()) _ypool.give(std::move(blk.y_b));
+}
+
+// Antenna B's half of bank(): each block's bank of B through the delay and B's resampler, then the block to the front
+// end's queue. A's resampler and this one are made for the same watch and see the same banks, so the two halves of a
+// block come out the same length.
+void HdzWatch::resample_b_loop() {
+  boost_thread("hdz antenna b");
+  keep_off_slow_cores("hdz antenna b", _setup.fast_cores);
+  hdz::Resampler rs(_setup.shift_hz);
+  rs.remove_dc();
+  hdz::AntennaPrep prep;
+  Load load(_load_b);
+  Block blk;
+  while (!_stop) {
+    if (_bq.pop(blk, kPopMs, _stop)) {
+      const auto t0 = Clock::now();
+      const size_t pairs = blk.iq_b.size() / 2;
+      prep.process(blk.iq_b.data(), pairs);
+      blk.y_b = _ypool.take();
+      blk.y_b.resize(pairs * hdz::Resampler::UP / hdz::Resampler::DOWN + 2);
+      rs.process(blk.iq_b.data(), pairs, blk.y_b.data());
+      blk.y_b.resize(blk.y.size());  // (the same count by construction; the front end reads this many of both)
+      _bpool.give(std::move(blk.iq_b));
+      to_front_end(std::move(blk));
+      load.add(since_s(t0));
+    }
+    load.second();
+  }
+}
+
+void HdzWatch::frontend_loop() {
+  boost_thread("hdz front end");
+  CorePin pin(_setup.fast_cores);
+  pin.keep(_set.pin);
+  std::shared_ptr<hdz::FrontEnd> fe;  // shared with the batches the equalizer thread still holds
+  Load load(_load_fe);
+  auto t_prev = Clock::now(), t_pin = t_prev;
+  bool deep = false;  // the queue is half full and that was logged
+  Block blk;
+  while (!_stop) {
+    if (_fq.pop(blk, kPopMs, _stop)) {
+      const auto ta = Clock::now();
+      // A stall, for reading after a flight: a block 20 ms after the one before (they come every 0.2 ms), or the
+      // queue half full.
+      const double gap = std::chrono::duration<double>(ta - t_prev).count();
+      const size_t depth = _fq.size();
+      const bool was_deep = deep;
+      deep = depth >= (deep ? kFrontEndQueue / 8 : kFrontEndQueue / 2);
+      if (fe && (gap >= 0.020 || (deep && !was_deep)))
+        KP_LOGW("stall: HDZero front end: %.1f ms since the block before, queue %zu of %zu, busy %.0f of the last %.0f "
+                "ms, dropped %llu", gap * 1e3, depth, kFrontEndQueue, load.busy_s() * 1e3, load.span_s() * 1e3,
+                (unsigned long long)_fq.dropped());
+      t_prev = ta;
+      if (!fe) fe = std::make_shared<hdz::FrontEnd>(_setup.shift_hz, kAvgCycles, blk.y_b.empty() ? 1 : 2);
+      std::vector<hdz::EqIn> syms = _epool.take();
+      syms.clear();
+      fe->push_sync(blk.y.data(), blk.y.size(), syms, blk.y_b.empty() ? nullptr : blk.y_b.data());
+      {  // for Best's selector on the DSP thread: is the antenna in use weak?
+        const hdz::Status st = fe->status();
+        _fe_locked = st.locked, _fe_reading = st.ant_snr_db[0];
+      }
+      load.add(since_s(ta));
+      if (syms.empty()) {
+        _epool.give(std::move(syms));
+      } else {
+        // the equalizer is behind: its oldest batch goes, and the one after it knows that symbols are missing
+        _eq.push(Batch{fe, std::move(syms), false, blk.t_sampled}, [this](Batch &lost, Batch &next) {
+          _epool.give(std::move(lost.syms));
+          next.gap = true;
+        });
+      }
+      recycle(blk);
+    } else if (fe) {  // no samples for a while (the stream stalled): the old front end and its status go
+      fe.reset();
+      _fe_locked = false, _fe_reading = 0;
+      std::lock_guard<std::mutex> l(_sm);
+      _stat = {};
+    }
+    if (since_s(t_pin) >= 0.1) {
+      t_pin = Clock::now();
+      if (pin.keep(_set.pin) && _repins++ == 0)
+        KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)", pin.core());
+    }
+    if (load.second() > 0 && fe) {
+      std::lock_guard<std::mutex> l(_sm);
+      _stat = fe->status();
+    }
+  }
+}
+
+void HdzWatch::equalize_loop() {
+  boost_thread("hdz equalizer");
+  keep_off_slow_cores("hdz equalizer", _setup.fast_cores);
+  Load load(_load_eq);
+  uint64_t link_packets = 0;  // of the front end whose data link _osd holds
+  const void *link_fe = nullptr;
+  std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
+  double t_sampled = 0;                      // the batch in hand's
+  // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes
+  const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n) {
+    Cells f{_cpool.take(), t_sampled};
+    f.cells.assign(cells, cells + n);
+    _dq.push(std::move(f), [this](Cells &lost, Cells &) { _cpool.give(std::move(lost.cells)); });
+  };
+  Batch b;
+  while (!_stop) {
+    if (_eq.pop(b, kPopMs, _stop)) {
+      const auto ta = Clock::now();
+      if (b.gap) b.fe->equalize_gap();  // symbols are missing: the frame in progress goes, the next start is awaited
+      done.clear();
+      t_sampled = b.t_sampled;
+      b.fe->equalize(std::move(b.syms), on_cells, done);  // (it keeps the batch a few rounds: hdz::EqIn)
+      if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets || b.fe.get() != link_fe) {
+        std::lock_guard<std::mutex> l(_sm);
+        _osd = o, link_packets = o.packets, link_fe = b.fe.get();
+      }
+      load.add(since_s(ta));
+      b.fe.reset();
+      for (auto &v : done) _epool.give(std::move(v));
+    }
+    load.second();
+  }
+}
+
+void HdzWatch::decode_loop() {
+  boost_thread("hdz decode");
+  keep_off_slow_cores("hdz decode", _setup.fast_cores);
+  std::vector<uint8_t> rgbx(size_t(hdz::W) * hdz::H * 4);
+  RowPair rows(_setup.fast_cores);
+  hdz::Osd osd;
+  Load load(_load_decode);
+  uint64_t decoded = 0, decoded_at_last = 0;
+  Cells f;
+  while (!_stop) {
+    if (_dq.pop(f, kPopMs, _stop)) {
+      const auto ta = Clock::now();
+      rows.decode(f.cells, rgbx.data());
+      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD into the picture, as the data link has it now
+        {
+          std::lock_guard<std::mutex> l(_sm);
+          osd = _osd;
+        }
+        _set.osd.draw(osd, rgbx.data(), hdz::W, hdz::H);
+      }
+      Frame out{rgbx.data(), hdz::W, hdz::H, 0, hdz::H, {}};
+      if (f.t_sampled > 0) out.times = {f.t_sampled - kLastLineAgoS - kPictureS, f.t_sampled - kLastLineAgoS};
+      _frames(out);
+      decoded++;
+      _last_frame_ms = ms_now();
+      load.add(since_s(ta));
+      _cpool.give(std::move(f.cells));
+    }
+    if (const double dt = load.second(); dt > 0) {
+      _fps = static_cast<float>((decoded - decoded_at_last) / dt);
+      decoded_at_last = decoded;
+    }
+  }
+}
+
+HdzWatch::Status HdzWatch::status() const {
+  Status s;
+  s.antennas = _setup.antennas;
+  s.active = _active;
+  s.switches = _switches;
+  s.fps = _fps;
+  const int64_t last = _last_frame_ms;
+  s.frame_age_ms = last < 0 ? -1 : ms_now() - last;
+  s.load_b = _load_b, s.load_fe = _load_fe, s.load_eq = _load_eq, s.load_decode = _load_decode;
+  s.dropped_fe = _fq.dropped(), s.dropped_eq = _eq.dropped(), s.dropped_decode = _dq.dropped();
+  s.repins = _repins;
+  std::lock_guard<std::mutex> l(_sm);
+  s.fe = _stat;
+  s.level = _level, s.level_a = _level_a, s.level_b = _level_b;
+  s.snr_db[0] = _stat.ant_snr_db[0], s.snr_db[1] = _stat.ant_snr_db[1];
+  if (s.active >= 0 && _stat.ants > 0) {
+    // Best: the front end reads the antenna in use alone. The idle one's figure is an estimate: that reading moved by
+    // the two levels' ratio (what the selector compares). None without a reading or a level.
+    const double r = _stat.ant_snr_db[0], lv[2] = {_level_a, _level_b};
+    const double idle = r > 0 && lv[0] > 0 && lv[1] > 0 ? r + 20 * std::log10(lv[!s.active] / lv[s.active]) : 0;
+    s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
+  }
+  s.link_packets = _osd.packets, s.link_bad = _osd.bad;
+  s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
+  // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
+  for (int i = 1; i < 5 && _osd.have_status; i++)
+    if (const uint8_t c = _osd.status[i]; c > 0x20 && c < 0x7f && c != '"' && c != '\\') s.fc += static_cast<char>(c);
+  return s;
+}
+
+void HdzWatch::Status::json(std::ostream &o) const {
+  const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
+  const auto yes = [](bool b) { return b ? "true" : "false"; };
+  o << ",\"decode_load\":" << num(std::max({load_b, load_fe, load_eq, load_decode}));  // (HdzWatch::load)
+  // the decoder's reading of the antenna in use, or of the better of two combined
+  if (fe.locked) o << ",\"snr_db\":" << num(std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]));
+  // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
+  // which comes and goes on a transmitter a channel away with no frame decoded)
+  const bool pic = fe.locked && fps > 0;
+  o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
+    << ",\"std\":\"HDZero\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
+    << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
+  // of the keys an analog watch's "antennas" has, those the decoder has a figure for
+  o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
+    << ",\"snr_a\":" << num(snr_db[0])
+    << ",\"snr_b\":" << num(snr_db[1]) << "}";
+  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"carrier_hz\":" << num(fe.carrier_hz)
+    << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
+    << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
+    << ",\"ant_snr_db\":[" << num(snr_db[0]) << "," << num(snr_db[1]) << "],\"antennas\":"
+    << (antennas == Diversity::Off ? 1 : 2) << ",\"active\":" << active << ",\"switches\":" << switches
+    << ",\"level\":" << num(level) << ",\"level_a\":" << num(level_a) << ",\"level_b\":" << num(level_b)
+    << ",\"fe_load\":" << num(load_fe) << ",\"eq_load\":" << num(load_eq) << ",\"decode_load\":" << num(load_decode)
+    << ",\"resample_b\":" << num(load_b) << ",\"fe_dropped\":" << dropped_fe << ",\"eq_dropped\":" << dropped_eq
+    << ",\"decode_dropped\":" << dropped_decode << ",\"repins\":" << repins << "}";
+  o << ",\"link\":{\"packets\":" << link_packets << ",\"bad\":" << link_bad << ",\"fc\":\"" << fc
+    << "\",\"cols\":" << osd_cols << ",\"rows\":" << osd_rows << "}";
+}
+
+std::string HdzWatch::Status::log() const {
+  char s[512];
+  std::snprintf(s, sizeof s,
+                "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
+                "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s carrier %.0f Hz clock %.1f "
+                "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, link packets %llu bad %llu",
+                antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
+                level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
+                (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
+                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.carrier_hz, fe.clock_ppm, fe.evm_db,
+                (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
+                (unsigned long long)link_bad);
+  return s;
+}
+
+}  // namespace kp

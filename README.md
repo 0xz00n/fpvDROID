@@ -1,8 +1,8 @@
 # fpvDROID
 
-fpvDROID turns an Android phone into an analog FPV video receiver for spectating. Plug a cheap USB Wi-Fi
-adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture in colour (NTSC and PAL).
+fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
+Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 with the pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
 processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
@@ -22,8 +22,9 @@ one of TP-Link's Archer T4U v3, T3U and T3U Plus. The two T3U models are unteste
 fpvDROID has been tested on a Pixel 8 Pro, a Pixel 7a and an LG G7+. The adapter takes the phone's USB-C port, so the
 phone cannot charge by cable while you watch.
 
-It shows analog video only. DJI, HDZero and Walksnail signals appear on the Spectrum tab, but the app cannot
-decode them.
+It shows analog video and HDZero. HDZero support is new: it is kepyur's decoder, and in fpvDROID it has so far only
+been tried on a simulated HDZero signal, not yet on a real VTX. DJI and Walksnail signals appear on the Spectrum tab,
+but the app cannot decode them.
 
 ## Install
 
@@ -40,7 +41,8 @@ uninstall it first. An older kepyur build is a separate app and stays installed 
    allow it.
 2. Give it a few seconds: the adapter switches to USB 3 and the radio starts. The line at the top of the menu
    says what is going on.
-3. On the Channel tab, pick a band and a channel, or press Scan to look for video on every channel.
+3. On the Channel tab, pick a band and a channel, or press Scan to look for video on every channel. For an HDZero
+   VTX, set System to HDZero first (a scan finds HDZero by itself, and switches to it).
 4. Tap the small picture at the bottom left. The menu closes and the picture fills the screen.
 
 To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
@@ -62,6 +64,20 @@ The app remembers your channel for next time.
 - The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
 - It marks 5 GHz Wi-Fi networks, the most common thing in the way at 5.8 GHz, and says whether each is in use
   or idle.
+
+### HDZero
+
+- Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
+  F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
+- The picture is 960 × 720 at 60 frames a second, with the flight controller's OSD drawn over it as the HDZero
+  goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to see the OSD's characters in
+  their own proportions.
+- Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
+  while the one in use is weak.
+- Gain on automatic follows the signal's level, as the HDZero decoder wants.
+- The decoder is kepyur's, which runs on five threads and needs a fast phone: the app says so if it cannot keep up.
+- On the Spectrum tab, tapping a signal recognised as HDZero, or an HDZero channel with HDZero's channels marked,
+  watches it.
 
 ### View
 
@@ -85,6 +101,7 @@ picture.
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
 | Max screen Hz | Holds the screen at its fastest refresh rate | On |
 | Vsync | Shows only complete pictures. Off, each part of the picture is drawn as soon as it is decoded | Off |
+| HDZero OSD | The flight controller's OSD over an HDZero picture | On |
 
 Neither of the first two adds delay.
 
@@ -150,13 +167,17 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel
+- HDZero, with the OSD, ported back from kepyur, which added it after the fork.
 - View settings: aspect ratio, scaling, size, picture brightness and goggles mode.
 - Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to
   the screen where the phone allows, with the screen held at its fastest refresh rate.
 
 ## Credits
 
-- [kepyur](https://github.com/gilankpam/kepyur) is the app fpvDROID is forked from.
+- [kepyur](https://github.com/gilankpam/kepyur) is the app fpvDROID is forked from, and the source of its HDZero
+  decoder.
+- [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
 - [Play RX](https://github.com/scerstt/PlayRX), a Windows receiver built on kepyur, is the source of the picture
   processing, antenna diversity, tuning beside the channel and sturdier USB streaming.
 - [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the

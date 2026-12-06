@@ -14,10 +14,17 @@ interface Engine {
     fun open(fd: Int): String
     fun close()
     fun superspeed(): Boolean
-    /** Sweep the bands for video; then watch [preferHz] if it was found (0: the channel watched before), else the strongest. */
-    fun scan(preferHz: Double)
-    /** [fresh]: another channel (the old picture goes at once), not the same one again after a settings change. */
-    fun watch(hz: Double, fresh: Boolean)
+    /**
+     * Sweep the bands for video (analog, then HDZero on its channels where something wide is on the air); then watch
+     * [preferHz] if it was found (0: the channel watched before), as HDZero if [hdzero] says so and it was found as
+     * that; else the strongest.
+     */
+    fun scan(preferHz: Double, hdzero: Boolean)
+    /**
+     * [fresh]: another channel (the old picture goes at once), not the same one again after a settings change.
+     * [hdzero]: decoded as HDZero, else as analog video.
+     */
+    fun watch(hz: Double, fresh: Boolean, hdzero: Boolean)
     /** Stop decoding (the adapter stays open). */
     fun idle()
     /** Sweep [loHz]..[hiHz] over and over for the spectrum page, until the next mode call. No picture meanwhile. */
@@ -33,6 +40,14 @@ interface Engine {
     fun setGain(db: Double): Boolean
     /** What a watch does with the two antennas ([Diversity.code]: 0 A alone, 1 combined, 2 the cleaner). At once. */
     fun setDiversity(mode: Int)
+    /**
+     * HDZero's OSD: the goggles' font (BTFL_000.bmp as [android.graphics.Bitmap.getPixels] gives it, [w] x [h]), which
+     * the radio draws the flight controller's characters with, into the picture (native/radio/osd_draw.h). False: it
+     * did not take it.
+     */
+    fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
+    /** HDZero's OSD drawn into the picture (on by default, once there is a font). At once. */
+    fun setOsd(on: Boolean)
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
@@ -120,8 +135,8 @@ object Native : Engine {
     external override fun open(fd: Int): String
     external override fun close()
     external override fun superspeed(): Boolean
-    external override fun scan(preferHz: Double)
-    external override fun watch(hz: Double, fresh: Boolean)
+    external override fun scan(preferHz: Double, hdzero: Boolean)
+    external override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean)
     external override fun idle()
     external override fun sweep(loHz: Double, hiHz: Double)
     external override fun spectrum(loHz: Double, hiHz: Double): String
@@ -129,6 +144,8 @@ object Native : Engine {
     external override fun setWatchRate(rateSel: Int): Boolean
     external override fun setGain(db: Double): Boolean
     external override fun setDiversity(mode: Int)
+    external override fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
+    external override fun setOsd(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)

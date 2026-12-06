@@ -26,15 +26,16 @@ namespace kp {
 // cleared would never get past the grace, so the watch would go round for ever. Such a stop falls back at once,
 // and that fallback holds over the reopens until the watch rate is set anew (watch_rate_set()). Not after a
 // wedge, nor once the falling back has been given up.
+// A watch that may not fall back (HDZero's: it is only ever decoded at 40 MS/s) takes no evidence of any kind.
 // What these rules were measured against on the phones is in patches/c2h-wedge.md ("The app's fallback").
 //
-// The lost blocks are also counted at every sample rate, for late_busy(): how many the current watch has lost
-// lately while the host was busy, which is what tells that the host is not keeping up. Each poll gives the busier
-// processing thread's load, and the blocks lost since the poll before count only when it is over kBusyLoad. A link
-// that stalls by itself (the C2H wedge of patches/c2h-wedge.md: 10 to 40 at one go on a Pixel 8 Pro) loses them
-// with the processing idle, and that says nothing of the host. Not the ones a stream loses in its first kSettleMs
-// either: on some hosts every fresh stream loses a few blocks about 55 blocks in (a Pixel 8 Pro: three or four,
-// 11 ms after its first), which says nothing of how the host keeps up from there on.
+// The lost blocks are also counted at every sample rate, and in a watch that may not fall back, for late_busy(): how
+// many the current watch has lost lately while the host was busy, which is what tells that the host is not keeping
+// up. Each poll gives the busier processing thread's load, and the blocks lost since the poll before count only
+// when it is over kBusyLoad. A link that stalls by itself (the C2H wedge of patches/c2h-wedge.md: 10 to 40 at one
+// go on a Pixel 8 Pro) loses them with the processing idle, and that says nothing of the host. Not the ones a stream
+// loses in its first kSettleMs either: on some hosts every fresh stream loses a few blocks about 55 blocks in (a
+// Pixel 8 Pro: three or four, 11 ms after its first), which says nothing of how the host keeps up from there on.
 //
 // The clock is the caller's: every call that needs the time is given it, in ms of one steady clock.
 // Thread-safe: the DSP thread feeds it, the status and the setters read and clear it from other threads.
@@ -71,7 +72,9 @@ public:
   uint64_t late_busy(int64_t now_ms) const;
 
   // ---- the DSP thread
-  void watch_started(int64_t now_ms);  // a new watch: nothing counted yet, the grace runs from now
+  // A new watch: nothing counted yet, the grace runs from now. may_fall_back false: its stream is measured for
+  // late_busy() alone, and nothing it shows takes it, or a later watch, to 20 MS/s.
+  void watch_started(int64_t now_ms, bool may_fall_back = true);
   void watch_ended();                  // the radio left the watch for another mode
   // The stream restarted during a watch at fs. True: fall back now (active() from here on).
   bool stream_restarted(int64_t now_ms, double fs);
@@ -81,7 +84,8 @@ public:
   // time, as last measured (for late_busy(); the fallback goes by every block lost, busy or not). True: fall back
   // now (active() from here on).
   bool blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load);
-  // The receiver stopped by itself; watching: the radio was in a watch, asked for at fs.
+  // The receiver stopped by itself; watching: the radio was in a watch, asked for at fs (none if that watch may not
+  // fall back).
   //  - Wedged after a fallback on evidence: 20 MS/s is the worse rate on this host, so no more falling back
   //    (disabled()). Not after a held fallback: there 20 MS/s is all the host has.
   //  - StreamFailing in a 40 MS/s watch with no fallback yet: it falls back now, and that holds over reopens.
@@ -105,6 +109,7 @@ private:
   mutable std::mutex _m;
   Fallback _fb = Fallback::None;
   bool _disabled = false, _watching = false;
+  bool _may_fall_back = true;                         // the current watch's (watch_started)
   int64_t _t0_ms = 0;                                 // when the watch began
   int64_t _next_poll_ms = 0;
   int64_t _first_ms = -1;                             // the first poll of this watch's stream (-1: none yet)

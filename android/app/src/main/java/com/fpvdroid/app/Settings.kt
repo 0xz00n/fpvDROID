@@ -60,6 +60,7 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
+    var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
     // view
     var wide by pref("wide", false)                          // false 4:3, true 16:9
     var fit by pref("fit", FIT)
@@ -77,6 +78,7 @@ class Settings(private val prefs: SharedPreferences) {
     var smoothLines by pref("smooth_lines", true)
     var maxScreenHz by pref("max_screen_hz", true)           // the display asked for its fastest refresh rate
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
+    var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
     // signal
     var rate40 by pref("rate40", true)
     // Diversity was a switch ("diversity", on by default): on is Combine, off is Off
@@ -89,10 +91,11 @@ class Settings(private val prefs: SharedPreferences) {
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
 
-    /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel). */
-    fun choose(ch: Channel?, mhz: Double) {
+    /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel); as HDZero or not. */
+    fun choose(ch: Channel?, mhz: Double, hdz: Boolean) {
         channelMhz = ch?.mhz ?: mhz.roundToInt()
         if (ch != null) band = ch.band
+        hdzero = hdz
     }
 
     val aspect get() = if (wide) 16f / 9f else 4f / 3f

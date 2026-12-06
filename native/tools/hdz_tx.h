@@ -1,0 +1,341 @@
+// fpvDROID tools: a synthetic HDZero transmitter as 40 MS/s IQ, for the HDZero tests (tests/hdz_tests.cpp), kp_gen
+// --hdz and, through kp_gen's recordings, kp_sim.
+//
+// It is built from what kepyur's decoder (dsp/hdz) takes, not from the VTX's firmware: a signal this decoder locks to
+// and decodes, to test the radio and the app around it without an HDZero VTX. What it shares with the real thing is
+// what the decoder reads (dsp/hdz/README.md "How the front end works", dsp/hdz/tables.h):
+// - OFDM at 27 MS/s: 1024 carriers 26.4 kHz apart, a cyclic prefix of 32, carriers -444..444 in use, the centre ones
+//   (-8..3) empty.
+// - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
+//   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
+// - Frames of 426 symbols (every 7th 427): 3 symbols, 13 QPSK-like ones (the header the decoder finds the frame by),
+//   one more, then the picture: its cells on each symbol's data carriers from the highest down (tables.h DATA_CELL),
+//   XORed with the pattern, as 16QAM on levels 1 and 2.
+// - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
+//   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
+//   and 16 x 8 blocks of colour.
+// Not sent: the data link (the VTX's status and the OSD, on carriers -9..-11: random points here, which the decoder
+// finds no packets in) and the 540p narrow mode.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdint>
+#include <functional>
+#include <random>
+#include <vector>
+
+#include "fft.h"
+#include "hdz.h"
+#include "tables.h"
+
+namespace kp::hdztx {
+
+using cf = std::complex<float>;
+constexpr double kFs = 40e6, kFsOfdm = 27e6;
+
+// ---- the picture ----
+
+struct Picture {
+  float y[hdz::ROWS][hdz::W / 8];    // brightness 0..255 of each 8 x 8 block
+  float cb[hdz::ROWS][hdz::W / 16];  // colour differences -128..127 of each 16 x 8 block (as decode_frame turns them
+  float cr[hdz::ROWS][hdz::W / 16];  // into RGB: R = Y + 1.402 Cr, G = Y - 0.344 Cb - 0.714 Cr, B = Y + 1.772 Cb)
+};
+
+struct Ycc {
+  float y, cb, cr;
+};
+inline Ycc ycc(float r, float g, float b) {
+  const float y = 0.299f * r + 0.587f * g + 0.114f * b;
+  return {y, (b - y) / 1.772f, (r - y) / 1.402f};
+}
+
+// 75 % colour bars over the top two thirds, a grey ramp under them, and a white box that moves across the ramp a
+// block a frame (so a frozen picture shows), like kp_gen's analog card.
+inline Picture test_card(int frame) {
+  Picture p;
+  static const float bars[8][3] = {{191, 191, 191}, {191, 191, 0}, {0, 191, 191}, {0, 191, 0},
+                                   {191, 0, 191},   {191, 0, 0},   {0, 0, 191},   {0, 0, 0}};
+  constexpr int kBarRows = 60;  // picture rows of 8 lines: 480 of 720
+  const int box = (frame * 16) % (hdz::W - 64);  // its left edge, px (on a colour block's edge)
+  for (int r = 0; r < hdz::ROWS; r++)
+    for (int x = 0; x < hdz::W; x += 8) {
+      Ycc c;
+      if (r < kBarRows) {
+        const float *rgb = bars[std::min(7, (x + 4) / (hdz::W / 8))];
+        c = ycc(rgb[0], rgb[1], rgb[2]);
+      } else {
+        const bool in_box = r >= 70 && r < 78 && x >= box && x < box + 64;
+        c = {in_box ? 235.f : 16.f + 220.f * x / (hdz::W - 8), 0, 0};
+      }
+      p.y[r][x / 8] = c.y;
+      if (x % 16 == 0) {
+        // the colour of a 16 px block: its two halves' mean (a bar's edge falls inside some)
+        const float *rgb2 = r < kBarRows ? bars[std::min(7, (x + 12) / (hdz::W / 8))] : nullptr;
+        const Ycc c2 = rgb2 ? ycc(rgb2[0], rgb2[1], rgb2[2]) : c;
+        p.cb[r][x / 16] = (c.cb + c2.cb) / 2;
+        p.cr[r][x / 16] = (c.cr + c2.cr) / 2;
+      }
+    }
+  return p;
+}
+
+namespace detail {
+inline void put(uint8_t *bits, int at, int width, uint32_t v) {
+  for (int i = 0; i < width; i++) bits[at + i] = (v >> (width - 1 - i)) & 1;
+}
+// A luma block's 88 stream bits: code 40 (LUMA_TAB {8, 0}: an 8-bit mean, ripples 0 bits wide), nothing in the
+// groups, the mean's sign and size. Its value in the picture: 128 +- size x 2/3 (DC_STEP x 8 x 128 / 24576 x 1/8).
+inline void luma_bits(float y, uint8_t bits[88]) {
+  std::fill(bits, bits + 88, 0);
+  put(bits, 0, 6, 40);
+  bits[21] = y < 128;
+  put(bits, 25, 8, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(y - 128) * 1.5), 0, 255)));
+}
+// A chroma block's 36: code 22 (LUMA_TAB {6, 0}), the mean's sign and size, each step 256 x 127 / 1920 / 8.
+inline void chroma_bits(float c, uint8_t bits[36]) {
+  std::fill(bits, bits + 36, 0);
+  put(bits, 0, 5, 22);
+  bits[10] = c < 0;
+  put(bits, 14, 6, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(c) / (256.0 * 127 / 1920 / 8)), 0, 63)));
+}
+}  // namespace detail
+
+// The picture as its frame's stream of cells (hdz::STREAM, 4 bits each), as the decoder's block parse reads them:
+// units of 62 cells, two luma blocks of 22 then the colour's two halves of 9 (blocks.h unit_bits).
+inline void encode(const Picture &p, std::vector<uint8_t> &cells) {
+  cells.assign(hdz::STREAM, 0);
+  uint8_t lb[88], cb[36];
+  for (int r = 0; r < hdz::ROWS; r++)
+    for (int u = 0; u < hdz::UNITS; u++) {
+      const size_t at = (size_t(r) * hdz::UNITS + u) * hdz::UNIT;
+      if (at + hdz::UNIT > hdz::STREAM) return;  // the last row's last 10 units are not sent
+      uint8_t *unit = &cells[at];
+      for (int j = 0; j < 2; j++) {
+        detail::luma_bits(p.y[r][2 * u + j], lb);
+        for (int c = 0; c < 22; c++)
+          unit[22 * j + c] = uint8_t(lb[2 * c] | lb[2 * c + 1] << 1 | lb[44 + 2 * c] << 2 | lb[45 + 2 * c] << 3);
+      }
+      for (int h = 0; h < 2; h++) {
+        detail::chroma_bits(h ? p.cr[r][u] : p.cb[r][u], cb);
+        for (int c = 0; c < 9; c++)
+          unit[44 + 9 * h + c] = uint8_t(cb[2 * c] | cb[2 * c + 1] << 1 | cb[18 + 2 * c] << 2 | cb[19 + 2 * c] << 3);
+      }
+    }
+}
+
+// ---- the carriers ----
+
+// Which carriers carry what, as the decoder's front end lays them out (frontend.cpp Layout). Bin j of a symbol
+// (fftshifted) is carrier K = j - 513, which sits K carriers from the transmitter's centre.
+struct Layout {
+  static constexpr int N = hdz::N;
+  bool band[N] = {}, pilot[N] = {}, data[N] = {}, hole[N] = {};
+  int comb[112] = {};
+  uint8_t gx[4][N] = {};       // per pilot phase: the XOR pattern as the decoder's four decision bits
+  uint16_t cell[4][N] = {};    // per pilot phase: the bins with a picture cell, from the highest down
+  int n_cell[4] = {};
+  Layout() {
+    int n = 0;
+    for (int j = 0; j < N; j++) {
+      const int k = j - 513;
+      band[j] = std::abs(k) <= 444;
+      pilot[j] = std::find(hdz::PILOTS.begin(), hdz::PILOTS.end(), k) != hdz::PILOTS.end();
+      data[j] = band[j] && std::abs(k) >= 12 && !pilot[j];
+      hole[j] = k >= -8 && k <= 3;
+      if (band[j] && ((k % 8) + 8) % 8 == 4) comb[n++] = j;
+    }
+    for (int ph = 0; ph < 4; ph++)
+      for (int j = N - 1; j >= 0; j--) {
+        const int fi = hdz::XOR_PATTERN[ph][j] >> 2, fq = hdz::XOR_PATTERN[ph][j] & 3;
+        gx[ph][j] = uint8_t((fi >= 2) | (fq >= 2) << 1 | (fi == 0 || fi == 3) << 2 | (fq == 0 || fq == 3) << 3);
+        if (hdz::DATA_CELL[ph][j] && band[j]) cell[ph][n_cell[ph]++] = uint16_t(j);
+      }
+  }
+};
+inline const Layout &layout() {
+  static const Layout l;
+  return l;
+}
+
+// The 16QAM point whose decision bits (frontend.cpp: re > 0, im > 0, |re| outer, |im| outer) are `bits`: levels 1
+// and 2 of sqrt(5), the decoder's 0.447 and 0.894, for a mean power of 1.
+inline cf qam(unsigned bits) {
+  const float re = (bits & 4 ? 0.894f : 0.447f) * (bits & 1 ? 1.f : -1.f);
+  const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
+  return {re, im};
+}
+
+// ---- the transmitter ----
+
+struct Options {
+  double offset_hz = 0;  // its centre (the channel), from the samples' centre
+  double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
+  double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
+  double clock_ppm = 0;  // its sample clock against the adapter's, as the decoder reads it (Status::clock_ppm: + = slower)
+  // The second antenna (path B), when next() is asked for it: the same signal b_gain as strong, turned by b_phase
+  // (radians), b_lead samples ahead of A (the 8812BU's B leads A by 5.9 at 40 MS/s: hdz::AntennaPrep delays it 6),
+  // with noise of its own.
+  double b_gain = 1, b_phase = 0.7;
+  int b_lead = 6;
+  // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
+  std::function<double(double)> fade_a, fade_b;
+  std::function<Picture(int frame)> picture;  // empty: test_card
+  uint64_t seed = 1;
+};
+
+class Transmitter {
+public:
+  static constexpr int N = hdz::N, CP = hdz::CP, T = hdz::T;
+  static constexpr int kPhases = 512, kTaps = 32;  // the 27 -> 40 MS/s interpolator: phases, taps per phase
+
+  explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
+    if (!_o.picture) _o.picture = test_card;
+    // windowed sinc, cut off at 13.5 MHz (27 MS/s's Nyquist): flat to the outermost carrier (11.7 MHz), 60 dB down
+    // from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65)
+    const auto bessel0 = [](double x) {
+      double s = 1, t = 1;
+      for (int k = 1; k < 30; k++) t *= (x / (2 * k)) * (x / (2 * k)), s += t;
+      return s;
+    };
+    const double beta = 5.65, half = kTaps / 2.0;
+    for (int ph = 0; ph <= kPhases; ph++) {
+      double sum = 0;
+      for (int t = 0; t < kTaps; t++) {
+        const double u = (t - (kTaps / 2 - 1)) - double(ph) / kPhases;  // input sample minus the output's place
+        const double sinc = std::fabs(u) < 1e-12 ? 1 : std::sin(M_PI * u) / (M_PI * u);
+        const double r = u / half;
+        const double w = std::fabs(r) >= 1 ? 0 : bessel0(beta * std::sqrt(1 - r * r)) / bessel0(beta);
+        sum += _h[size_t(ph) * kTaps + t] = float(sinc * w);
+      }
+      for (int t = 0; t < kTaps; t++) _h[size_t(ph) * kTaps + t] /= float(sum);
+    }
+    const double band = 889 * kFsOfdm / N;  // Hz the carriers take
+    _sigma = _o.level * std::sqrt(kFs / band / std::pow(10, _o.snr_db / 10) / 2);  // per component
+    _step = kFsOfdm / kFs * (1 - _o.clock_ppm * 1e-6);
+  }
+
+  // The next `pairs` samples of antenna A, and of B when b is not null: int16 I, Q, the 12-bit value x 16, as a
+  // .cs16 recording has them and as the radio unpacks a bank for the decoder.
+  void next(int16_t *a, int16_t *b, size_t pairs) {
+    const auto quant = [](double v) {
+      return int16_t(std::clamp<long>(std::lround(v), -2047, 2047) * 16);
+    };
+    const double w = 2 * M_PI * _o.offset_hz / kFs;
+    const std::complex<double> step(std::cos(w), std::sin(w));
+    std::normal_distribution<double> nd(0, _sigma);
+    // B is the signal b_lead samples on: at the mixer's phase that far on too
+    const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
+    float ga = 1, gb = 1;
+    for (size_t i = 0; i < pairs; i++) {
+      while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
+      if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
+      if (_k % 256 == 0) {  // fades are slow: their amplitude every 6.4 us
+        const double t = double(_k) / kFs;
+        ga = _o.fade_a ? float(_o.fade_a(t)) : 1.f;
+        gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
+      }
+      const cf osc(float(_osc.real()), float(_osc.imag()));
+      const cf sa = _clean[0] * osc * ga;
+      a[2 * i] = quant(sa.real() + nd(_rng));
+      a[2 * i + 1] = quant(sa.imag() + nd(_rng));
+      if (b) {
+        const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
+        b[2 * i] = quant(sb.real() + nd(_rng));
+        b[2 * i + 1] = quant(sb.imag() + nd(_rng));
+      }
+      _clean.erase(_clean.begin());
+      _osc *= step;
+      _k++;
+    }
+  }
+
+  int frames_begun() const { return _frame + (_fsym > 0 ? 1 : 0); }
+  // The cells of frame f as sent (encode of the picture), for the tests to compare the decoder's frames with.
+  std::vector<uint8_t> cells_of(int f) const {
+    std::vector<uint8_t> c;
+    encode(_o.picture(f), c);
+    return c;
+  }
+
+private:
+  // One 40 MS/s sample of the signal at the transmitter's centre, before the channel.
+  cf clean_sample() {
+    const double p = double(_k_clean++) * _step;  // its place in the 27 MS/s stream
+    int64_t base = int64_t(std::floor(p));
+    int ph = int(std::lround((p - double(base)) * kPhases));
+    const int64_t first = base - (kTaps / 2 - 1);
+    while (_in0 + int64_t(_in.size()) < first + kTaps) add_symbol();
+    if (first - _in0 > 1 << 16) {  // what is behind every tap from here on
+      _in.erase(_in.begin(), _in.begin() + (first - _in0));
+      _in0 = first;
+    }
+    const cf *x = &_in[size_t(first - _in0)];
+    const float *h = &_h[size_t(ph) * kTaps];
+    float re = 0, im = 0;
+    for (int t = 0; t < kTaps; t++) re += x[t].real() * h[t], im += x[t].imag() * h[t];
+    return {re, im};
+  }
+
+  // The next symbol of the frame under way, with its prefix, onto the 27 MS/s stream.
+  void add_symbol() {
+    const Layout &L = layout();
+    const int frame_len = hdz::FRAME + (_frame % 7 == 6);
+    if (_fsym == 0) encode(_o.picture(_frame), _cells), _ncell = 0;
+    std::uniform_int_distribution<unsigned> bits16(0, 15);
+    std::uniform_int_distribution<int> coin(0, 1);
+    cf v[N] = {};
+    const int ph = int((4 - _sym % 4) % 4);  // the scattered pilots' quarter: one down the comb each symbol
+    bool scattered[N] = {};
+    for (int n = ph; n < 112; n += 4) {
+      if (L.hole[L.comb[n]]) continue;  // carrier -4: in the empty centre, which the decoder reads its noise from
+      v[L.comb[n]] = coin(_rng) ? 4.f / 3 : -4.f / 3;  // stronger than the data: the decoder finds the quarter by power
+      scattered[L.comb[n]] = true;
+    }
+    for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
+    const bool header = _fsym >= 3 && _fsym < 16, picture = _fsym >= 17 && _fsym < hdz::FRAME;
+    for (int j = 0; j < N; j++) {
+      if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
+      // the header: QPSK on the 16QAM's corners, which the decoder tells from the picture's points by their size
+      if (header && L.data[j]) v[j] = qam(bits16(_rng) | 12);
+      else v[j] = qam(bits16(_rng));
+    }
+    if (picture)
+      for (int i = 0; i < L.n_cell[ph]; i++) {
+        const int j = L.cell[ph][i];
+        const unsigned c = _ncell < _cells.size() ? _cells[_ncell++] : bits16(_rng);
+        v[j] = qam(c ^ L.gx[ph][j]);
+      }
+    // the symbol in time: carrier K at FFT index K (an inverse FFT by the forward one, conjugated)
+    cf x[N];
+    int used = 0;
+    for (int j = 0; j < N; j++) x[(j - 513 + N) % N] = std::conj(v[j]), used += std::norm(v[j]) > 0;
+    hdz::fft1024(x);
+    // one scale for every symbol, as a transmitter has: the mean power of a symbol's points (1, the scattered pilots
+    // 16/9) on the carriers in use
+    const float g = float(_o.level / std::sqrt(used + 28 * (16.0 / 9 - 1)));
+    const size_t at = _in.size();
+    _in.resize(at + T);
+    for (int m = 0; m < T; m++) _in[at + m] = std::conj(x[(m + N - CP) % N]) * g;
+    _sym++;
+    if (++_fsym == frame_len) _fsym = 0, _frame++;
+  }
+
+  Options _o;
+  std::mt19937_64 _rng;
+  std::vector<float> _h;  // interpolator taps, (kPhases + 1) x kTaps
+  double _sigma = 0, _step = 0;
+  // the 27 MS/s stream from sample _in0 on: silence before its first sample, as far back as the interpolator's taps
+  // reach for the first outputs
+  std::vector<cf> _in = std::vector<cf>(kTaps / 2 - 1);
+  int64_t _in0 = -(kTaps / 2 - 1);
+  std::vector<cf> _clean;  // 40 MS/s samples of the signal made ahead (path B's lead)
+  uint64_t _k = 0, _k_clean = 0;  // output samples given; clean samples made
+  std::complex<double> _osc{1, 0};  // the mixer at sample _k
+  uint64_t _sym = 0;     // symbols made
+  int _frame = 0, _fsym = 0;  // the frame under way, and its symbols made
+  std::vector<uint8_t> _cells;
+  size_t _ncell = 0;
+};
+
+}  // namespace kp::hdztx

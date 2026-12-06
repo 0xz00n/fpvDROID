@@ -5,6 +5,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import kotlin.math.abs
 
 /**
  * The menu's Spectrum tab, in [page]: whose channels are marked along the top (an analog band, a DJI model or
@@ -89,17 +90,30 @@ internal class SpectrumPage(
         if (Plans.of(s).span != was) on.onSpectrumSpan()
     }
 
-    /** Something picked on the tab (a carrier, a channel's name, a chip): tuned as it is named, unless it is digital. */
+    /**
+     * Something picked on the tab (a carrier, a channel's name, a chip): tuned as it is named, unless it is digital. HDZero
+     * is watched too: a signal the radio judged HDZero, or one of HDZero's channels on its plan, on that channel.
+     */
     private fun pick(spot: Spot) {
-        if (spot.digital) {
-            analogOnlyAt = SystemClock.uptimeMillis()
-            render(state)
-            return
+        val hdz = spot.kind == SignalKind.HDZERO ||
+            (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
+        val ch = if (hdz) hdzChannel(spot.mhz) else null
+        when {
+            ch != null -> s.choose(Channels.nearest(ch.mhz, s.band, Channels.SAME_CHANNEL_MHZ), ch.mhz, hdz = true)
+            spot.digital -> {
+                analogOnlyAt = SystemClock.uptimeMillis()
+                render(state)
+                return
+            }
+            else -> s.choose(spot.channel, spot.mhz, hdz = false)
         }
-        s.choose(spot.channel, spot.mhz)
         syncChannel()
         on.onTune()
     }
+
+    /** HDZero's channel a signal at [mhz] is on (its block's middle as measured: within 6 MHz), or null. */
+    private fun hdzChannel(mhz: Double): Marker? =
+        Plans.hdzero.markers.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < HDZ_SNAP_MHZ }
 
     /**
      * The chips under the graph: what is on the air, left to right as in the graph, each named where it puts it (after
@@ -146,7 +160,7 @@ internal class SpectrumPage(
         sweepButton.text = if (st.sweeping) "Sweeping" else "Sweep"
         val (lo, hi) = graph.plan.span
         val words = when {
-            SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> "Only analog video can be shown"
+            SystemClock.uptimeMillis() - analogOnlyAt < ANALOG_ONLY_MS -> "Only analog and HDZero video can be shown"
             !st.radioReady -> ""
             !sp?.carriers.isNullOrEmpty() || graph.wifi.any { it.active } -> "In use"
             graph.wifi.isNotEmpty() -> "Only idle Wi-Fi"
@@ -163,5 +177,7 @@ internal class SpectrumPage(
     companion object {
         /** How long the tab says that a digital channel cannot be watched. */
         const val ANALOG_ONLY_MS = 3000L
+        /** An HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel. */
+        const val HDZ_SNAP_MHZ = 6.0
     }
 }

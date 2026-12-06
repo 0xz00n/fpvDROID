@@ -314,6 +314,19 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
+    fun theHdzeroOsdSwitchReachesTheEngine() {
+        running()
+        assertEquals("on unless it was set", true, fake.osdShown)
+        showTab("Picture")
+        click(control("HDZero OSD"))
+        assertEquals(false, fake.osdShown)
+        assertFalse(savedSettings().osd)
+        click(control("HDZero OSD"))
+        assertEquals(true, fake.osdShown)
+        assertTrue(savedSettings().osd)
+    }
+
+    @Test
     fun maxScreenHzIsKeptAndSaysTheScreensRate() {
         running()
         showTab("Picture")
@@ -413,7 +426,10 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(Diversity.COMBINE, savedSettings().diversity)
     }
 
-    /** The Signal tab's line for the antennas: on Combine each and the two together, on Best each and the one in use, on Off none. */
+    /**
+     * The Signal tab's line for the antennas: on Combine each and the two together (HDZero combines in its decoder, with
+     * no figure for the two), on Best each and the one in use, on Off none.
+     */
     @Test
     fun theSignalTabSaysWhatDiversityMakesOfTheAntennas() {
         running()
@@ -422,6 +438,10 @@ class MainActivityScenariosTest : AppHarness() {
         fake.diversity = "combine"
         advance(500)
         assertEquals("Antenna A 24 dB · B 19 dB · together 26 dB", antennas())
+        fake.watchHdz = true
+        advance(500)
+        assertEquals("Antenna A 24 dB · B 19 dB · combined", antennas())
+        fake.watchHdz = false
         fake.diversity = "best"
         fake.activeAntenna = 1
         advance(500)
@@ -689,6 +709,57 @@ class MainActivityScenariosTest : AppHarness() {
         assertEquals(State.RUNNING, link.state)
         assertEquals(listOf(call("watch", 5658e6, true)), fake.calls("watch"))
         assertEquals(0, fake.count("scan"))
+    }
+
+    // ------------------------------------------------------------------------------------------ 11b. HDZero
+    private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
+
+    @Test
+    fun theSystemPickerWatchesTheChannelAsHdzeroAndBack() {
+        running()
+        layOut()
+        fake.clearCalls()
+        pick(systemPicker(), 1, 2)
+        assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
+        assertTrue(savedSettings().hdzero)
+        fake.clearCalls()
+        click(tile("F4"))   // a channel tile keeps the system
+        assertChanges(call("setCardLabel", "HDZero F4"), call("watch", 5800e6, true, "hdzero"))
+        fake.clearCalls()
+        click(pill("Scan"))
+        assertChanges(call("scan", 5800e6, "hdzero"))
+        fake.finishScan(emptyList())
+        advance(300)
+        fake.clearCalls()
+        pick(systemPicker(), 0, 2)
+        assertChanges(call("setCardLabel", "F4"), call("watch", 5800e6, true))
+        assertFalse(savedSettings().hdzero)
+    }
+
+    @Test
+    fun aScanThatEndsOnHdzeroAdoptsItAndAnHdzeroChipWatchesIt() {
+        running()
+        layOut()
+        click(pill("Scan"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true),
+            FakeEngine.Pilot(5732.0, "R3", 31.0)))
+        advance(300)   // the scan asked for F2, which it did not see: the strongest, R3 (analog)
+        assertFalse(savedSettings().hdzero)
+        assertEquals(5732, savedSettings().channelMhz)
+        fake.clearCalls()
+        val chip = views(menu).filterIsInstance<FoundChip>().first { it.contentDescription == "HDZ R5" }
+        click(chip)
+        assertChanges(call("setCardLabel", "HDZero R5"), call("watch", 5806e6, true, "hdzero"))
+        assertTrue(savedSettings().hdzero)
+        assertEquals(5806, savedSettings().channelMhz)
+        // a scan from there that sees it again stays on it, as HDZero; the headline says so
+        fake.clearCalls()
+        click(pill("Scan"))
+        assertChanges(call("scan", 5806e6, "hdzero"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5806.0, "R5", 20.0, "HDZero", hdz = true)))
+        advance(300)
+        assertTrue(savedSettings().hdzero)
+        assertTrue(headline, headline.contains("HDZero") && headline.contains("R5"))
     }
 
     // ------------------------------------------------------------------------------------------ 12. lifecycle

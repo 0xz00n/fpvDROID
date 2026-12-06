@@ -82,6 +82,8 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   _caps.pid = pid;
   _caps.superspeed = std::getenv("KP_SIM_USB2") == nullptr;
   _caps.chip = "SIM (recording)";
+  _caps.paths = 2;  // path B below, as the 8812BU has it
+  _caps.gain_max = 49;
   _caps.min_rate_sel = _caps.superspeed ? 1 : 4;
   _open = true;
   set_state(RxState::Starting);

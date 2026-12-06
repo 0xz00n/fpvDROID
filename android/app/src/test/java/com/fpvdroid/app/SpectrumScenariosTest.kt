@@ -212,9 +212,9 @@ class SpectrumScenariosTest : AppHarness() {
         click(usedChip("CH2"))   // a DJI channel: there is no picture to be had from it
         assertEquals(0, fake.count("watch"))
         assertEquals("sweep", fake.mode)
-        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog video can be shown" })
+        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog and HDZero video can be shown" })
         advance(3500)
-        assertFalse(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog video can be shown" })
+        assertFalse(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog and HDZero video can be shown" })
 
         click(usedChip("B1"))   // off the O4's channels: the analog channel it is on
         assertEquals(call("watch", 5733e6, true), fake.last("watch"))
@@ -284,16 +284,18 @@ class SpectrumScenariosTest : AppHarness() {
         assertEquals(0.0, graph.chosenMhz, 0.0)   // the analog channel watched is not one of HDZero's
 
         fake.clearCalls()
-        click(usedChip("F4"))
-        assertEquals(0, fake.count("watch"))
-        assertEquals('L', savedSettings().band)   // the Channel tab's band is left alone
-        assertEquals(5436, savedSettings().channelMhz)
+        click(usedChip("F4"))   // one of HDZero's channels, with HDZero's marked: watched as HDZero, on that channel
+        assertEquals(call("watch", 5800e6, true, "hdzero"), fake.last("watch"))
+        assertEquals('F', savedSettings().band)
+        assertEquals(5800, savedSettings().channelMhz)
+        assertTrue(savedSettings().hdzero)
     }
 
     // ------------------------------------------------------------------------------------------ told apart by the radio
     /**
      * What the radio judged digital by itself ("kind" in the spectrum) says so before the channel's name, whose ever
-     * channels are marked, and picking it tunes nothing; an analog signal beside it is named and tuned as ever.
+     * channels are marked, and picking it tunes nothing, unless it is HDZero: that is watched as HDZero. An analog
+     * signal beside it is named and tuned as ever.
      */
     @Test
     fun whatTheRadioJudgesDigitalSaysSoOnItsChipAndIsNotTuned() {
@@ -316,7 +318,7 @@ class SpectrumScenariosTest : AppHarness() {
         click(usedChip("DJI R2"))
         assertEquals(0, fake.count("watch"))
         assertEquals("sweep", fake.mode)
-        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog video can be shown" })
+        assertTrue(views(menu).any { it is android.widget.TextView && it.isShown && it.text.toString() == "Only analog and HDZero video can be shown" })
 
         // a tap on the graph over it: the same
         val g = graph
@@ -333,8 +335,12 @@ class SpectrumScenariosTest : AppHarness() {
 
         pickSystem(ChannelSystem.ANALOG)
         advance(300)
-        click(usedChip("R5"))   // not judged: an analog channel, tuned
+        click(usedChip("HDZero R4"))   // judged HDZero: watched as that, on HDZero's channel (5769.1 is on R4)
+        assertEquals(call("watch", 5769e6, true, "hdzero"), fake.last("watch"))
+        assertTrue(savedSettings().hdzero)
+        click(usedChip("R5"))   // not judged: an analog channel, tuned as analog
         assertEquals(call("watch", 5806e6, true), fake.last("watch"))
+        assertFalse(savedSettings().hdzero)
     }
 
     /** A verdict that goes (the radio no longer says it) takes the name back to the channel alone, and tuning with it. */
@@ -398,7 +404,7 @@ class SpectrumScenariosTest : AppHarness() {
         click(wifiChip("Wi-Fi 173\u2013177, idle"))   // there is no picture to be had from it
         assertEquals(0, fake.count("watch"))
         assertEquals("sweep", fake.mode)
-        assertTrue(says("Only analog video can be shown"))
+        assertTrue(says("Only analog and HDZero video can be shown"))
         val g = graph
         tap(g, ((5745.3 - 5635) / (5955 - 5635) * g.width).toFloat(), g.height * 0.3f)   // the network's carrier on the graph
         assertEquals(0, fake.count("watch"))

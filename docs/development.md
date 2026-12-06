@@ -34,7 +34,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
   close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
   highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). The channel is remembered for the next start.
+  each one more in the count under Scan). After the analog bands it tries HDZero's channels (R1–R8, E1, F1, F2, F4)
+  where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
+  (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
+  ends on an HDZero VTX, or an HDZ chip, switches it. The channel is remembered for the next start.
 - **Spectrum** — a spectrum analyser: the band swept over and over (5635–5955 MHz, or 5340–5640 for Lowband),
   each channel of the chosen band marked under it, the ones with something on the air lit and listed (any
   transmitter, analog or not, at least 2 MHz wide and 6 dB over the noise). A pass takes about two seconds
@@ -47,7 +50,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   L1–L8 are the Lowband channels). A signal is then named by that system's channel, and for DJI by its width
   too, since DJI numbers its wide modes apart: 30 MHz or wider is V1/V2 at 50 Mbps (its CH1–CH3 are the 25 Mbps
   CH2, CH4 and CH6, per Oscar Liang's chart; DJI publishes only the 25 Mbps table) or the O3's or O4's widest
-  channel. Only analog video can be watched, so picking a digital channel tunes nothing.
+  channel. Analog video and HDZero can be watched: with HDZero's channels marked, picking one of them watches it as
+  HDZero; picking a DJI channel tunes nothing.
 
   The sweep also tells digital signals apart by itself, whichever channels are marked, from each retune's 12 ms
   of samples, and the signal's chip says so before its channel's name ("DJI R2", "HDZero R4", "DJI CH3" with
@@ -57,7 +61,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   **Digital** any other flat block 12–31 MHz wide that is there all the time or in a regular frame of its own.
   Analog video (its spectrum is not flat), Wi-Fi (bursts with no rhythm: named below), and anything narrower than 12 MHz
   (DJI's 10 MHz channels) or wider than 31 (DJI's 40 and 60 MHz modes: wider than a retune can see) are not
-  judged and keep their channel's name alone. A chip that says DJI, HDZero or Digital tunes nothing either. A
+  judged and keep their channel's name alone. A chip that says HDZero watches that channel as HDZero (the one within
+  6 MHz of the block's middle); one that says DJI, HDZero narrow or Digital tunes nothing. A
   signal does not always fit in one retune's 33 MHz: one cut between two neighbouring retunes is put back
   together, and since the two grids of passes cut a signal in different places, it may be judged on one of them
   only. So a verdict is kept until the retunes over it (those at the ends reach 16.5 MHz past the band shown) have
@@ -112,7 +117,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   8 Pro at 120 Hz the top line is then drawn 5 ms after the adapter took it, where the compositor shows it after
   34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
   once a refresh. The Signal tab's numbers include the picture's delay, from the adapter taking its top and
-  bottom lines to the display, and say when the picture is drawn straight to the screen.
+  bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
+  default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)).
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
@@ -159,6 +165,54 @@ opened and tuned again when the app returns.
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
+## HDZero
+
+The decoder is kepyur's (`native/dsp/hdz/`, unchanged; its own notes, with kepyur's measurements on a real VTX, a
+phone and a Quest, are `native/dsp/hdz/README.md`). It turns 40 MS/s of the channel into 960 × 720 frames: a
+resampler to 27 MS/s, OFDM symbol timing and carrier tracking, an equalizer, 16QAM decisions, then a block decoder
+(DCT coefficients to pixels). Around it, `native/radio/hdz_watch.cpp` is kepyur's radio half as a part of this
+radio (`HdzWatch`: one watch's decoder, made with the watch's first block of samples and gone with the watch):
+
+- **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
+  core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
+  helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
+  queue drops its oldest entry when it is full. The threads start with an HDZero watch and end with it (an analog
+  watch has none of them). The status's `decode_load` is the busiest of them, and the app's "can't keep up" advice
+  follows it.
+- **Gain** (Auto): HDZero's OFDM must not overload the receiver, nor sit under the ADC's noise, so the gain follows
+  the samples' level, 85–260 rms aiming at 150, from 12 dB at the start of each watch (`native/radio/hdz_gain.h`,
+  kepyur's measurements; `gain_control.h` has it as the app's pick for an HDZero watch). It is written to the chip
+  while the stream runs, as analog's is. Manual gain holds.
+- **Diversity**: Off is antenna A; Combine is the decoder's own, carrier by carrier with each antenna's channel
+  and noise; Best is one antenna at a time through the one-antenna decoder, leaving the one in use only while it
+  reads under 20 dB (`native/dsp/hdz/select.h`). A change makes a new decoder (it locks in a frame or two); the
+  gain stays where it was.
+- **Tuning**: always 40 MS/s, the hardware centre on the 5 MHz grid point nearest the channel (tuning beside the
+  channel would put HDZero's 23 MHz past the stream's flat band), no 20 MS/s fallback. The blocks its stream loses
+  while the phone is busy are counted as an analog watch's are (`"late_busy"`), for the "can't keep up" advice.
+- **OSD**: the data link (the VTX's status, the flight controller's characters) is decoded by the equalizer
+  (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen into each frame with the goggles' font, which
+  the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)). Drawn
+  into the picture, it is wherever the picture is (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
+  grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
+  16:9 stretches it back.
+- **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
+  `"video"` with the analog keys (`"std":"HDZero"`, `"locked"`: a picture is coming) and `"antennas"` (which of the
+  three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from the two
+  levels). Then the detail under `"hdz"` (lock, carrier, clock, EVM, frames, each antenna's signal over noise,
+  level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the flight
+  controller's name, the OSD's size). What its queues lose is in the top-level `"decode_dropped"` too, which counts
+  both systems' losses after the DSP thread since the adapter was opened: the Signal tab's "dropped" and the "can't
+  keep up" advice go by it. Pilots have their `"kind"` too.
+
+How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
+tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
+pilots and frame header, and a test card sent as flat blocks): `kp_hdz_tests` (ctest "hdz") checks lock, every cell
+of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine through fades and
+Best on an antenna that goes dark; `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas).
+The data link is not in the synthetic signal: the OSD's drawing is tested with a made-up screen. None of this has
+been tried yet with the adapter on a real HDZero VTX, nor on a phone.
+
 ## Web version
 
 The same receiver in Chrome or Edge on a computer (Windows, macOS, Linux): plug the adapter in, click Connect,
@@ -185,7 +239,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   filter undone ahead of it (`dc_restore.cpp`), spectrum + pilot finding, the band picture the Spectrum tab draws
   (`BandMap`), a sweep step's 12 ms cut into time and frequency once for every measure that reads it (`step_grid.cpp`),
   DJI, HDZero and other digital signals told apart (`digital.cpp`), the Wi-Fi networks it marks (`wifi.cpp`). No
-  hardware.
+  hardware. `native/dsp/hdz/`: kepyur's HDZero decoder ([HDZero](#hdzero)).
 - `native/radio/` — the adapter (wifi-sdr `Receiver`) + a DSP thread: scan, watch, sweep, stream test; antenna
   combining (`combine.cpp`; its estimate of signal and noise, and the reading it takes of a signal too weak for
   that, `m2m4.h`); when 40 MS/s gives way to 20 (`fallback_policy.cpp`); torn frames kept off the
@@ -196,17 +250,21 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   plan and the retunes it adds for a transmitter none of them sees whole (`scan.cpp`); what a scan found,
   less a strong transmitter's copy, and what it watches after (`pilots.cpp`); the sweep's passes, what each step's
   capture is measured for, and the band picture that goes into, as the app reads it, with the signals the sweep
-  has recognised in it (`sweep.cpp`).
+  has recognised in it (`sweep.cpp`). HDZero's watch (`hdz_watch.cpp`), its gain (`hdz_gain.h`) and its OSD drawn
+  into the picture (`osd_draw.cpp`); the scan's HDZero channels and its try of each (`hdz_scan.cpp`); how the radio
+  drives them (`radio_hdz.cpp`). The queues between the radio's threads are `thread_queue.h`; what the radio says of
+  itself is `radio_status.cpp`.
 - `native/tests/` — unit tests of the radio's and the scan's rules, the decoder's sync, the adapter's DC filter
   undone (on a carrier put through a model of the chip), the Spectrum tab's band
-  picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, no hardware (`ctest`;
-  `scripts/build-desktop.sh` runs them).
+  picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
+  synthetic VTX, no hardware (`ctest`; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
   the NO SIGNAL card.
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
   against a recording played back as a tunable adapter), `kp_gen` (a synthetic transmitter, analog or digital, and
-  Wi-Fi beside a VTX: recordings to test with; its OFDM, `digital_tx.h`, is the tests' too), `kp_render` (the app's
+  Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
+  HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`.
@@ -288,6 +346,9 @@ each by itself (from the next channel or rate watched; they are the rows of `kDe
   the other way round at 8 MHz), so each colour drawn is sized for the brightness it lies on
   (`native/dsp/filter_colour.h`).
 
+`KP_HDZ_PIN=1` keeps HDZero's front-end thread on the fastest core always, `0` never (by default: when one core is
+faster than all the others; at once).
+
 `KP_DC=0` (at once) leaves the adapter's DC filter as it is, whatever the Signal tab's Blind spot repair says
 (`native/radio/blind_spot_repair.h`; the undoing itself: `native/dsp/dc_restore.h`). The
 chip takes a running mean off its samples, 5 to 6 us long; a carrier that comes near the stream's centre loses to
@@ -345,7 +406,19 @@ KP_SIM_FILE=../vtx-spike/rec/r4.cs16 build/desktop/kp_sim --scan   # scan -> wat
 build/desktop/kp_gen rec/f2 --mhz 5760 --centre 5770 --cnr 35 --label F2   # F2, halfway between the 5750 and 5770 retunes
 KP_SIM_FILE=rec/f2.cs16 build/desktop/kp_sim --scan   # right after 5770, a retune at 5760 for it ("scan: 5770.0 MHz step: extra step at 5760...")
 build/desktop/kp_live --scan --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
+build/desktop/kp_gen rec/hdz --hdz --mhz 5769 --seconds 1   # a synthetic HDZero VTX on R4 (test card, 30 dB): rec/hdz.cs16, centred on 5770
+KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz   # HDZero: "hdz" in the status (locked, carrier, EVM, fps, each thread's load)
+KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -i -
+KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --scan   # the analog bands, then "scan: HDZero R4 5769 MHz ... -> HDZERO", and it watches R4 as HDZero
+KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --diversity   # both antennas, combined in the decoder (--best: the better one)
+build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM
+build/desktop/kp_live --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -framerate 60 -fflags nobuffer -i -
 ```
+
+`kp_sim` streams at well under real time on a slow PC (a stream test there shows how much: its banks against the
+expected), and HDZero's frame rate in it falls with it. It shifts the recording across the band without filtering,
+so the 40 MS/s recording's edges wrap: a scan sees copies of a wide signal further up the band, and tries HDZero there
+too (it does not lock).
 
 Measured on the spike's recordings (R4 NTSC VTX on the bench): 96.5 % of lines locked, no lock losses
 over 10 s; the picture holds to about 5 dB CNR (it gets snowy, it doesn't drop).

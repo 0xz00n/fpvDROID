@@ -18,7 +18,7 @@ data class Marker(val name: String, val mhz: Double, val wide: Boolean = false, 
  */
 data class Spot(val mhz: Double, val marker: Marker?, val channel: Channel?, val kind: SignalKind? = null) {
     val name: String get() = (marker?.name ?: channel?.name ?: "${mhz.roundToInt()}").let { if (kind != null) "${kind.label} $it" else it }
-    /** On a digital system's channel, or a signal the radio judged digital: only analog video can be watched. */
+    /** On a digital system's channel, or a signal the radio judged digital: not watched as analog (HDZero's: SpectrumPage). */
     val digital: Boolean get() = kind != null || (marker != null && channel == null)
 }
 
@@ -53,8 +53,8 @@ data class Plan(val title: String, val markers: List<Marker>, val analog: Boolea
 
 /**
  * What the Spectrum tab can mark: the analog bands, and the channel plans of the digital systems flown beside them
- * (centre frequencies as their makers publish them, FCC). fpvDROID shows analog video only: these just say whose
- * channel a signal is on.
+ * (centre frequencies as their makers publish them, FCC). Of the digital ones fpvDROID shows HDZero (picked on its
+ * plan, it is watched as HDZero); the others just say whose channel a signal is on.
  */
 object Plans {
     /**

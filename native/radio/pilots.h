@@ -6,13 +6,25 @@
 
 namespace kp {
 
+// What a watch decodes: analog FM video, or HDZero (kepyur's decoder, dsp/hdz).
+enum class Kind { Analog, Hdz };
+inline const char *kind_name(Kind k) { return k == Kind::Hdz ? "hdzero" : "analog"; }
+
 struct Pilot {
-  double mhz = 0;        // measured carrier
+  double mhz = 0;        // analog: measured carrier; HDZero: its channel
+  Kind kind = Kind::Analog;
   std::string name;      // nearest standard channel ("R4"), "" if none
-  std::string std_name;  // NTSC / PAL
-  float snr_db = 0;
-  float lock = 0;
+  std::string std_name;  // NTSC / PAL; HDZero: "HDZero"
+  float snr_db = 0;      // analog: its hump over the floor; HDZero: its band over the floor (the scan's spectrum)
+  float lock = 0;        // analog: the sync check's locked fraction
+  float evm_db = 0;      // HDZero: the decoder's constellation error at the scan's lock test (more negative: cleaner)
   int64_t seen_ms = 0;   // steady-clock ms of its last sighting (the status's age_s)
+};
+
+// A pilot to watch: where, and as what.
+struct WatchPick {
+  double mhz = 0;  // 0: nothing
+  Kind kind = Kind::Analog;
 };
 
 // A pilot taken as the copy of another (Pilots::add), for the log.
@@ -22,13 +34,15 @@ struct PilotCopy {
 
 // The pilots of the scan under way, or of the last one (list(): strongest first). Every frequency here is in MHz.
 //
-// add() takes each step's pilots. One within kSameMhz of a listed pilot is that pilot seen again (the steps overlap):
+// add() takes each step's pilots. One within kSameMhz of a listed pilot of its kind is that pilot seen again (the steps
+// overlap):
 // it takes the listed one's place unless it is more than kWeakerDb weaker. Then a pilot within kCopyMhz of one at least
 // kCopyDb stronger is taken as that one's copy (a strong analog VTX shows one beside itself: README) and leaves the
 // list. They are weighed strongest first, each against the pilots kept before it that are not copies, so a copy hides
 // nothing, and one seen before its VTX is listed until the VTX is seen. The pilot within kSameMhz of keep_mhz (the
 // channel the user is on, or chose; 0: none) is never taken as a copy: whether it is one cannot be told for sure, and
-// a scan does not move the user to another VTX. Kept so beside its VTX, it hides nothing either.
+// a scan does not move the user to another VTX. Kept so beside its VTX, it hides nothing either. Copies are an analog
+// VTX's: an HDZero pilot is never taken as one, nor makes one of an analog pilot beside it.
 //
 // Not thread-safe: the Radio keeps it under its lock.
 class Pilots {
@@ -46,10 +60,11 @@ public:
   void begin_scan() { _list.clear(); }
   // A step's pilots into the list (merge), then the copies out of it (drop_copies). Returns those copies.
   std::vector<PilotCopy> add(const std::vector<Pilot> &found, double keep_mhz);
-  // What to watch once the scan has ended: the listed pilot within kSameMhz of resume_mhz (the channel watched before,
-  // or asked for; 0: none), the last in the list if several are; else the strongest listed; else resume_mhz all the
-  // same. 0: nothing to watch.
-  double watch_after_scan(double resume_mhz) const;
+  // What to watch once the scan has ended: the listed pilot of resume_kind within kSameMhz of resume_mhz (the channel
+  // watched before, or asked for; 0: none), else one of the other kind there (the VTX on that channel was changed),
+  // the last in the list if several are; else the strongest listed; else resume_mhz as resume_kind all the same.
+  // mhz 0: nothing to watch.
+  WatchPick watch_after_scan(double resume_mhz, Kind resume_kind = Kind::Analog) const;
   const std::vector<Pilot> &list() const { return _list; }
 
 private:
