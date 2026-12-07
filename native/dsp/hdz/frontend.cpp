@@ -694,7 +694,8 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
   }
 
   // frames: ofdm.frame_starts (a run of 13 QPSK-like symbols, the frame starts 3 before it), then the picture
-  // symbols' cells, thumb.picture_symbols / stream_bits
+  // symbols' cells, thumb.picture_symbols / stream_bits, on into the next frame's picture symbols before its header
+  // (mode.h TAIL_END)
   // A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come
   // m.frame symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle
   // the current frame can still have (a bit each; the long gap follows the last place): every header seen strikes
@@ -747,11 +748,14 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
       }
     }
     const uint16_t *at = LAY.cell[ph];
-    const size_t n = std::min<size_t>(LAY.n_cell[ph], m.stream - n_cells_);
+    const size_t n = std::min<size_t>(LAY.n_cell[ph], m.stream() - n_cells_);
     for (size_t i = 0; i < n; i++) cells_[n_cells_ + i] = c[at[i]];
     n_cells_ += n;
   }
-  if (s != frame_start_ + m.frame - 1) return false;
+  // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
+  // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
+  // long it is the next header's, which carries no cells), the rest of its stream zero.
+  if (n_cells_ < m.stream() && s != frame_start_ + m.frame + TAIL_END + 1) return false;
   in_frame_ = false;
   if (frame_sched_ && 2 * frame_bad_ > frame_syms_) {  // started without a header and mostly noise (an input too strong
     dropped_++;                                         // gives whole frames of it): the last picture stays instead

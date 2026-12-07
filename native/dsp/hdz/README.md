@@ -1,8 +1,16 @@
 > fpvDROID: this directory is kepyur's `native/dsp/hdz/` (github.com/gilankpam/kepyur, GPL-2.0, at commit 8eeb161),
-> with one change: besides 720p60 it decodes the VTX's 540p90 crop (`mode.h`: the frames' headers say the VTX's
+> with three changes. Besides 720p60 it decodes the VTX's 540p90 crop (`mode.h`: the frames' headers say the VTX's
 > mode, and the frame schedule, the picture's start and size go by it; `FrontEnd::FrameFn`, `decode_frame` and
-> `Decoder::FrameFn` take or give the mode). 720p60 decodes exactly as before. Its notes below are kepyur's, of
-> 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
+> `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
+> frame's symbols before its header (720p60 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
+> stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
+> units grey; each frame comes 3 symbols (0.12 ms) later. And where the goggles' DVR cannot tell how their picture is
+> made (its HEVC keeps nothing that fine), the block decoder takes what looks best on the app's recordings
+> (`blocks.cpp`): the luma's zigzag coefficients 8 to 31 on 0.7 of kepyur's step (2867 for 4096: kepyur's leaves a
+> woven ripple over the picture, half the step is too smooth), and the colour evaluated at each pixel's place across
+> its 16 pixels instead of every value twice. So the pictures differ from kepyur's (its checks against thumb.py's
+> pictures would not hold); the picture streams are the same but for the last units. Its notes below are kepyur's,
+> of 720p60; `hdz_replay` is `native/tools/hdz_replay.cpp` here. In fpvDROID the radio around the decoder is
 > `native/radio/hdz_watch.cpp`, the synthetic transmitter that the tests and `kp_gen --hdz` use is
 > `native/tools/hdz_tx.h`, and the checks on kepyur-hd's recordings (`tests/check_*.py`) are not here: those
 > recordings are not public.

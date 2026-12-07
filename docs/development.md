@@ -173,8 +173,22 @@ symbol timing and carrier tracking, an equalizer, 16QAM decisions, then a block 
 pixels). Around it, `native/radio/hdz_watch.cpp` is kepyur's radio half as a part of this radio (`HdzWatch`: one
 watch's decoder, made with the watch's first block of samples and gone with the watch):
 
-- **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's one change to the decoder): kepyur's decodes 720p60 (960 × 720); this
-  one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
+- **The whole picture** (fpvDROID's change to the decoder, with the modes below): a frame's stream goes on past its
+  own symbols, into the next frame's before its header (720p60 symbol 2, between the header's 0-1 and 3-18; 540p90
+  crop 0 to 2: `TAIL_END` in `mode.h`). kepyur's stopped at the last whole unit of the frame's own symbols and left
+  the last row's last 10 units grey (540p90 crop: 27 of its 45); the front end now keeps a frame open until its
+  stream is whole, 3 symbols (0.12 ms) past its end. Measured on the app's recordings of a real VTX: those symbols'
+  units parse, line up with where the frame before left off, and join its picture above them. The synthetic
+  transmitter sends frames the same way.
+- **The look** (`native/dsp/hdz/blocks.cpp`): where the goggles' DVR cannot tell how their picture is made (its HEVC,
+  at QP 34-39, keeps nothing that fine: pictures put on kepyur's steps lose them all through an HEVC at that QP), the
+  block decoder does what looks best on the app's recordings: the luma's zigzag coefficients 8 to 31 on 0.7 of
+  kepyur's step (2867 for 4096; kepyur's leaves a woven ripple over ground, leaves and sky, 0.7 calms it and keeps
+  the texture, half the step was too smooth), and the colour, 8 samples a row for 16 pixels, evaluated at each
+  pixel's place instead of every value twice. Neither costs anything. Not done: a deblocking filter (on the
+  recordings it changed nearly nothing).
+- **Modes** (`native/dsp/hdz/mode.h`, fpvDROID's other change to the decoder): kepyur's decodes 720p60 (960 × 720);
+  this one the VTX's 540p90 crop too (720 × 536 at 90 fps), as measured on recordings of a VTX set to it: frames 284
   symbols apart instead of 426, 39 more of the header's symbols after it, the picture 45 units wide in 67 rows. Each
   frame's header says its mode: how many of its symbols 19 to 26 are of the header's kind (a real 720p60 VTX's header
   goes on for 3 symbols after the 13, to symbol 18, and its picture begins at 19, overloaded or not; a 540p90 header

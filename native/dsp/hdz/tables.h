@@ -11,7 +11,7 @@ struct VU { uint8_t v, u; }; // zigzag index -> (row, column) frequency
 
 extern const std::array<Lw, 64> LUMA_TAB;
 extern const std::array<Ab, 16> CFIELD;
-extern const std::array<int32_t, 32> STEPS;
+extern const std::array<int32_t, 32> STEPS;  // (8 to 31: kepyur's. This decoder has its own: blocks.cpp HIGH_STEP)
 extern const std::array<VU, 64> ZIGZAG;
 
 // OFDM (spike/ofdm.py): FFT bin j of a symbol after fftshift carries carrier K = j - 513 (j = K + 513).

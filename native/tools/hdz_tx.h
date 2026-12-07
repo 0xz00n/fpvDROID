@@ -11,9 +11,12 @@
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
 //   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
 //   to symbol 18) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data carriers from the
-//   highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. In 540p90 crop one
-//   symbol in 62 is of the header's kind and carries no cells, as the real VTX's were seen to (mode.h); so a frame
-//   with four of them is 25 cells short of the whole picture, which is how the decoder gets it.
+//   highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. Some symbols in the
+//   picture are of the header's kind and carry no cells, as the real VTX's were seen to (mode.h): in 540p90 crop one
+//   in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long frame's last. So a frame's
+//   picture symbols come short of its picture, and the rest of its cells go in the next frame's symbols before its
+//   header, as the VTX sends them: 720p60 symbol 2 (its symbols 0 and 1 are of the header's kind), 540p90 crop
+//   symbols 0 to 2 (mode.h TAIL_END); their carriers past those cells random 16QAM. (carries_cells, below.)
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
@@ -108,16 +111,14 @@ inline void chroma_bits(float c, uint8_t bits[36]) {
 }
 }  // namespace detail
 
-// The picture as its frame's stream of cells (m.stream, 4 bits each), as the decoder's block parse reads them:
+// The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
 // units of 62 cells, two luma blocks of 22 then the colour's two halves of 9 (blocks.h unit_bits).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
-  cells.assign(m.stream, 0);
+  cells.assign(m.stream(), 0);
   uint8_t lb[88], cb[36];
   for (int r = 0; r < m.rows; r++)
     for (int u = 0; u < m.units; u++) {
-      const size_t at = (size_t(r) * m.units + u) * hdz::UNIT;
-      if (at + hdz::UNIT > m.stream) return;  // the last row's last units are not sent
-      uint8_t *unit = &cells[at];
+      uint8_t *unit = &cells[(size_t(r) * m.units + u) * hdz::UNIT];
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
         for (int c = 0; c < 22; c++)
@@ -171,6 +172,27 @@ inline cf qam(unsigned bits) {
   const float re = (bits & 4 ? 0.894f : 0.447f) * (bits & 1 ? 1.f : -1.f);
   const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
   return {re, im};
+}
+
+// ---- the frame ----
+
+// The frames as a real VTX sends them (the top of this file; dsp/hdz/mode.h has what was measured). The decoder is
+// told less (a mode's frame length and where its picture may begin): it takes cells from whatever symbols have
+// picture points.
+
+// Symbols in frame number `frame`: every long_every-th is one longer.
+inline int frame_length(const hdz::Mode &m, int frame) { return m.frame + (frame % m.long_every == m.long_every - 1); }
+
+// A frame's first symbol of its own picture: the header and the symbols of its kind after it end here.
+inline int header_end(const hdz::Mode &m) { return &m == &hdz::k540p90crop ? m.picture_from : 19; }
+
+// Whether a frame's symbol fsym carries cells of the picture stream; the others are of the header's kind. sym: the
+// symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
+inline bool carries_cells(const hdz::Mode &m, int fsym, uint64_t sym) {
+  const bool crop90 = &m == &hdz::k540p90crop;
+  if (fsym <= hdz::TAIL_END) return crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
+  if (fsym < header_end(m) || fsym >= m.frame) return false;          // the header; a long frame's last symbol
+  return crop90 ? sym % 62 != 0 : fsym != 23;                         // the picture, less its odd symbols
 }
 
 // ---- the transmitter ----
@@ -290,8 +312,11 @@ private:
   void add_symbol() {
     const Layout &L = layout();
     const hdz::Mode &m = *_o.mode;
-    const int frame_len = m.frame + (_frame % m.long_every == m.long_every - 1);
-    if (_fsym == 0) encode(_o.picture(_frame), m, _cells), _ncell = 0;
+    // One stream of cells, a picture after the other. A picture's begins with its frame's own picture symbols, so
+    // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
+    // frame's first symbols.
+    if (_fsym == header_end(m)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
+    const bool cells = carries_cells(m, _fsym, _sym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
@@ -303,22 +328,17 @@ private:
       scattered[L.comb[n]] = true;
     }
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
-    // header-like (QPSK on the corners): the header and the symbols of its kind after it, as real VTXs send them
-    // (720p60: 3, to symbol 18; 540p90 crop: 39, to 54), and the 540p90 crop's odd symbol in 62
-    const bool crop90 = &m == &hdz::k540p90crop;
-    const int header_end = crop90 ? m.picture_from : 19;
-    const bool in_picture = _fsym >= header_end && _fsym < m.frame, odd = crop90 && in_picture && _sym % 62 == 0;
-    const bool header = (_fsym >= 3 && _fsym < header_end) || odd, picture = in_picture && !odd;
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
-      // the header: QPSK on the 16QAM's corners, which the decoder tells from the picture's points by their size
-      if (header && L.data[j]) v[j] = qam(bits16(_rng) | 12);
+      // a symbol of the header's kind: QPSK on the 16QAM's corners, which the decoder tells from the picture's points
+      // by their size
+      if (!cells && L.data[j]) v[j] = qam(bits16(_rng) | 12);
       else v[j] = qam(bits16(_rng));
     }
-    if (picture)
+    if (cells)
       for (int i = 0; i < L.n_cell[ph]; i++) {
         const int j = L.cell[ph][i];
-        const unsigned c = _ncell < _cells.size() ? _cells[_ncell++] : bits16(_rng);
+        const unsigned c = _ncell < _cells.size() ? _cells[_ncell++] : bits16(_rng);  // past the stream's end: any
         v[j] = qam(c ^ L.gx[ph][j]);
       }
     // the symbol in time: carrier K at FFT index K (an inverse FFT by the forward one, conjugated)
@@ -333,7 +353,7 @@ private:
     _in.resize(at + T);
     for (int i = 0; i < T; i++) _in[at + i] = std::conj(x[(i + N - CP) % N]) * g;
     _sym++;
-    if (++_fsym == frame_len) _fsym = 0, _frame++;
+    if (++_fsym == frame_length(m, _frame)) _fsym = 0, _frame++;
   }
 
   Options _o;
@@ -349,6 +369,8 @@ private:
   std::complex<double> _osc{1, 0};  // the mixer at sample _k
   uint64_t _sym = 0;     // symbols made
   int _frame = 0, _fsym = 0;  // the frame under way, and its symbols made
+  // The picture stream being sent and how much of it is: a frame's, from its first picture symbol to the next
+  // frame's first symbols
   std::vector<uint8_t> _cells;
   size_t _ncell = 0;
 };
