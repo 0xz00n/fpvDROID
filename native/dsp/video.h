@@ -37,6 +37,7 @@ struct Frame {
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
+  bool hdzero = false;  // the two decoders share a sink; only analog pictures go to the Android DVR
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;

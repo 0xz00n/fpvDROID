@@ -1,6 +1,7 @@
 package com.fpvdroid.app
 
 import android.view.Surface
+import android.content.Context
 
 /**
  * What the app asks of its native side: the radio and the screen. In the app this is [Native]; a test, which
@@ -68,6 +69,8 @@ interface Engine {
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
      */
     fun latency(): String = "{}"
+    /** The renderer advances this on each transition between a picture (odd) and the colour bars (even). */
+    fun pictureGeneration(): Long
     /**
      * The display's refresh rate, each time it changes: [latency] takes it where the display's own timing is out of
      * date (front-buffer drawing).
@@ -86,6 +89,10 @@ interface Engine {
     fun setCardLabel(label: String)
     /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json. */
     fun record(seconds: Double, prefix: String)
+    /** Start an analog MP4; the returned action closes input immediately, and [done] reports the file on the UI thread. */
+    fun startDvr(context: Context, pal: Boolean, wide: Boolean, resolution: DvrResolution, bitrate: DvrBitrate,
+                 done: (String) -> Unit): () -> Unit
+    fun dvrFormats(): Map<DvrFormat, List<DvrEncoder>>
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
@@ -150,6 +157,7 @@ object Native : Engine {
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)
     external override fun latency(): String
+    external override fun pictureGeneration(): Long
     external override fun setDisplayRefresh(hz: Float)
     override fun setView(view: ViewOpts) {
         val g = view.goggles
@@ -162,6 +170,10 @@ object Native : Engine {
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
     external override fun record(seconds: Double, prefix: String)
+    override fun startDvr(context: Context, pal: Boolean, wide: Boolean, resolution: DvrResolution, bitrate: DvrBitrate,
+                          done: (String) -> Unit) =
+        AnalogDvr(context.applicationContext, pal, wide, resolution, bitrate).start(done)
+    override fun dvrFormats() = DvrEncoders.byFormat
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun redraw()

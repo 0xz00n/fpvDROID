@@ -23,6 +23,25 @@ import kotlin.math.abs
  * method is synchronized, except that a held [open] waits outside the lock.
  */
 class FakeEngine : Engine {
+    var clipDone: ((String) -> Unit)? = null
+    var clipStopped = false
+    var screenGeneration = 1L
+    override fun pictureGeneration() = screenGeneration
+    var clipResolution = DvrResolution.DEFAULT
+    var clipWide = false
+    var clipBitrate = 0
+    override fun dvrFormats() = DvrResolution.entries.flatMap { size ->
+        listOf(size.output(true, false), size.output(false, false), size.output(true, true), size.output(false, true))
+    }.associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000)) }
+    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, resolution: DvrResolution, bitrate: DvrBitrate,
+                          done: (String) -> Unit): () -> Unit {
+        clipResolution = resolution
+        clipWide = wide
+        clipBitrate = bitrate.target(resolution)
+        clipStopped = false
+        clipDone = done
+        return { clipStopped = true }
+    }
     data class Call(val name: String, val args: List<Any?>) {
         override fun toString() = "$name(${args.joinToString()})"
     }

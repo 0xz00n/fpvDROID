@@ -386,7 +386,7 @@ void HdzWatch::decode_loop() {
         }
         _set.osd.draw(osd, rgbx.data(), m.w, m.h);
       }
-      Frame out{rgbx.data(), m.w, m.h, 0, m.h, {}};
+      Frame out{rgbx.data(), m.w, m.h, 0, m.h, {}, true};
       const double picture_s = m.picture_symbols() * kSymS;
       if (f.t_sampled > 0) out.times = {f.t_sampled - kLastLineAgoS - picture_s, f.t_sampled - kLastLineAgoS};
       _frames(out);

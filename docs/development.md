@@ -166,6 +166,44 @@ opened and tuned again when the app returns.
 Dragging the Size slider or a goggles slider makes the menu step aside and shows the picture sharp, so the
 change can be judged as it is made.
 
+## Android analog DVR
+
+**Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC or PAL has locked.
+The Recording tab stores Auto-record and Auto-stop independently, both off by default. The UI's status
+poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
+when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
+Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
+The DVR input worker converts decoded frames to square pixels on its own EGL context. Default uses a
+bilinear framebuffer blit. The three HD sizes use the live renderer's Catmull-Rom shader in one full-frame
+draw to the encoder surface. The actual clip resolution selects the filter after codec fallback. Codec discovery checks
+hardware AVC surface input at the selected aspect and 50 or 60 fps. Each compatible encoder retains its
+own supported bitrate range. The Recording tab and clip setup check each candidate resolution at its own
+target bitrate. Balanced uses the existing 6 Mb/s target for the default SD sizes. Its HD targets follow
+the 50/60 fps SDR upload reference in [YouTube's encoding guidance](https://support.google.com/youtube/answer/1722171).
+Low budgets two thirds of Balanced's storage, and Best budgets 50% more for motion and noise.
+These ratios are DVR policy choices. Custom preserves a fixed target in integer bits/s. The recorder captures
+the policy at clip start and resolves the rate for the actual output size. Before analog lock, the menu
+offers sizes supported for both standards. A saved size unavailable on a new feed falls back to the first
+supported size for that clip, preferring Default. The clip follows the camera's field cadence (about
+59.94 or 50 pictures/s) and the aspect selected at start. A scan, sweep,
+channel change, standard change, disconnect or leaving the app finishes it. During a temporary loss of sync,
+the next decoded picture keeps its capture time, so the last picture can stay up across the gap on playback.
+The clip appears in Movies/fpvDROID after the muxer finishes. The debug IQ recording for `kp_replay` is separate.
+
+The JNI radio sink gives each accepted strip to the screen first. `native/render/dvr_queue.h` copies the
+new rows into preallocated slots. The input worker owns each completed slot until it submits it to a private
+EGL encoder surface. A full pool skips a DVR picture; the save message and log count those losses separately
+from the Signal tab's radio drops. `AnalogDvr.kt` drains a hardware AVC encoder into the pending MediaStore file.
+
+To check HD scaling offscreen, run `kp_render dvr.ppm --dvr --size 720x484 --view 1440x1080`.
+Run `kp_render preview.ppm --fit stretch --size 720x484 --view 1440x1080` for the same test picture in
+the live renderer. Both images should match pixel for pixel. Use `--size 720x576` for a PAL input.
+
+For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
+the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
+README's flashing-LED measurement after the phone warms up. The desktop screen tests exercise a stalled reader,
+partial fields and source changes; the JVM menu test covers stopping admission when a scan begins.
+
 ## HDZero
 
 The decoder is kepyur's (`native/dsp/hdz/`; its own notes, with kepyur's measurements on a real VTX, a phone and a

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Display
 import android.view.Gravity
 import android.view.MotionEvent
@@ -47,13 +48,23 @@ internal fun Context.dataDir(): File = getExternalFilesDir(null) ?: filesDir
 class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private val ui = Handler(Looper.getMainLooper())
     private val engine = Engine.get()
+    private var finishClip: (() -> Unit)? = null
+    private var savingClip = false
+    private var recordStd = ""
+    private var pictureGeneration = 0L
+    private var clipGeneration = 0L
+    private var lockSince = 0L
+    // One automatic attempt per uninterrupted feed, including encoder failures and clips stopped by hand.
+    // A channel switch explicitly re-arms it even when the new picture replaces the old between screen draws.
+    private var attemptedGeneration = -1L
+    private var attemptedStandard = ""
     private lateinit var settings: Settings
     private lateinit var link: UsbLink
 
     private lateinit var root: FrameLayout
     private lateinit var video: SurfaceView
     private lateinit var menu: MenuView
-    private lateinit var hint: MenuHint
+    private lateinit var hint: PictureButton
     /**
      * The menu opened itself, because there was no picture to show and a reason to give (the adapter gone, a
      * radio being started again): it closes itself when the picture is back, unless it has been touched since.
@@ -120,6 +131,14 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
+        // Device codec discovery may call into vendor services. Keep it off the UI and receiver threads.
+        Thread({
+            val formats = try { engine.dvrFormats() } catch (e: RuntimeException) {
+                engine.log("DVR: encoder discovery failed ($e)")
+                emptyMap()
+            }
+            ui.post { if (!isDestroyed) menu.setDvrFormats(formats) }
+        }, "DVR formats").start()
         matchDisplayTo(displayStd)   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
         handleIntent(intent)
@@ -221,6 +240,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onStop() {
+        stopDvr()
         foreground = false
         ui.removeCallbacks(poll)
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayWatch)
@@ -243,6 +263,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDestroy() {
+        stopDvr()
         ui.removeCallbacksAndMessages(null)
         link.stop()
         super.onDestroy()
@@ -337,6 +358,12 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
         val hz = channelHz()
         if (hz <= 0) return
+        if (fresh || settings.hdzero) {
+            stopDvr()
+            attemptedGeneration = -1L
+            lockSince = 0L
+        }
+        recordStd = ""
         noVideoFound = false
         scanOnReturn = false   // a channel has been chosen since: no scan is owed any more
         engine.watch(hz, fresh, settings.hdzero)
@@ -354,6 +381,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun startSweep() {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
         val (lo, hi) = Plans.of(settings).span
+        stopDvr()
         engine.sweep(lo * 1e6, hi * 1e6)
         mode = Mode.SWEEP
     }
@@ -403,6 +431,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onScan() {
         if (link.state != UsbLink.State.RUNNING || testRunning) return
+        stopDvr()
         scanOnReturn = false
         noVideoFound = false
         scanStartedAt = android.os.SystemClock.elapsedRealtime()
@@ -415,6 +444,64 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onView() {
         applyView()
         applyBrightness()
+    }
+
+    override fun onRecord() {
+        if (finishClip != null) {
+            // The operator may have kept one clip running across several outages with Auto-stop off.
+            // Suppress a restart on the feed they actually stopped, even if the clip began on an earlier one.
+            attemptedGeneration = engine.pictureGeneration()
+            if (recordStd.isNotEmpty()) attemptedStandard = recordStd
+            stopDvr()
+        } else if (foreground && mode == Mode.WATCH && recordStd.isNotEmpty() && !settings.hdzero) {
+            val generation = engine.pictureGeneration()
+            if (generation == pictureGeneration) startDvr()
+        }
+        refresh()
+    }
+
+    private fun startDvr() {
+        attemptedGeneration = pictureGeneration
+        attemptedStandard = recordStd
+        clipGeneration = pictureGeneration
+        try {
+            finishClip = engine.startDvr(this, recordStd == "PAL", settings.wide, settings.dvrResolution, settings.recordingBitrate) { result ->
+                finishClip = null
+                savingClip = false
+                engine.log(result)
+                if (foreground && !isDestroyed) {
+                    android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
+                    refresh()
+                }
+            }
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(this, e.message ?: "Cannot start DVR", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Called by the existing UI status poll. Decoder lock identifies a recordable standard. The renderer
+     * identifies a loss of picture, including a fade followed by reacquisition between successive polls. */
+    private fun updateRecording(standard: String) {
+        val watching = foreground && mode == Mode.WATCH && !settings.hdzero
+        val generation = if (watching) engine.pictureGeneration() else 0L
+        val eligible = if (generation % 2 == 1L) standard else ""
+        val now = SystemClock.elapsedRealtime()
+        if (generation != pictureGeneration || eligible != recordStd || !settings.autoRecord) lockSince = 0L
+        pictureGeneration = generation
+        recordStd = eligible
+        if (watching && finishClip != null && settings.autoStop && generation != clipGeneration) stopDvr()
+        if (!settings.autoRecord || eligible.isEmpty()) return
+        if (lockSince == 0L) lockSince = now
+        if (finishClip == null && (attemptedGeneration != generation || attemptedStandard != eligible) &&
+            now - lockSince >= 1000L) startDvr()
+    }
+
+    /** Stop accepting strips before a mode change. The button shows Saving until MP4 finalization finishes. */
+    private fun stopDvr() {
+        val finish = finishClip ?: return
+        if (savingClip) return
+        savingClip = true
+        finish()
     }
 
     override fun onPicture() = applyPicture()
@@ -443,6 +530,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onLinkChanged() {
         val running = link.state == UsbLink.State.RUNNING
         if (!running) {
+            stopDvr()
             mode = null
             testRunning = false
             // the picture has just gone, with nothing on screen to say why: the menu does (and steps aside
@@ -481,6 +569,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     // ---------------------------------------------------------------------------------------- USB stream test
     private fun startTest() {
+        stopDvr()
         testRequested = false
         testPlan.clear(); testResults.clear()
         if (soak) {
@@ -519,7 +608,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun refresh() {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
-        val st = if (running) radioState() else linkState()
+        val base = if (running) radioState() else linkState()
+        updateRecording(base.recordStd)
+        val st = base.copy(recordStd = recordStd, recording = finishClip != null, saving = savingClip)
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
     }
@@ -618,7 +709,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         val base = MenuState(radioReady = !testRunning, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
-            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP)
+            locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
+            recordStd = if (mode == Mode.WATCH && locked && !st.hdzero && (v?.std == "PAL" || v?.std == "NTSC"))
+                v.std else "")
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = "Scanning", detail = "Looking for video on every channel.")
             Mode.SWEEP -> base.copy(tone = Tone.BUSY, headline = "Spectrum", detail = "Picture paused while sweeping.")
@@ -796,7 +889,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         })
         root.addView(video, FrameLayout.LayoutParams(-1, -1))
 
-        hint = MenuHint(this).apply {
+        hint = PictureButton(this, "MENU").apply {
             alpha = 0f
             visibility = View.GONE
             setOnClickListener { openMenu() }

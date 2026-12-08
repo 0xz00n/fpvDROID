@@ -223,7 +223,7 @@ void VideoRenderer::ensure_card(float aspect, const std::string &label) {
   _card_h = h;
 }
 
-// One texture into the window set up by draw() (rect, scissor, clip and radius already given).
+// One texture into the destination rectangle and clip set by the caller.
 void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float alpha, bool bicubic) {
   glBindTexture(GL_TEXTURE_2D, tex);
   glUniform2f(_u_size, static_cast<float>(tex_w), static_cast<float>(tex_h));
@@ -231,6 +231,23 @@ void VideoRenderer::quad(unsigned tex, int tex_w, int tex_h, float gain, float a
   glUniform1f(_u_alpha, alpha);
   glUniform1i(_u_bicubic, bicubic ? 1 : 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void VideoRenderer::draw_upscaled(unsigned target, int width, int height) {
+  forget_drawn();
+  glBindFramebuffer(GL_FRAMEBUFFER, target);
+  glViewport(0, 0, width, height);
+  glDisable(GL_DEPTH_TEST);
+  glDisable(GL_SCISSOR_TEST);
+  glDisable(GL_BLEND);
+  glUseProgram(_prog);
+  glActiveTexture(GL_TEXTURE0);
+  glBindVertexArray(_vao);
+  // The decoder uploads row zero first. Place that texture row at the top of the recording.
+  // An opaque quad covers every output pixel in one pass, including the corners.
+  glUniform4f(_u_rect, -1.f, 1.f, 1.f, -1.f);
+  glUniform1f(_u_radius, 0.f);
+  quad(_tex, _tex_w, _tex_h, 1.f, 1.f, true);
 }
 
 void VideoRenderer::draw(unsigned target, int view_w, int view_h, const ViewOpts &o, const Scene &s) {

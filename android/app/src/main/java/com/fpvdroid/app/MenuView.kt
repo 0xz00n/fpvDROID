@@ -2,18 +2,21 @@ package com.fpvdroid.app
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
+import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -27,7 +30,7 @@ enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
 /** The menu's tabs, in the rail's order. */
 enum class Tab(val title: String) {
-    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal")
+    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), RECORDING("Recording")
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -58,6 +61,10 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
+    /** A locked analog standard enables Record. Once started, Stop stays available through a loss of sync. */
+    val recordStd: String = "",
+    val recording: Boolean = false,
+    val saving: Boolean = false,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -70,7 +77,7 @@ data class MenuState(
 }
 
 /**
- * The menu: everything the app has to offer, over a black screen. A rail on the left (the five tabs, and at its
+ * The menu: everything the app has to offer, over a black screen. A rail on the left (the tabs, and at its
  * foot the picture, small, with the status dot and headline over its top left: tapping it closes the menu), the
  * chosen tab's settings on the right, and a line of the status's words along the top, the whole width. It changes
  * [Settings] itself and tells the [Listener] which kind of thing changed; it knows nothing of the radio. The
@@ -85,6 +92,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         /** A channel was picked ([Settings.channelMhz] and [Settings.band] are already set). */
         fun onTune()
         fun onScan()
+        fun onRecord()
         /** A view setting changed (aspect, scaling, size, screen brightness, goggles). */
         fun onView()
         /** A picture switch changed. */
@@ -161,11 +169,22 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val tiles = List(8) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
+    private val recordButton = PictureButton(ctx, "Record").apply { setOnClickListener { on.onRecord() } }
+    private val recordingDot = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Skin.ERROR)  // a bright red indicator stays visible on the translucent dark surface
+        setBounds(0, 0, dpi(10f), dpi(10f))
+    }
     private val scanText = label(ctx, "", 12.5f, Skin.TEXT_2)
     private val foundRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
+    private lateinit var resolutionBox: FrameLayout
+    private var dvrFormats: Map<DvrFormat, List<DvrEncoder>>? = null
+    private lateinit var bitrateButton: PillButton
+    private var resolutionStandard: String? = null
+    private var resolutionWide = false
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -209,6 +228,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
+            Tab.RECORDING -> buildRecordingPage()
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -219,11 +239,20 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         body.addView(card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dpi(12f) })
         group.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         addView(group, LayoutParams(-1, -1, Gravity.CENTER))
+        // Above the menu's closed status line so the control receives its own taps on the maximized picture.
+        addView(recordButton, LayoutParams(-2, dpi(48f), Gravity.TOP or Gravity.RIGHT).apply {
+            topMargin = dpi(8f)
+            rightMargin = dpi(8f)
+        })
         setOnApplyWindowInsetsListener { _, insets ->
             // keep clear of a camera cutout at either end (the picture runs under it, the menu does not)
             val cut = insets.displayCutout
             val left = cut?.safeInsetLeft ?: 0
             val right = cut?.safeInsetRight ?: 0
+            val button = recordButton.layoutParams as LayoutParams
+            button.topMargin = (cut?.safeInsetTop ?: 0) + dpi(8f)
+            button.rightMargin = right + dpi(8f)
+            recordButton.layoutParams = button
             if (left != cutLeft || right != cutRight) {
                 cutLeft = left
                 cutRight = right
@@ -325,7 +354,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             rail.addView(t, LinearLayout.LayoutParams(-1, dpi(42f)).apply { topMargin = if (i == 0) 0 else dpi(2f) })
         }
         val above = ScrollView(context).apply {
-            isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(rail, ViewGroup.LayoutParams(-1, -2))
         }
@@ -372,6 +401,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
+        if (to == Tab.RECORDING) syncResolution()
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -542,6 +572,138 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         scan.addView(chips, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(12f) })
         p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(14f) })
         return p
+    }
+
+    private fun buildRecordingPage(): View = page().apply {
+        addView(SettingRow(context, "Auto-record", "Start after a second of locked analog video",
+            Toggle(context, s.autoRecord) { s.autoRecord = it }))
+        addView(divider(context))
+        addView(SettingRow(context, "Auto-stop", "Save the clip when the picture fades to colour bars",
+            Toggle(context, s.autoStop) { s.autoStop = it }))
+        addView(divider(context))
+        resolutionBox = FrameLayout(context)
+        addView(resolutionBox)
+        addView(divider(context))
+        bitrateButton = PillButton(context, s.dvrQuality.title).apply {
+            setOnClickListener { chooseQuality() }
+        }
+        addView(SettingRow(context, "Bitrate", "Target data rate for the next clip", bitrateButton))
+    }
+
+    private fun saveQuality(quality: DvrQuality, custom: Int = s.dvrBitrate) {
+        if (quality == DvrQuality.CUSTOM) s.dvrBitrate = custom
+        s.dvrQuality = quality
+        resolutionStandard = null
+        syncResolution()
+    }
+
+    private fun effectiveResolution(): DvrResolution {
+        val sizes = dvrFormats?.let { DvrResolution.supported(it, recordingPal(), s.wide, s.recordingBitrate) }.orEmpty()
+        return s.dvrResolution.takeIf { it in sizes } ?: sizes.firstOrNull() ?: s.dvrResolution
+    }
+
+    private fun chooseQuality() {
+        val size = effectiveResolution()
+        val formats = dvrFormats
+        val choices = DvrQuality.entries.filter { quality ->
+            quality == DvrQuality.CUSTOM || formats == null ||
+                size in DvrResolution.supported(formats, recordingPal(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+        }
+        val labels = choices.map { quality ->
+            if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
+                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target(size))} Mb/s"
+        }.toTypedArray()
+        AlertDialog.Builder(context).setTitle("Recording bitrate · ${size.title}")
+            .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
+                dialog.dismiss()
+                val quality = choices[index]
+                if (quality == DvrQuality.CUSTOM) editBitrate() else saveQuality(quality)
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun editBitrate() {
+        val input = EditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine()
+            setText(bitrateMbps(s.dvrBitrate))
+            selectAll()
+            contentDescription = "Bitrate in Mb/s"
+        }
+        val dialog = AlertDialog.Builder(context).setTitle("Recording bitrate (Mb/s)").setView(input)
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Use Balanced") { _, _ -> saveQuality(DvrQuality.BALANCED) }
+            .setPositiveButton("Save", null).show()
+        // The platform's default Save handler dismisses even on an invalid entry. Keep the editor open
+        // so the user can correct the number without losing it or changing the previous preference.
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val rate = parseBitrateMbps(input.text.toString())
+            val formats = dvrFormats
+            val pal = recordingPal()
+            when {
+                rate == null -> input.error = "Enter a positive bitrate in Mb/s"
+                formats == null -> input.error = "Checking the hardware encoder"
+                effectiveResolution() !in DvrResolution.supported(formats, pal, s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
+                    input.error = "Unsupported bitrate for the selected resolution and video standard"
+                else -> {
+                    saveQuality(DvrQuality.CUSTOM, rate)
+                    dialog.dismiss()
+                }
+            }
+        }
+    }
+
+    private fun recordingPal() = when (state.recordStd) { "PAL" -> true; "NTSC" -> false; else -> null }
+
+    fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
+        dvrFormats = formats
+        resolutionStandard = null
+        if (tab == Tab.RECORDING) syncResolution()
+    }
+
+    /** Rebuild the selector only when its options change. Frequent status updates must leave an active
+     * touch or accessibility focus alone. A selection applies to the next clip, including an auto-start. */
+    private fun syncResolution() {
+        val wide = s.wide
+        if (resolutionStandard == state.recordStd && resolutionWide == wide) return
+        resolutionStandard = state.recordStd
+        resolutionWide = wide
+        val pal = recordingPal()
+        val formats = dvrFormats
+        val sizes = formats?.let { DvrResolution.supported(it, pal, wide, s.recordingBitrate) }.orEmpty()
+        bitrateButton.text = s.dvrQuality.title
+        resolutionBox.removeAllViews()
+        val aspectHint = "Set 4:3 or 16:9 in View → Aspect ratio."
+        if (sizes.isEmpty()) {
+            val detail = when {
+                formats == null -> "Checking hardware encoder"
+                pal == null && formats.isNotEmpty() -> "Tune an analog channel to see available sizes"
+                else -> "No compatible hardware encoder for this format"
+            }
+            resolutionBox.addView(SettingRow(context, "Resolution", "$detail. $aspectHint", View(context)))
+            return
+        }
+        val selected = sizes.indexOf(s.dvrResolution).coerceAtLeast(0)
+        fun showRate(size: DvrResolution) {
+            bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target(size))} Mb/s"
+        }
+        showRate(sizes[selected])
+        fun detail(size: DvrResolution): String {
+            if (pal == null && size == DvrResolution.DEFAULT) {
+                val ntsc = size.output(false, wide)
+                val palSize = size.output(true, wide)
+                return "NTSC ${ntsc.width} × ${ntsc.height} · PAL ${palSize.width} × ${palSize.height}. $aspectHint"
+            }
+            val output = size.output(pal == true, wide)
+            return "Next clip: ${output.width} × ${output.height}. $aspectHint"
+        }
+        lateinit var row: SettingRow
+        val picker = Segmented(context, sizes.map { it.title }, selected) { i ->
+            s.dvrResolution = sizes[i]
+            showRate(sizes[i])
+            row.detailView.text = detail(sizes[i])
+        }
+        row = SettingRow(context, "Resolution", detail(sizes[selected]), picker)
+        resolutionBox.addView(row)
     }
 
     private fun bandIndex() = Channels.indexOf(s.band)
@@ -786,11 +948,24 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun render(new: MenuState) {
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         statusLine.render(state, isOpen)
+        recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
+        val caption = when {
+            state.saving -> "Saving…"
+            state.recording -> "Stop recording"
+            else -> "Record"
+        }
+        if (recordButton.text != caption) {
+            recordButton.text = caption
+            recordButton.compoundDrawablePadding = dpi(6f)
+            recordButton.setCompoundDrawablesRelative(if (state.recording && !state.saving) recordingDot else null, null, null, null)
+        }
+        if (recordButton.isEnabled == state.saving) recordButton.isEnabled = !state.saving
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 
     /** The rail (the dot and the headline over the preview) and the card's pages. */
     private fun renderBody(st: MenuState) {
+        if (tab == Tab.RECORDING) syncResolution()
         (dot.background as GradientDrawable).setColor(when (st.tone) {
             Tone.LIVE -> Skin.ACCENT
             Tone.BUSY -> Color.WHITE
