@@ -1,8 +1,8 @@
 > fpvDROID: this directory is kepyur's `native/dsp/hdz/` (github.com/gilankpam/kepyur, GPL-2.0, at commit 8eeb161),
-> with three changes. Besides 720p60 it decodes the VTX's 540p90 crop (`mode.h`: the frames' headers say the VTX's
-> mode, and the frame schedule, the picture's start and size go by it; `FrontEnd::FrameFn`, `decode_frame` and
-> `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
-> frame's symbols before its header (720p60 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
+> with three changes. Besides 720p60 it decodes the VTX's 540p90 crop and 1080p30 (`mode.h`: the symbols after the
+> frames' headers say the VTX's mode, and the frame schedule, the picture's start, size and unit of cells go by it;
+> `FrontEnd::FrameFn`, `decode_frame` and `Decoder::FrameFn` take or give the mode). And a frame's picture is whole: its stream goes on into the next
+> frame's symbols before its header (720p60 and 1080p30 symbol 2, 540p90 crop 0 to 2: `mode.h` `TAIL_END`), where kepyur's
 > stopped at the last whole unit of the frame's own symbols (89 rows and 50 units) and left the last row's last 10
 > units grey; each frame comes 3 symbols (0.12 ms) later. And where the goggles' DVR cannot tell how their picture is
 > made (its HEVC keeps nothing that fine), the block decoder takes what looks best on the app's recordings

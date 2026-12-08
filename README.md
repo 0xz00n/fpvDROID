@@ -2,7 +2,8 @@
 
 fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
 Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps mode) with the pilot's OSD.
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps and 1080p30 modes) with the
+pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
 processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
@@ -74,11 +75,11 @@ The app remembers your channel for next time.
 
 - Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
   F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, or 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop);
-  the app tells which by itself and says it on the status line. The VTX's other modes (1080p30, 720p30 and 50,
-  540p60, 16:9 540p90) are not decoded yet: their picture comes out scrambled. The flight controller's OSD is drawn
-  over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to
-  see the OSD's characters in their own proportions.
+- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop), or
+  1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and says it on the status line. The VTX's
+  other modes (720p30 and 50, 540p60, 16:9 540p90) are not decoded yet: their picture comes out scrambled. The
+  flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD
+  turns it off). Set View to 16:9 to see the OSD's characters in their own proportions.
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.

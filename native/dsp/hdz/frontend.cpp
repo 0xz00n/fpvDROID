@@ -346,9 +346,9 @@ void FrontEnd::eq_event(EqIn::Kind k) {
 void FrontEnd::eq_apply(EqIn::Kind k) {
   if (k == EqIn::Unlock && in_frame_) dropped_++;
   in_frame_ = false, special_run_ = 0;
-  have_start_ = false, cycle_ = any_cycle(vote_.mode()), fly_ = 0;
-  vote_.stream_broken();  // (the mode stays, and the headers against it: while a new mode is not yet settled no
-                          // frame comes, so the sync side unlocks every NO_FRAME symbols)
+  have_start_ = false, cycle_ = any_cycle(vtx_mode_.mode()), fly_ = 0;
+  vtx_mode_.stream_broken();  // (the mode stays, and the frames against it: while a new mode is not yet settled no
+                              // frame comes, so the sync side unlocks every NO_FRAME symbols)
   for (Seen &s : seen_) s.in = nullptr;
   gain_ok_ = false;
   dl_.reset();
@@ -578,7 +578,42 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const double t0 = now();
   const bool done = equalize_symbol(s, then.in->band, in.ph, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   prof_.equalize += now() - t0;
-  if (done) on_frame(cells_.data(), n_cells_, vote_.mode());
+  if (done) on_frame(cells_.data(), n_cells_, vtx_mode_.mode());
+}
+
+// Begins the frame that starts 15 symbols before s, if one does: s ends its header (ofdm.frame_starts: a run of 13
+// QPSK-like symbols, the frame starts 3 before it), or no header shows and a frame is due there on schedule.
+// A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come m.frame
+// symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle the current
+// frame can still have (a bit each; the long gap follows the last place): every header seen strikes those that do
+// not fit the symbols since the last start. With one place left the next frame is started on schedule when its
+// header does not show: for FLY_MAX frames in a row at most, and only while the last frame read said the mode
+// (VtxMode::agreed).
+void FrontEnd::start_frame(uint64_t s, bool special) {
+  special_run_ = special ? special_run_ + 1 : 0;
+  const bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && s - 15 < frame_start_ + HEADER_SPAN);
+  const Mode &m = vtx_mode_.mode();
+  const int le = m.long_every, cyc = m.cycle();
+  const bool known = (cycle_ & (cycle_ - 1)) == 0;
+  const bool due = !seen && known && vtx_mode_.agreed() && fly_ < FLY_MAX &&
+                   s == frame_start_ + m.frame + (cycle_ == 1u << (le - 1)) + 15;
+  if (!seen && !due) return;
+  const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
+  if (vtx_mode_.frame_begins(seen, gap)) {  // the VTX's mode is another now, and this frame the first laid out by it
+    cycle_ = any_cycle(vtx_mode_.mode()), shown_mode_ = &vtx_mode_.mode();
+  } else {
+    const int n = int((gap * le + cyc / 2) / cyc), longs = int(gap) - n * m.frame;  // frames, long gaps passed
+    unsigned next = 0;
+    for (int c = 0; c < le; c++)
+      if ((cycle_ >> c & 1) && (c + n) / le == longs) next |= 1u << (c + n) % le;
+    cycle_ = have_start_ && gap < 64 * uint64_t(cyc) && next ? next : any_cycle(m);
+  }
+  fly_ = due ? fly_ + 1 : 0;
+  frame_sched_ = due, frame_syms_ = frame_bad_ = 0;
+  if (in_frame_) dropped_++;
+  in_frame_ = true, have_start_ = true;
+  frame_start_ = start;
+  n_cells_ = 0;
 }
 
 bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec) {
@@ -693,46 +728,14 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
     evm_acc_ = a >= 0 ? a + (e - a) / 256 : e;
   }
 
-  // frames: ofdm.frame_starts (a run of 13 QPSK-like symbols, the frame starts 3 before it), then the picture
-  // symbols' cells, thumb.picture_symbols / stream_bits, on into the next frame's picture symbols before its header
-  // (mode.h TAIL_END)
-  // A fade, or an input too strong, can take a header and leave the picture symbols after it. The frames come
-  // m.frame symbols apart and every m.long_every-th one more (m: the mode). cycle_ holds the places in that cycle
-  // the current frame can still have (a bit each; the long gap follows the last place): every header seen strikes
-  // those that do not fit the symbols since the last start. With one place left the next frame is started on
-  // schedule when its header does not show, for FLY_MAX frames in a row at most.
-  special_run_ = special ? special_run_ + 1 : 0;
-  const bool seen = special_run_ == 13 && s >= 15 && !(have_start_ && s - 15 < frame_start_ + HEADER_SPAN);
-  const Mode &m = vote_.mode();
-  const int le = m.long_every, cyc = m.cycle();
-  const bool known = (cycle_ & (cycle_ - 1)) == 0;
-  const bool due = !seen && known && fly_ < FLY_MAX && s == frame_start_ + m.frame + (cycle_ == 1u << (le - 1)) + 15;
-  if (seen || due) {
-    const uint64_t start = s - 15, gap = have_start_ ? start - frame_start_ : 0;
-    const int n = int((gap * le + cyc / 2) / cyc), longs = int(gap) - n * m.frame;  // frames, long gaps passed
-    unsigned next = 0;
-    for (int c = 0; c < le; c++)
-      if ((cycle_ >> c & 1) && (c + n) / le == longs) next |= 1u << (c + n) % le;
-    cycle_ = have_start_ && gap < 64 * uint64_t(cyc) && next ? next : any_cycle(m);
-    fly_ = due ? fly_ + 1 : 0;
-    frame_sched_ = due, frame_syms_ = frame_bad_ = 0;
-    if (in_frame_) dropped_++;
-    in_frame_ = true, have_start_ = true;
-    frame_start_ = start;
-    n_cells_ = 0;
-    frame_header_like_ = 0;
-  }
-  // A frame whose header was seen says its mode by its symbol MODE_TO (mode.h), a vote on the VTX's. One that says
-  // another mode than m is given up there: its header was misread, or the VTX's new mode is not settled yet (the
-  // frame under way when it settles was laid out by the old one)
-  if (in_frame_ && !frame_sched_ && s >= frame_start_ + MODE_FROM && s <= frame_start_ + MODE_TO) {
-    frame_header_like_ += special;
-    if (s == frame_start_ + MODE_TO) {
-      const Mode &said = mode_of_header(frame_header_like_);
-      if (&said != &m) in_frame_ = false, dropped_++;
-      if (vote_.told(said)) cycle_ = any_cycle(said), shown_mode_ = &said;
-    }
-  }
+  // frames: each from its header (start_frame), then the picture symbols' cells, thumb.picture_symbols /
+  // stream_bits, on into the next frame's picture symbols before its header (mode.h TAIL_END)
+  start_frame(s, special);
+  // A frame whose header was seen says its mode by its symbol 26 or 50 (mode.h): one that says another mode than the
+  // VTX's is given up there
+  if (in_frame_ && !frame_sched_ && !vtx_mode_.symbol(int(s - frame_start_), special, picture))
+    in_frame_ = false, dropped_++;
+  const Mode &m = vtx_mode_.mode();
   if (!in_frame_ || s < frame_start_ + m.picture_from) return false;
   frame_syms_++, frame_bad_ += err > BAD_SYM * na;
   if (picture) {

@@ -12,10 +12,11 @@
 // Prints the status at the end: frames, lock, carrier, clock, EVM, frames dropped, the VTX's mode as the decoder
 // learned it, and the speed (wall time of the decoding against the recording's length). --osd: the data link after
 // it: packets, the status packet's 15 bytes, the OSD screen as text ('#': a symbol of the goggles' font).
-// --frames: RGBX frames to stdout (the text then goes to stderr), each of its mode's size (960 x 720, 720 x 536):
+// --frames: RGBX frames to stdout (the text then goes to stderr), each of its mode's size (960 x 720, 720 x 536,
+//   1440 x 1080):
 //   hdz_replay REC.cs16 --offset 2e6 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 // While no frame comes (lock lost, VTX off) the last good one is repeated every frame period of input, so a clip
-// keeps real time; a recording whose VTX changes mode gives frames of both sizes. --osd-font BMP: the OSD drawn into
+// keeps real time; a recording whose VTX changes mode gives frames of each size. --osd-font BMP: the OSD drawn into
 // them (osd_draw.h) with the goggles' font (android/app/src/main/assets/osd/BTFL_000.bmp).
 // --b: the second antenna, both decoded together (Diversity Combine); --select: one at a time instead (Best:
 // AntennaSelect in front of the one-antenna decoder, as the radio runs it, a decision per chunk of 4096 pairs).

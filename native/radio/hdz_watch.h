@@ -75,7 +75,7 @@ public:
     // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(); "antennas"), then its
     // own detail: "hdz" (the decoder, its threads, "mode") and "link" (the data link). Each begins with a comma.
     void json(std::ostream &o) const;
-    // "HDZero 720p60", "HDZero 540p90 crop" (dsp/hdz/mode.h)
+    // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (dsp/hdz/mode.h)
     std::string std_name() const { return std::string("HDZero ") + fe.mode->name; }
     std::string log() const;  // the same for the log, in a line
   };

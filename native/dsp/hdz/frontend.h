@@ -23,7 +23,7 @@ struct Status {
   uint64_t frames, dropped;
   float ant_snr_db[2];  // per antenna: channel power over the noise on the empty carriers (0: none yet, or unlocked)
   int ants;             // 1 or 2: how many of ant_snr_db are set
-  const Mode *mode = &k720p60;  // the VTX's mode, as its frames' headers settled it (ModeVote; never null)
+  const Mode *mode = &k720p60;  // the VTX's mode, as its frames settled it (VtxMode; never null)
 };
 
 // Seconds spent per stage (hdz_replay --bench).
@@ -61,10 +61,10 @@ class FrontEnd {
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1);
   // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
-  // picture. Each frame's header says its mode (mode_of_header); the frames go by the settled mode (ModeVote), and
-  // one whose header says another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
-  // end settles on its first few headers' mode; after that another takes about a second's frames, so a VTX set to
-  // another mode while it is watched shows no picture for that long.
+  // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
+  // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
+  // end settles on its first few frames' mode; after that another takes a second or two, so a VTX set to another
+  // mode while it is watched shows no picture for that long.
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
   // The same after the resampler: 27 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
   // the resampler can run on another thread). A front end fed only this way never uses its own resampler.
@@ -97,6 +97,7 @@ class FrontEnd {
     const float *h2r, *h2i, *noise;
   };
   bool equalize_symbol(uint64_t s, const cf *band, int ph, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  void start_frame(uint64_t s, bool special);  // a frame begins, at its header or on schedule
   void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
   void eq_apply(EqIn::Kind k);
   void unlock();
@@ -161,8 +162,7 @@ class FrontEnd {
   bool in_frame_ = false;
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
-  ModeVote vote_;                 // the frames' mode, as their headers settle it: every frame is laid out by it
-  int frame_header_like_ = 0;     // of this frame's symbols MODE_FROM.. so far, those of the header's kind
+  VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it
   unsigned cycle_ = 0x7f;    // the places in the cycle of the mode's long_every frames this frame can have, a bit each
   int fly_ = 0;              // frames in a row started on schedule, their header not seen
   bool frame_sched_ = false;             // this frame was started on schedule
@@ -181,7 +181,7 @@ class FrontEnd {
   std::atomic<uint64_t> frames_{0}, dropped_{0};  // atomic: the equalizer writes, the sync side reads
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
-  std::atomic<const Mode *> shown_mode_{&k720p60};  // vote_'s mode, for status()
+  std::atomic<const Mode *> shown_mode_{&k720p60};  // vtx_mode_'s, for status()
 };
 
 }  // namespace hdz

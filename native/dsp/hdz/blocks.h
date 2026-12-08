@@ -17,9 +17,10 @@ void unit_bits(const uint8_t *cells, uint8_t luma[2][88], uint8_t chroma[2][36])
 void luma_coefficients(const uint8_t bits[88], int32_t out[64]);
 void chroma_coefficients(const uint8_t bits[36], int32_t out[64]);
 
-// One frame's picture stream (n_cells bytes, sending order) -> mode.w x mode.h x 4 bytes R, G, B, 255: thumb.rgb,
-// but for the two things done the way that looks best (blocks.cpp: HIGH_STEP, and the colour at each pixel's place,
-// Dct d2). Cells past n_cells decode as zero bits.
+// One frame's picture stream (n_cells bytes, sending order), in units of mode.unit() cells (1080p30's blocks are
+// smaller: mode.h) -> mode.w x mode.h x 4 bytes R, G, B, 255: thumb.rgb, but for the two things done the way that
+// looks best (blocks.cpp: HIGH_STEP, and the colour at each pixel's place, Dct d2). Cells past n_cells decode as zero
+// bits.
 // prof (optional): seconds spent in the blocks (parse + inverse DCT) and in the colour conversion are added to it.
 struct Profile;
 void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, Profile *prof = nullptr);
