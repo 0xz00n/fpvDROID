@@ -444,7 +444,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
   // does not take the front end gives no frame)
   const bool pic = fe.locked && fps > 0 && !undecoded;
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
-    << ",\"std\":\"" << std_name() << "\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
+    << ",\"std\":\"" << std_name() << "\",\"rate\":" << rate() << ",\"fps\":" << num(fps)
+    << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
     << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
   // of the keys an analog watch's "antennas" has, those the decoder has a figure for
   o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)

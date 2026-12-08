@@ -73,15 +73,15 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
     private val keepingUp = KeepingUp(engine::log)
-    /** Which refresh rate the display is asked for ([matchDisplayTo]). [word]: its name in the "refresh" debug extra. */
+    /** Which refresh rate the display is asked for ([matchDisplay]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
         FIELD("field"),   // the camera's field rate, so that frames do not beat against the refresh
         MAX("max"),       // the fastest the display has
         NONE("none"),     // none of its own: whatever the display runs at
     }
-    private var asked: Pair<RefreshAsk, String>? = null   // what the display was last asked for, and for which picture
-    private var displayStd = ""            // the camera's standard the display was last asked to fit ("" none yet)
-    /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplayTo] would ask for. */
+    private var asked: Pair<RefreshAsk, Float>? = null   // what the display was last asked for, and FIELD's rate (Hz)
+    private var displayFor: RadioStatus.Video? = null   // the last picture watched, which the display fits (null: none)
+    /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplay] would ask for. */
     private var refreshOverride: RefreshAsk? = null
     private var toldRefresh = 0f           // the display's refresh rate as last told to the engine ([tellRefresh])
     private var flyingHz = 0f              // ... and as it was with the menu closed, the picture alone (0: not seen yet)
@@ -120,7 +120,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         loadOsdFont()
         engine.setBackdrop(true, true)
         buildUi()
-        matchDisplayTo(displayStd)   // Max screen Hz holds the display's fastest mode with or without a picture
+        matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
         handleIntent(intent)
         link.start()
@@ -179,7 +179,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             refreshOverride = RefreshAsk.entries.firstOrNull { ask -> ask.word == it }
             engine.log("debug: display refresh ${refreshOverride?.word ?: "as the settings say"}")
             asked = null
-            if (::video.isInitialized) matchDisplayTo(displayStd)
+            if (::video.isInitialized) matchDisplay()
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
@@ -261,7 +261,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         engine.setOsd(settings.osd)
         // Max screen Hz asks the display for another refresh rate
-        if (::video.isInitialized) matchDisplayTo(displayStd)
+        if (::video.isInitialized) matchDisplay()
     }
 
     /**
@@ -588,7 +588,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             st.test?.let { if (it.done) { testResults.add(it.json); nextTest() } }
         }
         if (mode == Mode.WATCH && locked) {
-            matchDisplayTo(v?.std ?: "")
+            displayFor = v
+            matchDisplay()
             noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
         }
 
@@ -664,25 +665,21 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /**
-     * Ask for a display mode that suits the picture. Max screen Hz: the fastest the display has, at its resolution,
-     * which shows each picture, or each strip of it, sooner. That one is held ([holdMode]) from the start, with or
-     * without a picture. Without Max screen Hz: the camera's field rate once there is a picture, so that frames do
-     * not beat against the refresh. That only works on a display with such a mode: a panel with only 60 and 120 Hz
-     * asked for 59.94 goes to 60, which neither matches nor is fast.
+     * Ask for a display mode that suits the picture ([displayFor]). Max screen Hz: the fastest the display has, at its
+     * resolution, which shows each picture, or each strip of it, sooner. That one is held ([holdMode]) from the
+     * start, with or without a picture. Without Max screen Hz: the camera's field rate once there is a picture, so
+     * that frames do not beat against the refresh. That only works on a display with such a mode: a panel with only
+     * 60 and 120 Hz asked for 59.94 goes to 60, which neither matches nor is fast.
      */
-    private fun matchDisplayTo(std: String) {
-        displayStd = std
+    private fun matchDisplay() {
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
-        // (HDZero's, from the VTX's mode: native/dsp/hdz/mode.h)
-        val field = when (std) {
-            "PAL" -> 50f; "NTSC" -> 59.94f
-            "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; "HDZero 1080p30" -> 30f
-            else -> 0f
-        }
+        // the picture's rate as the radio says it, to the hundredth as a display's modes go: an NTSC camera's 59.94
+        // fields a second, an HDZero 720p60 VTX's 59.9991 frames a second as 60
+        val field = ((displayFor?.rate ?: 0.0) * 100).roundToInt() / 100f
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
-        val key = ask to if (ask == RefreshAsk.FIELD) std else ""
+        val key = ask to if (ask == RefreshAsk.FIELD) field else 0f
         if (key == asked) return
         val surface = video.holder.surface ?: return
         if (!surface.isValid) return
@@ -694,7 +691,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         try {
             surface.setFrameRate(hz, how)
-            engine.log("display: asked for ${if (ask == RefreshAsk.NONE) "no rate" else "$hz Hz"} (${std.ifEmpty { "no" }} picture)")
+            val picture = displayFor?.std.orEmpty().ifEmpty { "no" }
+            engine.log("display: asked for ${if (ask == RefreshAsk.NONE) "no rate" else "$hz Hz"} ($picture picture)")
         } catch (e: Exception) {
             engine.log("setFrameRate: $e")
         }
@@ -742,7 +740,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /**
-     * The display's refresh rate as it is now (what [matchDisplayTo] asked for is not always what the display does).
+     * The display's refresh rate as it is now (what [matchDisplay] asked for is not always what the display does).
      * To the engine when it changed: the picture-delay readout needs it where the display's own timing is out of
      * date (front-buffer drawing). And to the menu, under Max screen Hz, with the rate the screen had while the menu
      * was closed: an open menu can hold it at a faster one.
@@ -787,7 +785,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 asked = null
                 surfaceOwner = surfaceToken
                 engine.setSurface(h.surface)
-                matchDisplayTo(displayStd)   // a new Surface has no rate of its own yet
+                matchDisplay()   // a new Surface has no rate of its own yet
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) = engine.redraw()
             override fun surfaceDestroyed(h: SurfaceHolder) {

@@ -65,6 +65,7 @@ public:
     s.line_us = T / fs * 1e6;
     s.lock_recent = recent_n ? static_cast<float>(recent_locked) / recent_n : 0.f;
     s.std_name = std_->name;
+    s.std_field_hz = std_->field_hz();
     s.rephases = rephases;
     s.level_jumps = levels.jumps;
     s.fields_coasted = fields_coasted;

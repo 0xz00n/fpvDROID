@@ -24,7 +24,7 @@ class HdzeroModeScenariosTest : MenuScenarioSteps() {
         fake.locked = true
         advance(500)
         assertTrue(detail, detail.startsWith("HDZero 720p60 ·"))
-        fake.hdzStd = "HDZero 540p90 crop"
+        fake.hdzStd = FakeEngine.Std("HDZero 540p90 crop", 90.0)
         advance(500)
         assertTrue(detail, detail.startsWith("HDZero 540p90 crop ·"))
     }

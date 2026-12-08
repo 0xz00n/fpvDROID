@@ -76,14 +76,17 @@ public:
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
-    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(); "antennas"), then its
-    // own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded) and "link" (the data
-    // link). Each begins with a comma.
+    // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(), "rate" rate();
+    // "antennas"), then its own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded)
+    // and "link" (the data link). Each begins with a comma.
     void json(std::ostream &o) const;
     // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
     const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
     // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)
     std::string std_name() const { return std::string("HDZero ") + mode_name(); }
+    // The picture's frames a second: the mode's (Mode::fps: 59.9991, 90, 30.0008); 0 for undecoded's, of which no
+    // frame is shown
+    double rate() const { return undecoded ? 0 : fe.mode->fps(); }
     std::string log() const;  // the same for the log, in a line
   };
 

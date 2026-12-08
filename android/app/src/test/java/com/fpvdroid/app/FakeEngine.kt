@@ -29,6 +29,9 @@ class FakeEngine : Engine {
 
     data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false)
 
+    /** A picture's standard as the status says it: its name ("std") and its fields or frames a second ("rate"). */
+    data class Std(val name: String, val rate: Double)
+
     private val log = ArrayList<Call>()
 
     // ------------------------------------------------------------------------------------- scripting
@@ -55,8 +58,8 @@ class FakeEngine : Engine {
     var mode = "idle"
     var watchHz = 0.0
     var watchHdz = false   // the watch is HDZero
-    /** What an HDZero watch says it is ("std"): its VTX's mode. */
-    var hdzStd = "HDZero 720p60"
+    /** What an HDZero watch says it is: its VTX's mode. */
+    var hdzStd = Std("HDZero 720p60", 59.9991)
     /**
      * HDZero: the mode the VTX says it is in ("1080p24"), where that is one the decoder does not take (its frames are
      * held back: no picture, whatever [locked] says); null: none such.
@@ -76,7 +79,7 @@ class FakeEngine : Engine {
     var rxState: String? = null
     var rxError = ""
     var locked = false
-    var videoStd = "NTSC"
+    var videoStd = Std("NTSC", 59.94)
     var dropped = 0L
     /** Lost in the queues after the DSP thread ("decode_dropped"), either system's. */
     var decodeDropped = 0L
@@ -363,13 +366,16 @@ class FakeEngine : Engine {
         val pic = locked && undecoded == null
         o.put("video", JSONObject().apply {
             put("locked", pic); put("lock", if (pic) 0.95 else 0.0)
-            put("std", if (undecoded != null) "HDZero $undecoded" else if (!locked) "" else if (watchHdz) hdzStd else videoStd)
+            // (a mode not decoded has no rate: no picture of it is shown)
+            val std = if (undecoded != null) Std("HDZero $undecoded", 0.0) else if (!locked) Std("", 0.0)
+                else if (watchHdz) hdzStd else videoStd
+            put("std", std.name); put("rate", std.rate)
             put("fps", if (pic) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
             put("colour", pic)
         })
         // (of an HDZero watch's own keys, what the app reads)
         if (mode == "watch" && watchHdz) o.put("hdz", JSONObject().apply {
-            put("mode", undecoded ?: hdzStd.removePrefix("HDZero ")); put("decoded", undecoded == null)
+            put("mode", undecoded ?: hdzStd.name.removePrefix("HDZero ")); put("decoded", undecoded == null)
         })
         o.put("antennas", JSONObject().apply {
             put("diversity", diversity); put("active", activeAntenna); put("switches", 0)

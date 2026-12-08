@@ -623,6 +623,7 @@ static void stripes_at_the_subcarrier_stay_brightness() {
     });
     const Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
     CHECK(std::string_view(comb.st.std_name) == tv->std.name && comb.st.acquisitions == 1 && comb.st.losses == 0);
+    CHECK(comb.st.std_field_hz == tv->std.field_hz());
     CHECK(comb.st.colour && notch.st.colour);
     CHECK(comb.pics.size() >= tv->fields(0.2 - kLockS) && comb.pics.size() == notch.pics.size());
     if (comb.pics.empty() || notch.pics.empty()) continue;

@@ -58,6 +58,7 @@ struct DecoderStats {
   bool colour = false;                    // colour is being decoded (burst present and steady)
   float burst_err = 0;                    // mean burst phase error (rad)
   const char *std_name = "?";
+  double std_field_hz = 0;                // that standard's fields a second (VideoStd::field_hz(); 0: none)
   // Where the line grid is, for the bench (kp_replay --grid): the start of the line in hand and of the field in
   // hand, in samples of discriminator output since the decoder was made (-1: none), and which field that is.
   double grid = -1, field0 = -1;

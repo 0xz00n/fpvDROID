@@ -66,7 +66,8 @@ std::string Radio::status_json() {
     o << ",\"video\":{\"locked\":"
       << (!_vstats.acquiring && (_vstats.lock_recent > 0.5f || _vstats.holding) ? "true" : "false")
       << ",\"holding\":" << (_vstats.holding ? "true" : "false")
-      << ",\"lock\":" << num(_vstats.lock_recent) << ",\"std\":" << jstr(_vstats.std_name) << ",\"fps\":" << num(_fps)
+      << ",\"lock\":" << num(_vstats.lock_recent) << ",\"std\":" << jstr(_vstats.std_name)
+      << ",\"rate\":" << num(_vstats.std_field_hz) << ",\"fps\":" << num(_fps)
       << ",\"acquisitions\":" << _vstats.acquisitions << ",\"losses\":" << _vstats.losses
       << ",\"rephases\":" << _vstats.rephases << ",\"colour\":" << (_vstats.colour ? "true" : "false") << "}";
     const auto &d = _comb_status.s;

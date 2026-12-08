@@ -327,59 +327,6 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
-    fun maxScreenHzIsKeptAndSaysTheScreensRate() {
-        running()
-        showTab("Picture")
-        assertTrue("on unless it was set", savedSettings().maxScreenHz)
-        val said = { views(menu).filterIsInstance<SettingRow>().first { it.control === control("Max screen Hz") }.detailView.text.toString() }
-        assertTrue(said(), said().endsWith("\nScreen now 60 Hz"))
-        click(control("Max screen Hz"))
-        assertFalse(savedSettings().maxScreenHz)
-        click(control("Max screen Hz"))
-        assertTrue(savedSettings().maxScreenHz)
-        // an open menu can hold the screen at a faster rate than it has with the picture alone: both are said
-        menu.showScreenHz(120f, 59.94f)
-        assertTrue(said(), said().endsWith("\nScreen now 120 Hz, 59.94 Hz with the menu closed"))
-        menu.showScreenHz(120f, 120f)
-        assertTrue(said(), said().endsWith("\nScreen now 120 Hz"))
-    }
-
-    @Test
-    fun maxScreenHzHoldsTheDisplaysFastestModeAtItsSize() {
-        val dm = app.getSystemService(android.hardware.display.DisplayManager::class.java)
-        val now = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY).mode
-        fun mode(id: Int, w: Int, h: Int, hz: Float) =
-            org.robolectric.shadows.ShadowDisplayManager.ModeBuilder.modeBuilder(id).setWidth(w).setHeight(h).setRefreshRate(hz).build()
-        val w = now.physicalWidth
-        val h = now.physicalHeight
-        val fast = now.modeId + 1
-        org.robolectric.shadows.ShadowDisplayManager.setSupportedModes(android.view.Display.DEFAULT_DISPLAY,
-            mode(now.modeId, w, h, 60f), mode(fast, w, h, 120f), mode(fast + 1, w / 2, h / 2, 144f))
-        val held = { activity.window.attributes.preferredDisplayModeId }
-        running()
-        assertEquals("before any picture: the fastest at the screen's own size", fast, held())
-        showTab("Picture")
-        click(control("Max screen Hz"))
-        assertEquals("none without Max screen Hz", 0, held())
-        click(control("Max screen Hz"))
-        assertEquals(fast, held())
-    }
-
-    @Test
-    fun theDisplaysRefreshRateReachesTheEngine() {
-        // (Robolectric cannot change a display's mode, so a change of refresh rate itself is not tried here)
-        running()
-        assertEquals("told at the start", listOf(call("setDisplayRefresh", 60f)), fake.calls("setDisplayRefresh"))
-        fake.clearCalls()
-        org.robolectric.shadows.ShadowDisplayManager.changeDisplay(android.view.Display.DEFAULT_DISPLAY, "w400dp-h800dp")
-        advance(100)
-        controller.pause().stop()
-        controller.restart().resume()
-        advance(100)
-        assertEquals("not again while it is the same", emptyList<Call>(), fake.calls("setDisplayRefresh"))
-    }
-
-    @Test
     fun signalSettingsReachTheEngine() {
         running()
         showTab("Signal")

@@ -19,6 +19,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "hdz_tx.h"
@@ -199,6 +200,20 @@ static void a_watch_not_yet_begun() {
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 
+// The status says each mode's frames a second beside its name (the app asks the display for them, to the hundredth).
+static void the_status_says_each_modes_rate() {
+  for (const hdz::Mode *mode : hdz::kModes) {
+    HdzWatch::Status st;
+    st.fe.mode = mode;
+    std::ostringstream o;
+    st.json(o);
+    const std::string json = o.str(), key = "\"std\":\"" + st.std_name() + "\",\"rate\":";
+    const size_t at = json.find(key);
+    const double rate = at == std::string::npos ? -1 : std::strtod(json.c_str() + at + key.size(), nullptr);
+    CHECK(std::abs(rate - mode->fps()) < 1e-3);
+  }
+}
+
 // A VTX whose status packet names a mode the decoder does not take (dsp/hdz/mode.h, undecoded_mode): the front end
 // gives none of its frames, and the status says so in the same keys: no picture, and the VTX's mode, not the one its
 // frames read as. Here the keys, of a status made by hand; below, a watch of such a VTX.
@@ -221,7 +236,7 @@ static void a_vtx_in_a_mode_not_decoded() {
   json = json_of();
   CHECK(st.std_name() == "HDZero 1080p24");
   CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
-  CHECK(json.find("\"std\":\"HDZero 1080p24\"") != std::string::npos);
+  CHECK(json.find("\"std\":\"HDZero 1080p24\",\"rate\":0,") != std::string::npos);  // (no frame of it is shown)
   CHECK(json.find(",\"hdz\":{\"locked\":true,\"mode\":\"1080p24\",\"decoded\":false,\"held\":12,") != std::string::npos);
   CHECK(st.log().find(" locked 1080p24 (not decoded) carrier ") != std::string::npos);
 }
@@ -255,6 +270,7 @@ static void a_watch_of_a_vtx_in_a_mode_not_decoded() {
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
+  the_status_says_each_modes_rate();
   a_vtx_in_a_mode_not_decoded();
   a_watch_of_a_vtx_in_a_mode_not_decoded();
   const Banks banks = banks_of_the_vtx();
