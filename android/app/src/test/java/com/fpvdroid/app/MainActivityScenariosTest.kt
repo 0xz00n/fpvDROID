@@ -684,6 +684,62 @@ class MainActivityScenariosTest : AppHarness() {
         assertFalse(savedSettings().hdzero)
     }
 
+    /** The channels the tiles offer, in their order. */
+    private fun tilesShown(): List<String> =
+        views(menu).filterIsInstance<ChannelTile>().filter { it.isShown }.mapNotNull { it.channel?.name }
+
+    private fun hdzBandPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "HDZero band" }
+
+    /**
+     * With HDZero, the Channel tab offers only what its VTX can send on, in the two bands its goggles pick between:
+     * Raceband (R1-R8, E1, F1, F2, F4: three rows of tiles) and Lowband (L1-L8). Picking a band tunes nothing, a tile
+     * does, as HDZero; back on Analog the tab shows the analog band that channel is in.
+     */
+    @Test
+    fun withHdzeroTheChannelTabOffersItsTwoBandsAlone() {
+        running()
+        layOut()
+        assertEquals((1..8).map { "F$it" }, tilesShown())
+        assertFalse(hdzBandPicker().isShown)
+        fake.clearCalls()
+        pick(systemPicker(), 1, 2)   // F2 is on HDZero's Raceband
+        layOut()
+        assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
+        assertEquals((1..8).map { "R$it" } + listOf("E1", "F1", "F2", "F4"), tilesShown())
+        assertTrue(hdzBandPicker().isShown)
+        assertTrue(tile("F2").chosen)
+        val rows = tilesShown().groupBy { tile(it).parent }.values.map { it.size }
+        assertEquals(listOf(4, 4, 4), rows)   // four to a row, as an analog band's
+        val tileHeight = tile("R1").height
+        assertTrue("$tileHeight", tileHeight >= menu.dpi(MenuView.TILE_MIN_DP) - 1)
+
+        fake.clearCalls()
+        pick(hdzBandPicker(), 1, 2)   // Lowband
+        layOut()
+        assertChanges()
+        assertEquals((1..8).map { "L$it" }, tilesShown())
+        assertEquals('L', savedSettings().band)
+        click(tile("L3"))
+        assertChanges(call("setCardLabel", "HDZero L3"), call("watch", 5436e6, true, "hdzero"))
+        assertEquals(5436, savedSettings().channelMhz)
+
+        fake.clearCalls()
+        pick(hdzBandPicker(), 0, 2)   // Raceband: from the low band, R
+        layOut()
+        assertChanges()
+        assertEquals('R', savedSettings().band)
+        click(tile("E1"))
+        assertChanges(call("setCardLabel", "HDZero E1"), call("watch", 5705e6, true, "hdzero"))
+        assertEquals('E', savedSettings().band)
+
+        fake.clearCalls()
+        pick(systemPicker(), 0, 2)
+        layOut()
+        assertChanges(call("setCardLabel", "E1"), call("watch", 5705e6, true))
+        assertEquals((1..8).map { "E$it" }, tilesShown())
+        assertTrue(tile("E1").chosen)
+    }
+
     @Test
     fun aScanThatEndsOnHdzeroAdoptsItAndAnHdzeroChipWatchesIt() {
         running()
@@ -708,6 +764,21 @@ class MainActivityScenariosTest : AppHarness() {
         advance(300)
         assertTrue(savedSettings().hdzero)
         assertTrue(headline, headline.contains("HDZero") && headline.contains("R5"))
+    }
+
+    /** HDZero found on its Lowband (an unlocked VTX on L3): the scan ends on it, and the Channel tab shows the Lowband. */
+    @Test
+    fun aScanThatEndsOnHdzeroOnTheLowbandAdoptsItThere() {
+        running()
+        layOut()
+        click(pill("Scan"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5436.0, "L3", 22.0, "HDZero", hdz = true)))
+        advance(300)
+        assertTrue(savedSettings().hdzero)
+        assertEquals(5436, savedSettings().channelMhz)
+        assertEquals('L', savedSettings().band)
+        assertTrue(headline, headline.contains("HDZero") && headline.contains("L3"))
+        assertTrue(views(menu).filterIsInstance<FoundChip>().any { it.contentDescription == "HDZ L3" })
     }
 
     // ------------------------------------------------------------------------------------------ 12. lifecycle

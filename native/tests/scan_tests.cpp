@@ -9,6 +9,7 @@
 
 #include "pilots.h"
 #include "scan.h"
+#include "spectrum.h"
 #include "steps.h"
 
 using namespace kp;
@@ -320,8 +321,8 @@ static CutSignal cut_part(double f0_mhz, double f1_mhz, bool cut_hi, float snr_d
   return c;
 }
 
-// The plan: the upper bands from 5652 MHz, then the low band from 5370, kStep apart. A new scan starts it over, with
-// nothing of the last scan left: no step owed, none given, nothing waiting.
+// The plan: the upper bands from 5652 MHz, then the low band from 5370, kStep apart, every HDZero channel in it. A new
+// scan starts it over, with nothing of the last scan left: no step owed, none given, nothing waiting.
 static void the_plan_and_a_new_scan() {
   const auto p = ScanPlan::plan();
   CHECK(p.size() == 29 && p.front() == 5652e6 && p[14] == 5932e6 && p[15] == 5370e6 && p.back() == 5630e6);
@@ -333,6 +334,15 @@ static void the_plan_and_a_new_scan() {
     CHECK(s.step(5650e6, {}, {cut_part(-16.5, -10, false)}).empty());
     CHECK(s.step(5670e6, {}, {cut_part(10, 16.5, true)}).size() == 1 && s.given() == 1);
     CHECK(s.start() == p);
+  }
+  // every HDZero channel's middle is inside one of its steps (where the chip puts it, up to half a kGrid off), so the
+  // band picture its HDZero part chooses from (hdz_tries) has seen what is on it: the Lowband's in the low band's
+  for (const auto &ch : kHdzChannels) {
+    const bool inside = std::any_of(p.begin(), p.end(), [&](double c) {
+      return std::fabs(ch.hz - c) + ScanPlan::kGrid / 2 < ScanPlan::kEdge;
+    });
+    CHECK(inside);
+    if (!inside) std::fprintf(stderr, "  HDZero %s is in no step of the plan\n", ch.name);
   }
 }
 

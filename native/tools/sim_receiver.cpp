@@ -1,6 +1,7 @@
 // A stand-in for wsdr::Receiver that plays a recording back as a live, tunable 8812BU (kp_sim only).
 // The recording's VTX stays at its real frequency: tuning elsewhere moves it in the band, and a step far
-// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s, centre 5770 MHz).
+// from it shows only noise. Bank pacing is real time. Env: KP_SIM_FILE (.cs16, 40 MS/s; centred where its .json
+// says, recording_meta.h, else on 5770 MHz).
 // RxSettings::centre is honoured like the chip does (the hardware centre moves beside the pilot, shift_hz = freq -
 // centre, and the recording moves with the centre). Path B is a second antenna for the combiner as the 8812BU
 // delivers one: the same signal turned by 90 degrees at half amplitude, with noise of its own, and as many ns ahead
@@ -20,10 +21,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include "receiver.h"
+#include "recording_meta.h"
 #include "stream88xx.h"
 
 namespace wsdr {
@@ -73,6 +76,8 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int, const std::str
   g_sim->rec.resize(bytes / 2);
   if (std::fread(g_sim->rec.data(), 2, g_sim->rec.size(), fp) != g_sim->rec.size()) throw std::runtime_error("short read");
   std::fclose(fp);
+  const double centre = kp::read_recording_meta(f, 40e6).centre;  // kp_gen's, the app's, wsdr_probe's
+  if (!std::isnan(centre)) g_sim->rec_centre = centre;
   if (const char *d = std::getenv("KP_SIM_DROP_EVERY")) g_sim->drop_every = static_cast<unsigned>(std::atoi(d));
   if (const char *d = std::getenv("KP_SIM_RESTART_EVERY_MS"))
     g_sim->restart_every_ms = static_cast<unsigned>(std::atoi(d));

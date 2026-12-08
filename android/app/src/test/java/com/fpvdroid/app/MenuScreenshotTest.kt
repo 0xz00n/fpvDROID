@@ -112,10 +112,20 @@ class MenuScreenshotTest {
     }
 
     private val tuned: Settings.() -> Unit = { band = 'R'; channelMhz = 5769 }
+    private val hdzeroF4: Settings.() -> Unit = { band = 'F'; channelMhz = 5800; hdzero = true }
 
     // ---------------------------------------------------------------- phone, 2400 x 1080 at 420 dpi
     @Test @Config(qualifiers = PHONE)
     fun channelLive() = shoot("channel_live", Tab.CHANNEL, live, 2400, 1080, tuned)
+
+    /** HDZero on the Channel tab: the band picker is its own, Raceband's twelve channels in three rows (F4 chosen). */
+    @Test @Config(qualifiers = PHONE)
+    fun channelHdzero() = shoot("channel_hdzero", Tab.CHANNEL, live, 2400, 1080, hdzeroF4)
+
+    /** HDZero's Lowband on the Channel tab: L1-L8, two rows as an analog band's (L3 chosen). */
+    @Test @Config(qualifiers = PHONE)
+    fun channelHdzeroLowband() = shoot("channel_hdzero_lowband", Tab.CHANNEL, live, 2400, 1080,
+        { band = 'L'; channelMhz = 5436; hdzero = true })
 
     @Test @Config(qualifiers = PHONE)
     fun channelScanning() = shoot("channel_scanning", Tab.CHANNEL, MenuState(
@@ -285,6 +295,12 @@ class MenuScreenshotTest {
     fun smallSpectrumHdzero() = shoot("small_spectrum_hdzero", Tab.SPECTRUM, sweeping.copy(spectrum = spectrumOf(*mixed)),
         1600, 720, { tuned(); spectrumSystem = ChannelSystem.HDZERO })
 
+    /** HDZero's Lowband marked on the low band: an HDZero VTX on L5 as the radio judges it, analog video on L3. */
+    @Test @Config(qualifiers = PHONE)
+    fun spectrumHdzeroLowband() = shoot("spectrum_hdzero_lowband", Tab.SPECTRUM, sweeping.copy(spectrum = spectrumOf(
+        Carrier(5436.2, 12.0, 20f), Carrier(5510.3, 27.0, 24f, SignalKind.HDZERO), at = 5500.0, lo = 5340, hi = 5640)),
+        2400, 1080, { band = 'L'; channelMhz = 5436; spectrumSystem = ChannelSystem.HDZERO })
+
     private fun wifi(lo: Double, hi: Double, label: String, active: Boolean) = Signal(lo, hi, SignalKind.WIFI, label, active)
 
     /**
@@ -318,6 +334,10 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = SMALL)
     fun smallPicture() = shoot("small_picture", Tab.PICTURE, live, 1600, 720, tuned)
 
+    /** HDZero on the Channel tab: its Raceband's twelve channels in three rows (F4 chosen), on a short screen. */
+    @Test @Config(qualifiers = SMALL)
+    fun smallChannelHdzero() = shoot("small_channel_hdzero", Tab.CHANNEL, live, 1600, 720, hdzeroF4)
+
     /** A short screen and a long status: the line of the status along the top, the tabs and the preview all fit. */
     @Test @Config(qualifiers = SMALL)
     fun smallNoAdapter() = shoot("small_noadapter", Tab.CHANNEL, MenuState(
@@ -334,6 +354,10 @@ class MenuScreenshotTest {
     fun narrowView() = shoot("narrow_view", Tab.VIEW, MenuState(
         tone = Tone.IDLE, headline = "No adapter", detail = "Plug the Wi-Fi adapter into the phone's USB port."), 1464, 720,
         { goggles = true })
+
+    /** The narrow screen's Channel tab with HDZero's twelve tiles: four to a row, as on every screen. */
+    @Test @Config(qualifiers = "w732dp-h360dp-land-xhdpi")
+    fun narrowChannelHdzero() = shoot("narrow_channel_hdzero", Tab.CHANNEL, live, 1464, 720, hdzeroF4)
 
     // ---------------------------------------------------------------- tablet, 2560 x 1600 at 320 dpi
     @Test @Config(qualifiers = TABLET)

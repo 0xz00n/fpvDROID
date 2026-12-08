@@ -65,16 +65,17 @@ The app remembers your channel for next time.
 - A spectrum analyser that sweeps 5635 to 5955 MHz (5340 to 5640 MHz for Lowband) about every two seconds.
 - The channels of the chosen band sit under the graph. Those with a signal are lit and listed, and tapping an
   analog one tunes it.
-- The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero. Walksnail Avatar
-  uses the DJI V1/V2 channels.
+- The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero (its Raceband or
+  Lowband). Walksnail Avatar uses the DJI V1/V2 channels.
 - The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
 - It marks 5 GHz Wi-Fi networks, the most common thing in the way at 5.8 GHz, and says whether each is in use
   or idle.
 
 ### HDZero
 
-- Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
-  F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
+- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then offers HDZero's own two bands, as
+  its goggles do: Raceband (R1–R8, E1, F1, F2 and F4) and Lowband (L1–L8, for a VTX with its low band unlocked).
+  Scan finds HDZero on those channels by itself, and its chips say "HDZ".
 - The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop), or
   1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and says it on the status line. The VTX's
   other modes (720p30 and 50, 540p60, 16:9 540p90, 1080p24) are not decoded yet: the app shows no picture then, and

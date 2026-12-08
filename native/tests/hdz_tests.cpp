@@ -346,21 +346,25 @@ static void hdz_channels_worth_trying() {
   std::vector<float> holes(41, 15.f);  // seen with gaps (the scan's DC points): what was seen counts
   for (int i = 0; i < 41; i += 5) holes[i] = none;
   CHECK(hdz_worth_trying(holes));
-  // every channel's middle fits in the steps the scan's plan takes, so the scan has seen it (kHdzChannels in band)
-  for (const auto &ch : kHdzChannels) CHECK(ch.hz > 5640e6 && ch.hz < 5950e6);
+  // (that the scan's plan sees every channel's middle, the Lowband's too, is kp_scan_tests')
 }
 
-// The channels a scan tries, from its band picture (hdz_tries). An HDZero VTX on R4, seen by the steps around it: R4
-// is tried, with the level its middle stood at. Channels the scan saw with nothing wide on them are not; those it saw
-// nothing of are, with no level.
+// The channels a scan tries, from its band picture (hdz_tries, over the radio's band: Sweep::kBandLo..kBandHi). An
+// HDZero VTX on R4, seen by the steps around it: R4 is tried, with the level its middle stood at; one on L3 likewise,
+// in the low band's steps. Channels the scan saw with nothing wide on them are not; those it saw nothing of are, with
+// no level.
 static void hdz_tries_from_the_band_picture() {
-  BandMap map(5600e6, 6000e6, 0.5e6);
-  for (double centre = 5730e6; centre <= 5810e6; centre += 20e6) {
-    std::vector<float> db(1024, 0.f);
-    for (int i = 0; i < 1024; i++)
-      if (std::fabs(centre + (i - 512) * 40e6 / 1024 - 5769e6) < 11.5e6) db[i] = 20;
-    map.add(db, 40e6, centre, 16.5e6, 1000);  // +-16.5 MHz of each step: ScanPlan::kEdge
-  }
+  BandMap map(5300e6, 6000e6, 0.5e6);
+  const auto steps = [&](double from, double to, double vtx) {
+    for (double centre = from; centre <= to; centre += 20e6) {
+      std::vector<float> db(1024, 0.f);
+      for (int i = 0; i < 1024; i++)
+        if (std::fabs(centre + (i - 512) * 40e6 / 1024 - vtx) < 11.5e6) db[i] = 20;
+      map.add(db, 40e6, centre, 16.5e6, 1000);  // +-16.5 MHz of each step: ScanPlan::kEdge
+    }
+  };
+  steps(5730e6, 5810e6, 5769e6);  // R4
+  steps(5410e6, 5470e6, 5436e6);  // L3
   const std::vector<HdzTry> tries = hdz_tries(map);
   const auto tried = [&](const std::string &name) -> const HdzTry * {
     for (const HdzTry &t : tries)
@@ -371,8 +375,11 @@ static void hdz_tries_from_the_band_picture() {
   CHECK(!tried("R3") && !tried("F1") && !tried("F4") && !tried("R5"));  // seen, nothing wide in their middle
   CHECK(tried("R1") && tried("R1")->level_db == 0);                     // past what these steps saw
   CHECK(tried("R8") && tried("R8")->level_db == 0);
+  CHECK(tried("L3") && tried("L3")->ch.hz == 5436e6 && std::fabs(tried("L3")->level_db - 20) < 3);
+  CHECK(!tried("L2") && !tried("L4"));  // 37 MHz away, seen by the same steps
+  CHECK(tried("L1") && tried("L1")->level_db == 0 && tried("L8") && tried("L8")->level_db == 0);
   for (size_t i = 1; i < tries.size(); i++) CHECK(tries[i - 1].ch.hz < tries[i].ch.hz);  // in kHdzChannels' order
-  CHECK(hdz_tries(BandMap(5600e6, 6000e6, 0.5e6)).size() == kHdzChannels.size());  // nothing seen at all: every one
+  CHECK(hdz_tries(BandMap(5300e6, 6000e6, 0.5e6)).size() == kHdzChannels.size());  // nothing seen at all: every one
 }
 
 // The scan's try of a channel (hdz_scan.h try_hdz), on what a scan's step captures of it (kHdzCapture of 12-bit samples,

@@ -48,8 +48,6 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <fstream>
 #include <optional>
 #include <random>
 #include <string>
@@ -57,6 +55,7 @@
 
 #include "dc_restore.h"
 #include "log.h"
+#include "recording_meta.h"
 #include "spectrum.h"
 #include "video.h"
 
@@ -75,57 +74,6 @@ static std::vector<std::pair<double, double>> pairs_of(const char *s) {
     s = e + 1;
   }
   return out;
-}
-
-static double json_number(const std::string &txt, const char *key) {
-  const auto p = txt.find(std::string("\"") + key + "\"");
-  if (p == std::string::npos) return NAN;
-  const auto c = txt.find(':', p + std::strlen(key) + 2);  // after the key (sigmf keys contain ':')
-  return std::atof(txt.c_str() + c + 1);
-}
-
-// What a recording's metadata says (NAN: not said).
-struct Meta {
-  double fs;              // samples a second
-  double centre = NAN;    // the stream's centre (Hz)
-  double shift = NAN;     // one of the app's own: where it watched the carrier, off the centre (shift_hz)
-  bool from_app = false;  // the app made it ("source":"fpvDROID watch"): it went through the chip
-};
-
-// NAME.cs16's NAME.json (wsdr_probe, kp_gen, the app) or NAME.sigmf-data's NAME.sigmf-meta; fs where it gives no
-// rate. Path B of one of the app's recordings, NAME_b.cs16, has no .json of its own (recording.h): NAME.json, path
-// A's, is the stream's, rate and centre the same for both paths. Its path_b is not held against the file's name:
-// that is the name the phone gave it, which a recording renamed since no longer has.
-static Meta read_meta(const std::string &file, double fs) {
-  const auto dot = file.rfind('.');
-  const std::string base = file.substr(0, dot), ext = file.substr(dot);
-  const bool sigmf = ext == ".sigmf-data";
-  const std::string own = base + (sigmf ? ".sigmf-meta" : ".json");
-  std::ifstream m(own);
-  if (!m && !sigmf && base.ends_with("_b")) {
-    const std::string a = base.substr(0, base.size() - 2) + ".json";
-    m.open(a);
-    if (m) std::fprintf(stderr, "path B: rate and centre from %s (path A's)\n", a.c_str());
-  }
-  Meta meta{fs};
-  if (!m) {
-    std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", own.c_str(),
-                 fs / 1e6);
-    return meta;
-  }
-  const std::string txt((std::istreambuf_iterator<char>(m)), {});
-  meta.from_app = txt.find(" watch\"") != std::string::npos;
-  if (const double r = json_number(txt, sigmf ? "core:sample_rate" : "sample_rate"); !std::isnan(r)) meta.fs = r;
-  if (sigmf) {
-    meta.centre = json_number(txt, "core:frequency");
-  } else if (const double c = json_number(txt, "centre_hz"); !std::isnan(c)) {  // kp_gen's and the app's
-    meta.centre = c;
-    meta.shift = json_number(txt, "shift_hz");  // the app's alone
-  } else {  // wsdr_probe's: the primary channel, the centre 10 MHz above it at BW40
-    const double ch = json_number(txt, "channel") + (meta.fs >= 40e6 ? 2 : 0);
-    meta.centre = (5000 + 5 * ch) * 1e6;
-  }
-  return meta;
 }
 
 // --fades: the signal faded at random times, each fade 0.2 ms to longest_ms long (all longest_ms, if that is less).
@@ -229,7 +177,10 @@ int main(int argc, char **argv) {
     }
   }
   if (file.empty()) return 2;
-  const Meta meta = read_meta(file, fs_asked);
+  const RecordingMeta meta = read_recording_meta(file, fs_asked);
+  if (!meta.found)
+    std::fprintf(stderr, "no %s: taken as %.0f MS/s (--fs) and not one of the app's own (--undc)\n", meta.file.c_str(),
+                 fs_asked / 1e6);
   const double fs = meta.fs;
   FILE *f = std::fopen(file.c_str(), "rb");
   if (!f) {

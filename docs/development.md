@@ -35,10 +35,15 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
   close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
   highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). After the analog bands it tries HDZero's channels (R1–R8, E1, F1, F2, F4)
-  where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
+  each one more in the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
+  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
-  ends on an HDZero VTX, or an HDZ chip, switches it. The channel is remembered for the next start.
+  ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
+  of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
+  of tiles, lower on a short screen), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
+  Raceband on any other), and back on Analog the tab shows the analog band of the channel picked. A channel off
+  HDZero's (A1, say) stays watched as HDZero when System switches, with no tile lit. The channel is remembered for
+  the next start.
 - **Spectrum** — a spectrum analyser: the band swept over and over (5635–5955 MHz, or 5340–5640 for Lowband),
   each channel of the chosen band marked under it, the ones with something on the air lit and listed (any
   transmitter, analog or not, at least 2 MHz wide and 6 dB over the noise). A pass takes about two seconds
@@ -47,8 +52,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   is opened or the menu closed, which goes back to the channel. Besides the analog bands it can mark the
   channels of the digital systems flown beside them: **DJI** V1/V2 (the DJI FPV System's CH1–CH8; Walksnail
   Avatar uses the same ones), O3 and O4 (CH1–CH3 at 20 or 10 MHz and the one 40/60 MHz channel, from DJI's
-  spec pages: the O4's CH2 and CH3 are not the O3's), and **HDZero** (R1–R8, E1, F1, F2, F4; its unlockable
-  L1–L8 are the Lowband channels). A signal is then named by that system's channel, and for DJI by its width
+  spec pages: the O4's CH2 and CH3 are not the O3's), and **HDZero** in the two bands its goggles pick between:
+  Raceband (R1–R8, E1, F1, F2, F4) and Lowband (L1–L8, the analog Lowband's channels, which an HDZero VTX sends on
+  once unlocked). HDZero's band is the band's own, so its Lowband is swept over the low band's span, and picking
+  Raceband from there moves the band to R. A signal is then named by that system's channel, and for DJI by its width
   too, since DJI numbers its wide modes apart: 30 MHz or wider is V1/V2 at 50 Mbps (its CH1–CH3 are the 25 Mbps
   CH2, CH4 and CH6, per Oscar Liang's chart; DJI publishes only the 25 Mbps table) or the O3's or O4's widest
   channel. Analog video and HDZero can be watched: with HDZero's channels marked, picking one of them watches it as

@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string>
 
 #include "log.h"
 
@@ -155,20 +154,10 @@ bool may_be_digital(const WideRegion &r) {
 
 bool is_dji_frame(double frame_s) { return std::fabs(frame_s - kDjiFrame) <= kDjiFrameTol; }
 
-// HDZero's channels: Raceband, E1, F1, F2 and F4, and its unlockable L1-L8 (the analog low band's), as the app's
-// Plans.hdzero has them.
+// On one of HDZero's channels, either band's (kHdzChannels).
 bool on_hdzero_channel(double hz) {
-  static const std::vector<double> mhz = [] {
-    std::vector<double> v;
-    for (const auto &c : fpv_channels()) {
-      const std::string n = c.name;
-      if (n[0] == 'R' || n[0] == 'L' || n == "E1" || n == "F1" || n == "F2" || n == "F4") v.push_back(c.mhz);
-    }
-    return v;
-  }();
-  for (double c : mhz)
-    if (std::fabs(hz / 1e6 - c) <= kHdzMaxOffMhz) return true;
-  return false;
+  return std::any_of(kHdzChannels.begin(), kHdzChannels.end(),
+                     [&](const HdzChannel &c) { return std::fabs(hz / 1e6 - c.hz / 1e6) <= kHdzMaxOffMhz; });
 }
 }  // namespace
 

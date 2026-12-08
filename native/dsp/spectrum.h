@@ -1,6 +1,7 @@
 // fpvDROID: power spectrum and analog-video signal finding (the scanner's DSP half).
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -172,5 +173,19 @@ struct FpvChannel {
 const std::vector<FpvChannel> &fpv_channels();
 // Nearest standard channel within max_off_mhz, or nullptr.
 const FpvChannel *nearest_channel(double mhz, double max_off_mhz = 6.0);
+
+// HDZero's channels, in frequency order: the two bands its goggles pick between ("HDZero Band"), the Lowband, L1-L8
+// (the analog low band's channels, which its VTX sends on once unlocked: hdzero-vtx common.h FREQ_L1..L8), and
+// Raceband, which is R1-R8 and the four more its VTX offers (E1, F1, F2, F4); the app's HdzBand has the same. The
+// scan tries them for HDZero (hdz_scan.h), and the sweep takes a block on one of them for HDZero (digital.h, judge).
+struct HdzChannel {
+  const char *name;
+  double hz;
+};
+inline constexpr std::array<HdzChannel, 20> kHdzChannels{{
+    {"L1", 5362e6}, {"L2", 5399e6}, {"L3", 5436e6}, {"L4", 5473e6}, {"L5", 5510e6}, {"L6", 5547e6}, {"L7", 5584e6},
+    {"L8", 5621e6}, {"R1", 5658e6}, {"R2", 5695e6}, {"E1", 5705e6}, {"R3", 5732e6}, {"F1", 5740e6}, {"F2", 5760e6},
+    {"R4", 5769e6}, {"F4", 5800e6}, {"R5", 5806e6}, {"R6", 5843e6}, {"R7", 5880e6}, {"R8", 5917e6},
+}};
 
 }  // namespace kp
