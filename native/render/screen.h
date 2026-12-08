@@ -42,6 +42,10 @@ class Screen {
   using Clock = std::chrono::steady_clock;
 
 public:
+  // Odd while the renderer has a picture, even when it turns to the colour bars. Counting transitions lets
+  // the UI notice a loss even if another picture arrives between two of its status polls.
+  int64_t picture_generation() const { return _picture_generation.load(std::memory_order_relaxed); }
+
   Screen() : _th([this] { loop(); }) {}
   ~Screen() {
     {
@@ -486,6 +490,7 @@ private:
     float inset = 0, gain = 0, bright = 1;  // gain: the picture against NO SIGNAL; bright: the picture's own
     auto t_prev = Clock::now(), t_frame = t_prev;
     bool live = false;  // a frame within kStaleSeconds
+    int64_t generation = 0;  // only the render thread publishes transitions
     bool held = false;  // a stale picture stays up, dimmed, instead of fading into NO SIGNAL (hold())
     // Where the fades are headed: a live picture all the way up; a stale one dimmed (never brightened) and, unless
     // it is held, gone into NO SIGNAL.
@@ -558,6 +563,11 @@ private:
       } else if (live && std::chrono::duration<double>(now - t_frame).count() >= kStaleSeconds) {
         live = false;
       }
+      // A deliberate hold keeps the old picture on screen. Publish its loss when the hold expires and
+      // the fade can actually begin. No lock or JNI callback on the decoder or display thread.
+      const bool has_picture = live || (held && (generation & 1));
+      if (has_picture != static_cast<bool>(generation & 1))
+        _picture_generation.store(++generation, std::memory_order_relaxed);
       // ease the picture's way into the preview, and its fade, toward where they are headed: a live picture
       // comes up four times as fast as a stale one goes
       const float istep = dt / kInsetSeconds, gstep = dt / kFadeSeconds;
@@ -596,6 +606,7 @@ private:
   }
 
   std::mutex _m;
+  std::atomic<int64_t> _picture_generation{0};
   std::condition_variable _cv, _done;
   // handed over under _m
   ANativeWindow *_win_next = nullptr;

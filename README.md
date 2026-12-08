@@ -58,6 +58,32 @@ The app remembers your channel for next time.
 
 ## Features
 
+### Analog DVR
+
+With an NTSC or PAL picture locked, tap **Record** at the top right of the full-screen picture.
+**Stop recording** saves a video-only H.264 MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
+In **Menu → Recording**, **Auto-record** starts a clip after one second of stable analog video.
+**Auto-stop** saves the clip when the picture begins fading to colour bars. Both switches default to off
+and work independently. Stopping by hand keeps Auto-record paused until a new feed is acquired.
+With both switches on, a feed that returns after Auto-stop starts a new MP4. Leave Auto-stop off to keep
+the same clip open across signal loss. The clip contains the received picture, including any camera OSD.
+Choose **4:3** or **16:9** in **View → Aspect ratio**. Recording uses that shape and lists the supported resolutions for it.
+**Bitrate** defaults to **Balanced**. The three presets follow the output resolution. **Custom bitrate...** keeps your
+entered Mb/s across resolutions. The menu shows the target for the next clip.
+
+| Resolution | Low | Balanced | Best |
+| --- | ---: | ---: | ---: |
+| Default | 4 Mb/s | 6 Mb/s | 9 Mb/s |
+| 720p | 5 Mb/s | 7.5 Mb/s | 11.25 Mb/s |
+| 1080p | 8 Mb/s | 12 Mb/s | 18 Mb/s |
+| 1440p | 16 Mb/s | 24 Mb/s | 36 Mb/s |
+
+**Default** resolution
+uses 640 × 480 (4:3) or 960 × 540 (16:9) for NTSC, and 768 × 576 or 1024 × 576 for PAL. Larger choices
+upscale to 720p, 1080p or 1440p at the selected aspect using the live preview's bicubic filter. The menu
+offers sizes supported by the phone's hardware encoder at the camera's field rate. The recorder can skip
+pictures when busy so live viewing can carry on.
+
 ### Spectrum
 
 ![The Spectrum tab during a sweep, with a DJI signal, an analog one and two Wi-Fi networks](https://github.com/user-attachments/assets/75744b8d-fa79-4152-b092-8f783b886e94)

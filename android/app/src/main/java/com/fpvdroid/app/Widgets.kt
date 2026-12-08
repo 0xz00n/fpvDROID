@@ -159,22 +159,29 @@ class PreviewTile(ctx: Context) : View(ctx) {
     }
 }
 
-/** The one thing on screen when the picture is tapped: brings the menu back. */
-class MenuHint(ctx: Context) : TextView(ctx) {
+/** Controls drawn directly over live video share the Menu button's translucent surface and touch target.
+ * The minimum width suits Menu and Record. Longer labels and the recording indicator can use more room. */
+@SuppressLint("ViewConstructor")
+class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
     init {
-        text = "MENU"
+        text = caption
+        setAllCaps(true)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         typeface = Skin.MEDIUM
         letterSpacing = 0.22f
-        setTextColor(Color.WHITE)
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(Skin.TEXT_3, Color.WHITE)))
         gravity = Gravity.CENTER
         includeFontPadding = false
         isClickable = true
+        isFocusable = true
+        minWidth = dpi(132f)
+        minHeight = dpi(48f)
+        setPadding(dpi(18f), 0, dpi(18f), 0)
         background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
             rounded(Color.argb(150, 10, 12, 15), dp(24f), Color.argb(70, 255, 255, 255), dpi(1f)), rounded(Color.WHITE, dp(24f)))
     }
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dpi(132f), dpi(48f))
 }
 
 /** One choice out of a few, side by side; the white thumb slides to the chosen one. */

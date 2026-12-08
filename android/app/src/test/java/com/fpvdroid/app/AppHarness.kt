@@ -221,7 +221,7 @@ abstract class AppHarness {
     // ------------------------------------------------------------------------------------------ views
     val root: FrameLayout get() = (activity.findViewById<ViewGroup>(android.R.id.content)).getChildAt(0) as FrameLayout
     val menu: MenuView get() = views().filterIsInstance<MenuView>().single()
-    val hint: MenuHint get() = views().filterIsInstance<MenuHint>().single()
+    val hint: PictureButton get() = views().filterIsInstance<PictureButton>().single { it.text == "MENU" }
 
     fun views(from: View = activity.window.decorView): List<View> {
         val out = ArrayList<View>()
@@ -254,7 +254,9 @@ abstract class AppHarness {
         settle()
     }
 
-    fun pill(text: String): PillButton = views(menu).filterIsInstance<PillButton>().first { it.text.toString() == text }
+    fun pill(text: String): TextView = views(menu).filterIsInstance<TextView>().first {
+        (it is PillButton || it is PictureButton) && it.text.toString() == text
+    }
 
     /** The picture, small, at the foot of the rail: tapping it closes the menu. */
     fun preview(): PreviewTile = views(menu).filterIsInstance<PreviewTile>().single()

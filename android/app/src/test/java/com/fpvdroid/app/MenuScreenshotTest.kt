@@ -44,6 +44,7 @@ class MenuScreenshotTest {
         var peeking = false
         override fun onTune() {}
         override fun onScan() {}
+        override fun onRecord() {}
         override fun onView() {}
         override fun onPicture() {}
         override fun onSignal() {}
@@ -169,11 +170,19 @@ class MenuScreenshotTest {
     fun closedError() = shoot("closed_error", Tab.CHANNEL, MenuState(tone = Tone.ERROR, headline = "Adapter problem",
         detail = "The radio didn't start. ${UsbLink.REPLUG}", action = "Try again"), 2400, 1080, tuned) { it.close() }
 
-    /** The one thing on screen when the picture is tapped. */
+    /** The longer Stop recording label shares the Menu pill's style and has room for the status dot. */
+    @Test @Config(qualifiers = PHONE)
+    fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
+        live.copy(recordStd = "NTSC", recording = true), 2400, 1080, tuned) {
+        it.close()
+        layout(it, 2400, 1080)
+    }
+
+    /** The hint shown when the picture is tapped. */
     @Test @Config(qualifiers = PHONE)
     fun hint() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
-        val hint = MenuHint(activity)
+        val hint = PictureButton(activity, "MENU")
         hint.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         hint.layout(0, 0, hint.measuredWidth, hint.measuredHeight)
         val bitmap = Bitmap.createBitmap(hint.measuredWidth, hint.measuredHeight, Bitmap.Config.ARGB_8888)

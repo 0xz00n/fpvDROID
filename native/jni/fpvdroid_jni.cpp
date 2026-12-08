@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "dvr.h"
 #include "log.h"
 #include "radio.h"
 #include "screen.h"
@@ -151,7 +152,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   std::call_once(made, [] {
     forward_stderr();
     g_screen = std::make_unique<Screen>();
-    g_radio = std::make_unique<Radio>([](const Frame &f) { g_screen->post(f); });
+    g_radio = std::make_unique<Radio>([](const Frame &f) {
+      g_screen->post(f);
+      if (!f.hdzero) offer_dvr(f);
+    });
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -252,6 +256,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setPicture(JNIEnv *, jclass,
   p.strips = strips;
   if (g_radio) g_radio->set_picture(p);
   if (g_screen) g_screen->set_strips(p.strips);
+}
+
+JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_Native_pictureGeneration(JNIEnv *, jclass) {
+  return g_screen ? g_screen->picture_generation() : 0;
 }
 
 // The picture's delay on screen (render/latency.h), over the last second, as JSON.

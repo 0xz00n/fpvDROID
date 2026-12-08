@@ -6,6 +6,7 @@
 #include <string>
 
 #include "latency.h"
+#include "dvr_queue.h"
 
 using namespace kp;
 
@@ -111,7 +112,49 @@ static void the_window_for_the_app_and_the_log() {
   CHECK(none.find("\"refresh_hz\":0.0,\"front\":false}") != std::string::npos);
 }
 
+// A stalled recorder holds its oldest slot while the decoder keeps posting strips. No suffix of a
+// dropped picture may go to the encoder even if the reader frees a slot halfway down that picture.
+static void dvr_stalled_and_partial_fields() {
+  DvrQueue q(1, 2);
+  std::vector<uint8_t> px(8, 0);
+  Frame f{px.data(), 1, 2, 0, 2, {1, 2}};
+  for (int i = 1; i <= 3; ++i) {
+    px[0] = uint8_t(i);
+    q.offer(f);
+  }
+  const auto *held = q.front();
+  CHECK(held && held->rgbx[0] == 1 && held->captured_ns == 2000000000);
+  f.y1 = 1;
+  q.offer(f);  // full; this field must be skipped
+  q.release();
+  f.y0 = 1; f.y1 = 2;
+  q.offer(f);
+  CHECK(q.dropped == 1);
+  for (int i = 2; i <= 3; ++i) {
+    CHECK(q.front() && q.front()->rgbx[0] == i);
+    q.release();
+  }
+  CHECK(!q.front());
+  f.y0 = 0; f.y1 = 1;
+  q.offer(f);  // a stream gap hides the end of this field
+  px[0] = 7;
+  q.offer(f);
+  CHECK(!q.front() && q.dropped == 2);
+  px[0] = 99; px[4] = 9;
+  f.y0 = 1; f.y1 = 2; f.times.t_last = 5;
+  q.offer(f);
+  CHECK(q.front() && q.front()->rgbx[0] == 7 && q.front()->rgbx[4] == 9 && q.front()->captured_ns == 5000000000);
+  q.release();
+  f.hdzero = true; f.height = 3; f.y0 = 0;
+  q.offer(f);
+  CHECK(!q.front() && !q.changed);
+  f.hdzero = false;
+  q.offer(f);
+  CHECK(!q.front() && q.changed);
+}
+
 int main() {
+  dvr_stalled_and_partial_fields();
   whole_fields();
   replaced_presents_go_up_with_the_next();
   the_window_for_the_app_and_the_log();

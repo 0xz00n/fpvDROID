@@ -411,7 +411,7 @@ void HdzWatch::decode_loop() {
         }
         _set.osd.draw(osd, rgbx.data(), m.w, m.h, y0, y1);
       }
-      _frames(Frame{rgbx.data(), m.w, m.h, y0, y1, f.times});
+      _frames(Frame{rgbx.data(), m.w, m.h, y0, y1, f.times, true});
       if (f.row1 == m.rows) {  // (a frame is counted at its last rows)
         decoded++;
         _last_frame_ms = ms_now();

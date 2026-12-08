@@ -75,6 +75,9 @@ public:
   bool has_picture() const { return _have; }
   // The whole viewport, into framebuffer `target` (0 = the window surface).
   void draw(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene);
+  // Fill a square-pixel recording surface with the last upload using the preview's Catmull-Rom filter.
+  // The caller chooses its aspect through the target dimensions. Draw only the decoded picture.
+  void draw_upscaled(unsigned target, int width, int height);
   // Front-buffer drawing (front_buffer.h), where what was drawn before is still on the screen: only the part of
   // the viewport that shows the picture's rows [y0, y1), and nothing cleared. Only where that is all that can have
   // changed: the last draw() was into the same target at the same size, with the same view and scene, and of the

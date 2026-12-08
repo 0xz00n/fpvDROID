@@ -60,6 +60,14 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
+    // Recording preferences are independent. Existing installs retain manual start and stop.
+    var autoRecord by pref("auto_record", false)
+    var autoStop by pref("auto_stop", false)
+    var dvrResolution by pref("dvr_resolution", DvrResolution.DEFAULT)
+    var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)
+    // Earlier builds wrote the bitrate key when the user explicitly saved a rate. Preserve that choice.
+    var dvrQuality by pref("dvr_quality", if (prefs.contains("dvr_bitrate_bps")) DvrQuality.CUSTOM else DvrQuality.BALANCED)
+    val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)
     var hdzero by pref("channel_hdz", false)                 // the channel is watched as HDZero (else analog)
     // view
     var wide by pref("wide", false)                          // an analog camera's shape: false 4:3, true 16:9
