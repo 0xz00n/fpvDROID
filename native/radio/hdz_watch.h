@@ -40,6 +40,10 @@
 
 namespace kp {
 
+// Low latency (HdzWatch::Settings::strips): the picture rows (8 lines each) of a strip, ~2 ms of picture: 9 strips a
+// 720p60 frame, 7 a 540p90 crop frame, 14 a 1080p30 frame. (kepyur's phone value, 02fcec9.)
+constexpr int kHdzStripRows = 10;
+
 class HdzWatch {
 public:
   // What the app has set for every HDZero watch: the radio's to keep, each watch's to read as it goes. Any thread.
@@ -49,6 +53,10 @@ public:
     // Debug (KP_HDZ_PIN): the front-end thread on the fastest core: 1 always, 0 never, -1 when one core is faster
     // than all the others. Takes effect within 0.1 s.
     std::atomic<int> pin{-1};
+    // Low latency (PictureOpts::strips): each frame goes to the screen in strips of kHdzStripRows picture rows as the
+    // equalizer completes them (Frame::y0, y1), instead of whole once its last symbol is in. From the next batch of
+    // symbols on.
+    std::atomic<bool> strips{false};
   };
   struct Setup {
     double shift_hz;     // where the carrier is in the stream, from its centre
@@ -122,16 +130,17 @@ private:
     bool gap = false;  // batches before this one were lost: the frame in progress is lost
     double t_sampled = 0;
   };
-  // one frame's picture stream on its way to the decoder
+  // one frame's picture stream on its way to the decoder, or a strip of it
   struct Cells {
-    std::vector<uint8_t> cells;
+    std::vector<uint8_t> cells;             // of picture rows row0 <= r < row1, from row0's first cell
     const hdz::Mode *mode = &hdz::k720p60;  // how the cells make a picture
-    double t_sampled = 0;                   // of the bank whose symbols completed the frame
+    int row0 = 0, row1 = 0;
+    LineTimes times{};                      // when their lines were taken (0: not known)
   };
   static constexpr size_t kBQueue = 16;          // ~3 ms
   static constexpr size_t kFrontEndQueue = 256;  // ~50 ms
   static constexpr size_t kEqQueue = 256;        // ~50 ms, about 5 symbols (43 kB) each
-  static constexpr size_t kDecodeQueue = 4;      // frames
+  static constexpr size_t kDecodeQueue = 4;      // frames (a strip joins the one of its frame still queued)
 
   bool two() const { return _setup.antennas == Diversity::Combine; }  // both antennas go through the decoder
   bool best() const { return _setup.antennas == Diversity::Best; }    // one at a time: _sel picks

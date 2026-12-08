@@ -36,6 +36,17 @@ public:
     }
     _cv.notify_one();
   }
+  // push(), but v is first offered to the newest entry still queued: merge(newest, v) true means that one took v in,
+  // and v is not queued (its buffer is then merge's to keep, as the lost entry's is lost's: both are called under the
+  // queue's lock). For work that can join what is ahead of it (a frame's strips, when the reader is behind).
+  template <class Merge, class Lost>
+  void push_merging(T &&v, Merge &&merge, Lost &&lost) {
+    {
+      std::lock_guard<std::mutex> l(_m);
+      if (!_q.empty() && merge(_q.back(), v)) return;
+    }
+    push(std::move(v), std::forward<Lost>(lost));
+  }
   // Full, the writer waits for the reader to make room.
   void push_waiting(T &&v) {
     {

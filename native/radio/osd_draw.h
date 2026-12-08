@@ -29,7 +29,9 @@ public:
   bool has_font() const;
   // Into a w x h picture of RGBX bytes (HDZero's 960 x 720): the screen in osd. Only cells that are not empty, and of
   // those only the glyph's pixels that are not transparent, are written.
-  void draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const;
+  void draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const { draw(osd, rgbx, w, h, 0, h); }
+  // ... into its lines y0 <= y < y1 only (a strip of a picture that comes in strips)
+  void draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, int y1) const;
 
 private:
   // One glyph's pixels: 0 transparent, else 0xff000000 | B << 16 | G << 8 | R (the picture's byte order)

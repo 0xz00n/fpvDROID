@@ -112,7 +112,10 @@ public:
   void set_hdz_pin(int mode) { _hdz_settings.pin = mode; }
   // The decoder's picture switches (video.h), for the watch that is running and those after it. Takes effect
   // within a line of video (no retune). Any thread.
-  void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
+  void set_picture(const PictureOpts &p) {
+    _picture.store(p, std::memory_order_relaxed);
+    _hdz_settings.strips = p.strips;  // (HDZero's pictures in strips too)
+  }
   struct ComboStatus {
     Diversity mode = Diversity::Off;
     Combiner::Stats s;  // the last second; the time offset between the paths as of its end (none while Off)

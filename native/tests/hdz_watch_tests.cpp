@@ -147,6 +147,50 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(!st.log().empty());
 }
 
+// A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down
+// the picture, in order, each with the times of its own lines; and the pictures they finish are the whole-frame
+// watch's, picture for picture. (A strip may be larger: one joins the one before it while that waits for a decoder
+// that is behind, as under the thread sanitizer.)
+static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
+  const auto hash = [](const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+  };
+  struct Got {
+    std::vector<uint64_t> pictures;  // each finished picture's hash
+    int parts = 0, out_of_order = 0, odd_size = 0, bad_times = 0;
+  } got[2];  // whole frames, strips
+  for (int k = 0; k < 2; k++) {
+    HdzWatch::Settings settings;
+    settings.strips = k == 1;
+    Got &g = got[k];
+    int next_y = 0;
+    {
+      HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &f) {
+        g.parts++;
+        g.out_of_order += f.y0 != 0 && f.y0 != next_y;
+        g.odd_size += !f.finished() && (f.y1 - f.y0) % (8 * kHdzStripRows) != 0;
+        g.bad_times += !(f.times.t_first < f.times.t_last);
+        next_y = f.finished() ? 0 : f.y1;
+        if (f.finished()) g.pictures.push_back(hash(f.data, size_t(f.width) * f.height * 4));
+      });
+      play(watch, banks, 2);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  const auto in_whole = [&](uint64_t h) { return std::count(got[0].pictures.begin(), got[0].pictures.end(), h) > 0; };
+  const int same = static_cast<int>(std::count_if(got[1].pictures.begin(), got[1].pictures.end(), in_whole));
+  if (g_verbose)
+    std::printf("%s in strips: %zu pictures from %d strips (%d the whole-frame watch's), whole: %zu\n", mode.name,
+                got[1].pictures.size(), got[1].parts, same, got[0].pictures.size());
+  CHECK(got[0].parts == static_cast<int>(got[0].pictures.size()));  // whole frames: one part each
+  CHECK(got[1].pictures.size() >= got[0].pictures.size() * 9 / 10 && !got[1].pictures.empty());
+  CHECK(same == static_cast<int>(got[1].pictures.size()));
+  CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
+  CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
 // A watch whose pictures go nowhere (a screen that takes one and then no more): its decode queue fills and loses
 // frames, and lost() counts them with the status's own count. Whatever the computer's speed: the queue loses its
 // first frame once the decoder has made six, however long that takes it (under the thread sanitizer it makes ten a
@@ -282,6 +326,8 @@ int main(int argc, char **argv) {
   // sanitizer, and its pictures are too long to lose: 9 to 18 of the 36 came, where a third is asked for. The decoder
   // with two antennas in 1080p30 is in kp_hdz_tests.)
   a_watch(banks_of_the_vtx(hdz::k1080p30), Diversity::Off, 4, hdz::k1080p30);
+  a_watch_in_strips(banks, hdz::k720p60);
+  a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);
   a_watch_cut_short(banks);
   std::printf("kp_hdz_watch_tests: %d checks, %d failed\n", g_checks, g_failed);

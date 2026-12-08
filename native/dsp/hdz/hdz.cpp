@@ -7,7 +7,7 @@ namespace hdz {
 Decoder::Decoder(Options o)
     : fe_(o.offset_hz, o.avg_cycles, o.antennas),
       rgbx_(size_t(MAX_W) * MAX_H * 4),
-      on_cells_([this](const uint8_t *cells, size_t n, const Mode &mode) {
+      on_cells_([this](const uint8_t *cells, size_t n, const Mode &mode, int, int) {  // (no strips: whole frames)
         decode_frame(mode, cells, n, rgbx_.data(), &prof_);
         (*on_frame_)(rgbx_.data(), mode);
       }) {}

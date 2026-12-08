@@ -55,8 +55,9 @@ struct Mode {
   int luma, chroma;  // a unit's cells: two luma blocks of `luma` (8 x 8 pixels each), then its colour's two halves
                      // (Cb, Cr) of `chroma`
 
-  constexpr int unit() const { return 2 * (luma + chroma); }                   // cells
-  constexpr size_t stream() const { return size_t(rows) * units * unit(); }  // cells of a frame's picture
+  constexpr int unit() const { return 2 * (luma + chroma); }                 // cells
+  constexpr size_t row_cells() const { return size_t(units) * unit(); }    // cells of a picture row
+  constexpr size_t stream() const { return size_t(rows) * row_cells(); }  // cells of a frame's picture
   constexpr int cycle() const { return long_every * frame + 1; }              // symbols in long_every frames
   // The symbols from the first that carries the picture's cells to the one that brings its last, the next frame's
   // symbol TAIL_END (as the screen's latency counts them: render/latency.h).
@@ -81,19 +82,18 @@ constexpr auto largest(Of of) {
 constexpr int MAX_W = largest(&Mode::w), MAX_H = largest(&Mode::h), MAX_ROWS = largest(&Mode::rows);
 constexpr size_t MAX_STREAM = largest(&Mode::stream);
 
-// A frame's mode from the symbols after its header, read one at a time (the frame's symbol s from 0, whether it is of
-// the header's kind, whether it has picture points). A real 720p60 VTX's header goes on for 3 symbols after the 13
-// (symbols 16 to 18) and its picture begins at 19, whatever the signal (an overloaded one too); 1080p30's goes on to
-// 34 and 540p90 crop's to 54. So: fewer than 5 of symbols 19 to 26 of the header's kind is 720p60, told at 26; else
-// 4 or more of 43 to 50 with picture points is 1080p30 (of the frames recorded: 7 or 8 every time) and fewer 540p90
-// crop (0 nearly every time: counting the header's kind there instead misread one 540p90 frame in 20, a weak one's
-// header symbols being of neither kind), told at 50.
+// A frame's mode from the symbols after its header, read one at a time (the frame's symbol s from 0: a picture symbol,
+// or one of the header's kind, as symbol_kind.h tells them). A real 720p60 VTX's header goes on for 3 symbols after
+// the 13 (symbols 16 to 18) and its picture begins at 19, whatever the signal (an overloaded one too); 1080p30's goes
+// on to 34 and 540p90 crop's to 54. So: fewer than 5 of symbols 19 to 26 of the header's kind is 720p60, told at 26;
+// else 4 or more picture symbols in 43 to 50 is 1080p30 (of the frames recorded: 7 or 8 every time) and fewer 540p90
+// crop (0 nearly every time), told at 50.
 class ModeReader {
  public:
   static constexpr int SHORT_FROM = 19, SHORT_TO = 26, LONG_FROM = 43, LONG_TO = 50;
   // The frame's mode once symbol s tells it (once a frame), else null.
-  const Mode *symbol(int s, bool header_like, bool picture) {
-    if (s >= SHORT_FROM && s <= SHORT_TO) header_like_ += header_like;
+  const Mode *symbol(int s, bool picture) {
+    if (s >= SHORT_FROM && s <= SHORT_TO) header_like_ += !picture;
     if (s == SHORT_TO && header_like_ < 5) return &k720p60;
     if (s >= LONG_FROM && s <= LONG_TO) picture_ += picture;
     if (s == LONG_TO && header_like_ >= 5) return picture_ >= 4 ? &k1080p30 : &k540p90crop;
@@ -165,15 +165,18 @@ class VtxMode {
     const uint64_t frame = uint64_t(said->frame);
     return (gap == frame || gap == frame + 1) && vote_.told(*said);
   }
-  // That frame's symbol s (from 0), if its header was seen: of the header's kind or not, with picture points or not.
-  // False when with it the frame says another mode than mode(): its header was misread, or the VTX's new mode is not
-  // settled yet. Either way it is no picture of this mode.
-  bool symbol(int s, bool header_like, bool picture) {
-    const Mode *said = reader_.symbol(s, header_like, picture);
+  // That frame's symbol s (from 0), if its header was seen: a picture symbol, or one of the header's kind. False when
+  // with it the frame says another mode than mode(): its header was misread, or the VTX's new mode is not settled
+  // yet. Either way it is no picture of this mode.
+  bool symbol(int s, bool picture) {
+    const Mode *said = reader_.symbol(s, picture);
     if (!said) return true;
     said_ = said, agreed_ = said == &mode();
     return agreed_;
   }
+  // The frame under way has said its mode (by its symbol 26 or 50). One begun without its header is not read, and
+  // never does.
+  bool frame_said() const { return said_ != nullptr; }
   // The last frame read said mode(). Only then may frames be started on schedule, their header not seen: a 1080p30
   // frame is three of 540p90 crop's and two of 720p60's, so its headers fit their schedules too, and frames started
   // on those would be its picture's middle.

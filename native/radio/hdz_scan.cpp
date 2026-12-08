@@ -42,7 +42,7 @@ std::optional<Pilot> try_hdz(const HdzTry &t, const std::vector<std::complex<flo
   }
   const double shift_hz = t.ch.hz - centre_hz;
   hdz::FrontEnd fe(shift_hz);
-  fe.push(iq.data(), x.size(), [](const uint8_t *, size_t, const hdz::Mode &) {});
+  fe.push(iq.data(), x.size(), [](const uint8_t *, size_t, const hdz::Mode &, int, int) {});
   const hdz::Status st = fe.status();
   KP_LOGI("scan: HDZero %s %.0f MHz (carrier %+.2f MHz of the centre) -> %s evm %.1f dB", t.ch.name, t.ch.hz / 1e6,
           shift_hz / 1e6, st.locked ? "HDZERO" : "no lock", st.evm_db);

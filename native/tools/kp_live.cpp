@@ -45,10 +45,11 @@ int main(int argc, char **argv) {
     else if (k == "--msps" && i + 1 < argc) watch_rate = std::atoi(argv[++i]) == 20 ? 2 : 1;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
+    else if (k == "--strips") pic.strips = true;  // low latency (the app's Vsync off): pictures in strips
     else if (k == "-v") set_log_debug(true);
     else {
       std::fprintf(stderr, "usage: kp_live [--scan | --watch MHZ [--hdz] | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
-                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth]\n");
+                   "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--comb] [--smooth] [--strips]\n");
       return 2;
     }
   }
@@ -56,7 +57,7 @@ int main(int argc, char **argv) {
   std::signal(SIGTERM, [](int) { g_stop = true; });
   std::signal(SIGPIPE, [](int) { g_stop = true; });
   Radio radio([&](const Frame &f) {
-    if (frames) {
+    if (frames && f.finished()) {  // (with --strips: once a picture's last strip is in)
       std::fwrite(f.data, 1, static_cast<size_t>(f.width) * f.height * 4, stdout);
       std::fflush(stdout);
     }

@@ -4,11 +4,13 @@
 // it (--osd-font), and without its picture-stream dumps for the Python comparison (--bits, --from-bits,
 // --coef-from-bits).
 //
-//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--osd] [--frames]
+//   hdz_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] [--chunk PAIRS] [--osd] [--frames]
 //                       [--osd-font BMP] [--b REC_b.cs16 [--select]]
 //   hdz_replay REC.cs16 --bench [--offset HZ] [--start S] [--seconds S] [--avg N] [--chunk PAIRS] [--b REC_b.cs16]
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
+// --snr DB: white noise added to each antenna, the recording's power (antenna A's first chunk, DC out) that many dB over
+// the noise inside the signal's 23 MHz (kepyur's, 66ecb98). The recording's own noise is still in it.
 // Prints the status at the end: frames, lock, carrier, clock, EVM, frames dropped, the VTX's mode as the decoder
 // learned it, and the speed (wall time of the decoding against the recording's length). Of a VTX whose status
 // packet names a mode the decoder does not take (1080p24 and the like: dsp/hdz/mode.h, undecoded_mode) the decoder
@@ -25,9 +27,12 @@
 // --bench: the recording loaded into memory and decoded three times; the best speed and the time per stage.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -46,6 +51,7 @@ namespace {
 struct Args {
   const char *rec = nullptr, *b = nullptr, *osd_font = nullptr;  // b: the second antenna's recording
   double offset = -1.98e6, start = 0, seconds = 1e30;
+  std::optional<double> snr;  // --snr
   int avg = 8;
   size_t chunk = 65536;
   bool frames = false, bench = false, osd = false, select = false;
@@ -135,9 +141,23 @@ int replay(const Args &a) {
   uint64_t left = uint64_t(std::min(a.seconds * 40e6, 1e18));
   double wall = 0;
   size_t got;
+  std::mt19937 rng(1);
+  std::normal_distribution<float> gauss(0.f, 1.f);
+  float noise_sd = -1;  // --snr: per I and Q, from the first chunk
+  const auto add_noise = [&](int16_t *x, size_t n) {
+    if (noise_sd < 0) {
+      double p = 0, mi = 0, mq = 0;
+      for (size_t i = 0; i < n; i++) mi += x[2 * i], mq += x[2 * i + 1], p += double(x[2 * i]) * x[2 * i] + double(x[2 * i + 1]) * x[2 * i + 1];
+      p = p / double(n) - (mi / double(n)) * (mi / double(n)) - (mq / double(n)) * (mq / double(n));
+      noise_sd = float(std::sqrt(p / std::pow(10, *a.snr / 10) * 40e6 / 23e6 / 2));
+    }
+    for (size_t i = 0; i < 2 * n; i++) x[i] = int16_t(std::lrint(std::clamp(x[i] + noise_sd * gauss(rng), -32768.f, 32767.f)));
+  };
   while (left && (got = std::fread(buf.data(), 4, std::min<uint64_t>(left, a.chunk), in)) > 0) {
+    if (a.snr) add_noise(buf.data(), got);
     if (in_b) {
       const size_t got_b = std::fread(buf_b.data(), 4, got, in_b);
+      if (a.snr) add_noise(buf_b.data(), got_b);
       if (got_b < got) {
         std::fprintf(stderr, "hdz_replay: %s is shorter than %s: stopped after %.3f s\n", a.b, a.rec, double(pairs + got_b) / 40e6);
         left = got = got_b;  // this last piece, then stop
@@ -233,6 +253,7 @@ int main(int argc, char **argv) {
       else if (more && !std::strcmp(argv[i], "--start")) a.start = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--seconds")) a.seconds = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--avg")) a.avg = std::atoi(argv[++i]);
+      else if (more && !std::strcmp(argv[i], "--snr")) a.snr = std::atof(argv[++i]);
       else if (more && !std::strcmp(argv[i], "--chunk")) a.chunk = size_t(std::max(1L, std::atol(argv[++i])));
       else if (more && !std::strcmp(argv[i], "--osd-font")) a.osd_font = argv[++i];
       else if (!std::strcmp(argv[i], "--frames")) a.frames = true;
@@ -243,6 +264,6 @@ int main(int argc, char **argv) {
     }
     return a.bench ? bench(a) : replay(a);
   }
-  die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--avg N] "
+  die("usage: hdz_replay REC.cs16 [--b REC_b.cs16 [--select]] [--offset HZ] [--start S] [--seconds S] [--snr DB] [--avg N] "
       "[--chunk PAIRS] [--osd] [--frames [--osd-font BMP]] [--bench]");
 }

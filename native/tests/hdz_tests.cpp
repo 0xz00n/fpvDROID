@@ -161,7 +161,7 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
   Run r;
   Sent sent{tx};
   double sum = 0;
-  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
     const double best = sent.nearest(cells, n, mode);
     r.other_mode += &mode != &tx.mode();
     r.frames++;
@@ -251,15 +251,15 @@ static void nothing_there() {
   std::vector<int16_t> x(2 * 16384);
   for (int bank = 0; bank < 400; bank++) {
     for (auto &v : x) v = int16_t(std::lround(nd(rng)) * 16);
-    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &) { frames++; });
+    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &, int, int) { frames++; });
   }
   CHECK(frames == 0);
   CHECK(!fe.status().locked);
 }
 
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
-// alone loses the frames of its fades and the re-lock after each; combined, carrier by carrier, nothing after the first
-// lock is lost.
+// alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
+// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -281,7 +281,28 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.worst >= 0.999);
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
-  CHECK(a.worst < 0.9);  // (A alone holds through some of a fade, and gives the frames it spoils)
+  CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
+}
+
+// A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
+// headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
+// frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
+// after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
+// none under 0.5.
+static void a_weak_signal() {
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 8;
+    const double secs = m == &hdz::k1080p30 ? 1.0 : 0.5;
+    const Run r = decode(o, secs, Ants::A);
+    const int sent = int(secs * m->fps());
+    show((std::string(m->name) + ", 8 dB").c_str(), r);
+    CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode)
+    CHECK(r.worst >= 0.5 && r.mean >= 0.52);
+    CHECK(r.other_mode == 0 && r.st.mode == m);
+  }
 }
 
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
@@ -427,6 +448,64 @@ static void a_clean_1080p30_signal() {
   CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
 }
 
+// Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
+// down the picture without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell,
+// in each mode; and so they are with the strips switched on and off anywhere in a frame (as the setting can be).
+static void strips_add_up() {
+  constexpr int kRows = 10;
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd whole(1e6), strips(1e6), switched(1e6);
+    strips.set_strips(kRows);
+    std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
+    struct Join {  // a frame put together from its strips
+      std::vector<uint8_t> cells;
+      int next_row = 0, parts = 0, gaps = 0, short_strips = 0, odd_cells = 0;
+    } join[2];
+    const auto on_whole = [&](const uint8_t *cells, size_t n, const hdz::Mode &, int row0, int row1) {
+      CHECK(row0 == 0 && row1 == m->rows);
+      frames[0].emplace_back(cells, cells + n);
+    };
+    const auto joining = [&](int k) {
+      return [&, k](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
+        Join &j = join[k];
+        j.cells.insert(j.cells.end(), cells, cells + n);
+        j.parts++;
+        j.gaps += row0 != j.next_row;
+        j.short_strips += row1 < mode.rows && row1 - row0 != kRows;
+        j.odd_cells += row1 < mode.rows && n != (row1 - row0) * mode.row_cells();  // (a strip's cells are its rows')
+        j.next_row = row1 == mode.rows ? 0 : row1;
+        if (row1 == mode.rows) frames[1 + k].push_back(std::move(j.cells)), j.cells.clear();
+      };
+    };
+    const hdz::FrontEnd::FrameFn on_strips = joining(0), on_switched = joining(1);
+    std::mt19937 rng(5);
+    constexpr size_t kChunk = 4096;  // (a chunk at a time: the switch can fall anywhere in a frame)
+    std::vector<int16_t> a(2 * kChunk);
+    const double seconds = m == &hdz::k1080p30 ? 0.6 : 0.3;
+    for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kChunk) {
+      tx.next(a.data(), nullptr, kChunk);
+      whole.push(a.data(), kChunk, on_whole);
+      strips.push(a.data(), kChunk, on_strips);
+      switched.set_strips(rng() % 3 ? kRows : 0);
+      switched.push(a.data(), kChunk, on_switched);
+    }
+    if (g_verbose)
+      std::printf("strips, %s: %zu frames whole, %zu from %d strips, %zu from %d with the strips switched\n", m->name,
+                  frames[0].size(), frames[1].size(), join[0].parts, frames[2].size(), join[1].parts);
+    CHECK(frames[0].size() >= 13);  // (13 frames of 1080p30 in 0.6 s, 18 of 720p60 in 0.3 s, 27 of 540p90 crop)
+    CHECK(frames[1] == frames[0]);
+    CHECK(frames[2] == frames[0]);
+    CHECK(join[0].parts >= int(frames[0].size()) * (m->rows / kRows));
+    CHECK(join[0].gaps == 0 && join[0].short_strips == 0 && join[1].gaps == 0);
+    CHECK(join[0].odd_cells == 0 && join[1].odd_cells == 0);
+  }
+}
+
 // How the VTX's mode is settled from what its frames say (mode.h ModeVote): 720p60 for a start, another mode from a
 // fresh one's first frames at once, from a settled one only by MODE_CHANGE more frames for it than against, so a
 // burst of misread frames moves nothing; each other mode counted apart.
@@ -463,10 +542,7 @@ static void a_reading_votes_where_its_frame_ends() {
   // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
   const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
     bool agrees = true;
-    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) {
-      const bool picture = s >= hdztx::header_end(of);
-      agrees &= v.symbol(s, s >= 3 && !picture, picture);
-    }
+    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of));
     return agrees;
   };
   // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
@@ -494,6 +570,39 @@ static void a_reading_votes_where_its_frame_ends() {
   CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
 }
 
+// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
+// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
+// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
+// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
+// symbols around it, as the header's kind are.
+static void the_kinds_of_symbol() {
+  constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
+  hdz::SymbolKinds k(kLook);
+  uint64_t s = 0;
+  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
+    int got = 0;
+    for (int i = 0; i < n; i++) got += k.picture(s++, share);
+    return got;
+  };
+  CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
+  CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
+  CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
+  CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
+  // but the 50th
+  bool first = true, quiet = false, under_fixed = true, loud = true;
+  for (uint64_t sym = 0; sym <= 60 + kLook; sym++) {
+    k.came(sym, sym == 50 ? 1.2f : 1.0f);
+    if (sym == 1 + kLook) first = k.faded_picture(1, 0.15f);  // (not known: nothing came two before it)
+    if (sym == 40 + kLook) quiet = k.faded_picture(40, 0.15f), under_fixed = k.faded_picture(40, 0.05f);
+    if (sym == 50 + kLook) loud = k.faded_picture(50, 0.15f);
+  }
+  CHECK(quiet && !under_fixed && !loud && !first);
+  CHECK(k.faded_picture(60, 0.15f));
+  k.reset();  // a new run of symbols: none of those came in it
+  CHECK(!k.faded_picture(60, 0.15f));
+}
+
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
 // transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
 // 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
@@ -514,7 +623,7 @@ static void a_vtx_that_changes_mode() {
     o.seed = 7 + uint64_t(&seg - segs);
     hdztx::Transmitter tx(o);
     Sent sent{tx};
-    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
       const double best = sent.nearest(cells, n, mode);
       const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
       seg.first = false;
@@ -686,13 +795,16 @@ int main(int argc, char **argv) {
   the_scans_try();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
+  the_kinds_of_symbol();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
+  strips_add_up();
   a_vtx_that_says_a_mode_not_decoded();
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
+  a_weak_signal();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();

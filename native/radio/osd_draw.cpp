@@ -27,7 +27,7 @@ bool OsdPainter::has_font() const {
   return _font != nullptr;
 }
 
-void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const {
+void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, int y1) const {
   std::shared_ptr<const Font> font;
   {
     std::lock_guard<std::mutex> l(_m);
@@ -36,8 +36,9 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const {
   if (!font || osd.cols <= 0 || osd.rows <= 0 || w <= 0 || h <= 0) return;
   // the goggles' 1280 x 720 screen on this picture: as tall, squeezed to its width
   const float sx = w / 1280.f, sy = h / 720.f;
-  const int x0 = osd.cols == 50 ? 20 : 640 - osd.cols * kGlyphW / 2;
-  const int y0 = osd.rows == 18 ? 40 : 360 - osd.rows * kGlyphH / 2;
+  const int ox = osd.cols == 50 ? 20 : 640 - osd.cols * kGlyphW / 2;
+  const int oy = osd.rows == 18 ? 40 : 360 - osd.rows * kGlyphH / 2;
+  const int from = std::max(y0, 0), to = std::min(y1, h);
   const int rows = std::min(osd.rows, int(hdz::Osd::ROWS)), cols = std::min(osd.cols, int(hdz::Osd::COLS));
   for (int r = 0; r < rows; r++)
     for (int c = 0; c < cols; c++) {
@@ -45,9 +46,9 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const {
       if (v == 0) continue;
       const uint32_t *g = &font->px[size_t(v) * kGlyphH * kGlyphW];
       // the cell's pixels in the picture, each from the glyph's pixel under its middle
-      const int px0 = int((x0 + c * kGlyphW) * sx), px1 = int((x0 + (c + 1) * kGlyphW) * sx);
-      const int py0 = int((y0 + r * kGlyphH) * sy), py1 = int((y0 + (r + 1) * kGlyphH) * sy);
-      for (int y = std::max(py0, 0); y < std::min(py1, h); y++) {
+      const int px0 = int((ox + c * kGlyphW) * sx), px1 = int((ox + (c + 1) * kGlyphW) * sx);
+      const int py0 = int((oy + r * kGlyphH) * sy), py1 = int((oy + (r + 1) * kGlyphH) * sy);
+      for (int y = std::max(py0, from); y < std::min(py1, to); y++) {
         const int gy = std::min(kGlyphH - 1, int((y - py0 + 0.5f) / sy));
         uint8_t *row = rgbx + size_t(y) * w * 4;
         for (int x = std::max(px0, 0); x < std::min(px1, w); x++) {

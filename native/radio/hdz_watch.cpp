@@ -108,7 +108,8 @@ private:
 };
 
 // A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
-// split follows whichever core is faster at the moment and a helper that wakes late costs nothing.
+// split follows whichever core is faster at the moment and a helper that wakes late costs nothing. A strip of a few
+// rows is done by the caller alone (waking the helper is not worth it).
 class RowPair {
 public:
   explicit RowPair(bool fast_cores) : _helper([this, fast_cores] { help(fast_cores); }) {}
@@ -120,11 +121,14 @@ public:
     _cv.notify_all();
     _helper.join();
   }
-  // One frame's picture stream to its mode.w x mode.h x 4 bytes. Back when every row is done.
-  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx) {
+  // `count` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
+  // first row's first line (rows do not depend on each other: blocks.h decode_rows). Back when every row is done.
+  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count) {
     _next = 0;
+    _end = count;
     _rgbx = rgbx;
     _mode = &mode;
+    if (count <= kHdzStripRows) return rows(cells);
     {
       std::lock_guard<std::mutex> l(_m);
       _job = &cells;
@@ -138,8 +142,7 @@ public:
 
 private:
   void rows(const std::vector<uint8_t> &cells) {
-    for (int r; (r = _next.fetch_add(1)) < _mode->rows;)
-      hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1);
+    for (int r; (r = _next.fetch_add(1)) < _end;) hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1);
   }
   void help(bool fast_cores) {
     boost_thread("hdz decode helper");
@@ -165,6 +168,7 @@ private:
   uint8_t *_rgbx = nullptr;                    // where the frame under way goes, and its mode (set before _job)
   const hdz::Mode *_mode = &hdz::k720p60;
   std::atomic<int> _next{0};
+  int _end = 0;         // the rows under way: _next up to _end (set before _job)
   std::thread _helper;  // last: it starts with the rest in place
 };
 }  // namespace
@@ -339,11 +343,26 @@ void HdzWatch::equalize_loop() {
   const void *link_fe = nullptr;
   std::vector<std::vector<hdz::EqIn>> done;  // batches the front end's equalizer side gave back
   double t_sampled = 0;                      // the batch in hand's
-  // one frame's picture stream, to the decode thread. The decoder is behind: its oldest frame goes
-  const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
-    Cells f{_cpool.take(), &mode, t_sampled};
+  // The decoder is behind: a strip joins the one before it while that is still queued (its rows follow that one's),
+  // and when the queue is full its oldest entry goes.
+  const auto join = [this](Cells &ahead, Cells &next) {
+    if (ahead.mode != next.mode || ahead.row1 != next.row0) return false;
+    ahead.cells.insert(ahead.cells.end(), next.cells.begin(), next.cells.end());
+    ahead.row1 = next.row1, ahead.times.t_last = next.times.t_last;
+    _cpool.give(std::move(next.cells));
+    return true;
+  };
+  const auto lost = [this](Cells &oldest, Cells &) { _cpool.give(std::move(oldest.cells)); };
+  // a frame's picture rows row0 <= r < row1, to the decode thread: their cells, and when their lines were taken (their
+  // share of the frame's picture symbols up to the symbol that completed them)
+  const hdz::FrontEnd::FrameFn on_cells = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
+    Cells f{_cpool.take(), &mode, row0, row1, {}};
     f.cells.assign(cells, cells + n);
-    _dq.push(std::move(f), [this](Cells &lost, Cells &) { _cpool.give(std::move(lost.cells)); });
+    if (t_sampled > 0) {
+      const double last = t_sampled - kLastLineAgoS;
+      f.times = {last - mode.picture_symbols() * kSymS * (row1 - row0) / mode.rows, last};
+    }
+    _dq.push_merging(std::move(f), join, lost);
   };
   Batch b;
   while (!_stop) {
@@ -352,6 +371,7 @@ void HdzWatch::equalize_loop() {
       if (b.gap) b.fe->equalize_gap();  // symbols are missing: the frame in progress goes, the next start is awaited
       done.clear();
       t_sampled = b.t_sampled;
+      b.fe->set_strips(_set.strips ? kHdzStripRows : 0);
       b.fe->equalize(std::move(b.syms), on_cells, done);  // (it keeps the batch a few rounds: hdz::EqIn)
       if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets || b.fe.get() != link_fe) {
         std::lock_guard<std::mutex> l(_sm);
@@ -368,7 +388,9 @@ void HdzWatch::equalize_loop() {
 void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
   keep_off_slow_cores("hdz decode", _setup.fast_cores);
+  // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
   std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
+  const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
   RowPair rows(_setup.fast_cores);
   hdz::Osd osd;
   Load load(_load_decode);
@@ -378,20 +400,21 @@ void HdzWatch::decode_loop() {
     if (_dq.pop(f, kPopMs, _stop)) {
       const auto ta = Clock::now();
       const hdz::Mode &m = *f.mode;
-      rows.decode(f.cells, m, rgbx.data());
-      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD into the picture, as the data link has it now
+      if (&m != shape) std::fill(rgbx.begin(), rgbx.end(), 0), shape = &m;  // another shape: black until its rows come
+      const int y0 = 8 * f.row0, y1 = 8 * f.row1;
+      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0);
+      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD into those lines, as the data link has it now
         {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;
         }
-        _set.osd.draw(osd, rgbx.data(), m.w, m.h);
+        _set.osd.draw(osd, rgbx.data(), m.w, m.h, y0, y1);
       }
-      Frame out{rgbx.data(), m.w, m.h, 0, m.h, {}};
-      const double picture_s = m.picture_symbols() * kSymS;
-      if (f.t_sampled > 0) out.times = {f.t_sampled - kLastLineAgoS - picture_s, f.t_sampled - kLastLineAgoS};
-      _frames(out);
-      decoded++;
-      _last_frame_ms = ms_now();
+      _frames(Frame{rgbx.data(), m.w, m.h, y0, y1, f.times});
+      if (f.row1 == m.rows) {  // (a frame is counted at its last rows)
+        decoded++;
+        _last_frame_ms = ms_now();
+      }
       load.add(since_s(ta));
       _cpool.give(std::move(f.cells));
     }
