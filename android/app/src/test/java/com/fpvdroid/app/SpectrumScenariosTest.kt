@@ -365,8 +365,8 @@ class SpectrumScenariosTest : AppHarness() {
     // ------------------------------------------------------------------------------------------ told apart by the radio
     /**
      * What the radio judged digital by itself ("kind" in the spectrum) says so before the channel's name, whose ever
-     * channels are marked, and picking it tunes nothing, unless it is HDZero: that is watched as HDZero. An analog
-     * signal beside it is named and tuned as ever.
+     * channels are marked, and picking it tunes nothing, unless it is HDZero: that is watched as HDZero, in either band.
+     * An analog signal beside it is named and tuned as ever.
      */
     @Test
     fun whatTheRadioJudgesDigitalSaysSoOnItsChipAndIsNotTuned() {
@@ -412,6 +412,11 @@ class SpectrumScenariosTest : AppHarness() {
         click(usedChip("R5"))   // not judged: an analog channel, tuned as analog
         assertEquals(call("watch", 5806e6, true), fake.last("watch"))
         assertFalse(savedSettings().hdzero)
+        pickSystem(ChannelSystem.HDZERO)
+        advance(300)
+        click(usedChip("HDZero narrow R6"))   // the narrow band's: HDZero too, on its channel
+        assertEquals(call("watch", 5843e6, true, "hdzero"), fake.last("watch"))
+        assertTrue(savedSettings().hdzero)
     }
 
     /** A verdict that goes (the radio no longer says it) takes the name back to the channel alone, and tuning with it. */

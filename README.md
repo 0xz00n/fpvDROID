@@ -2,7 +2,7 @@
 
 fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
 Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps and 1080p30 modes) with the
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps, narrow-band and 1080p30 modes) with the
 pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
@@ -76,10 +76,11 @@ The app remembers your channel for next time.
 - Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then offers HDZero's own two bands, as
   its goggles do: Raceband (R1–R8, E1, F1, F2 and F4) and Lowband (L1–L8, for a VTX with its low band unlocked).
   Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop), or
-  1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and says it on the status line. The VTX's
-  other modes (720p30 and 50, 540p60, 16:9 540p90, 1080p24) are not decoded yet: the app shows no picture then, and
-  the status line says which mode the VTX is in. The flight controller's OSD is drawn over the picture as the HDZero
+- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 or its crop, 720 × 536
+  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and
+  says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
+  been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
+  no picture then, and the status line says which mode the VTX is in. The flight controller's OSD is drawn over the picture as the HDZero
   goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to see the OSD's characters in
   their own proportions.
 - On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's

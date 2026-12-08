@@ -2,7 +2,8 @@
 // GPL-2.0: native/radio/watch_hdz.cpp), here a part of its own. It runs the decoder (dsp/hdz) on up to five threads
 // after the DSP thread, as kepyur does:
 //   DSP thread         bank(): each bank unpacked (int16 I, Q = the 12-bit value x 16, as the decoder was checked on),
-//                      its level read, the better antenna taken (Best), and resampled (40 -> 27 MS/s)
+//                      its level read, the better antenna taken (Best), and resampled (40 -> 27 MS/s, or 17 in the
+//                      narrow band); while the front end has no lock, the band the samples show (dsp/hdz/band.h)
 //   antenna B thread   with Combine: antenna B's delay and resampler; the DSP thread waits for it when its queue is
 //                      full (both resamplers must see the same banks)
 //   front-end thread   finds and corrects each symbol (FrontEnd::push_sync), kept on the fastest core where one is
@@ -30,6 +31,7 @@
 #include <thread>
 #include <vector>
 
+#include "band.h"
 #include "diversity.h"
 #include "hdz.h"
 #include "osd_draw.h"
@@ -62,10 +64,12 @@ public:
     double shift_hz;     // where the carrier is in the stream, from its centre
     Diversity antennas;  // Off: A alone. Combine: both through the decoder. Best: one at a time (dsp/hdz/select.h)
     bool fast_cores;     // its threads kept off the slowest cores (thread_placement.h)
+    hdz::Band band = hdz::Band::Wide;  // the wide (every mode but one) or the narrow (540p60)
   };
   // The watch as the status and the log show it. As made: a watch before its first bank.
   struct Status {
     Diversity antennas = Diversity::Off;
+    hdz::Band band = hdz::Band::Wide;  // Setup::band: the band watched
     hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
     // The VTX's mode where its status packet names one the decoder does not take (dsp/hdz/mode.h, undecoded_mode):
     // then the front end gives no frame (fe.held counts them), and this mode is named in place of fe.mode. nullptr
@@ -85,7 +89,8 @@ public:
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
     // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(), "rate" rate();
-    // "antennas"), then its own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded)
+    // "antennas"), then its own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded,
+    // "band": 27 or 17, its MS/s)
     // and "link" (the data link). Each begins with a comma.
     void json(std::ostream &o) const;
     // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
@@ -115,6 +120,10 @@ public:
   uint64_t lost() const { return _fq.dropped() + _eq.dropped() + _dq.dropped(); }
   // Its busiest thread's share of its time, as last measured (Status's loads). Any thread.
   double load() const { return std::max({_load_b.load(), _load_fe.load(), _load_eq.load(), _load_decode.load()}); }
+  // The band its samples show while its front end has no lock (dsp/hdz/band.h BandProbe: two stretches of 3.3 ms in a
+  // row, a quarter of a second apart): another than Setup::band means the VTX is in the other band, and the watch must
+  // be made again for it. Setup::band until then. Any thread.
+  hdz::Band band() const { return _band; }
 
 private:
   // 27 MS/s samples on their way to the front end, one block per bank
@@ -162,6 +171,8 @@ private:
   hdz::Resampler _rs;
   hdz::AntennaSelect _sel;
   std::vector<int16_t> _iq, _iq_b;        // the bank as int16 I, Q (the 12-bit value x 16), each antenna
+  hdz::BandProbe _probe;                  // while the front end has no lock: the band its samples show
+  std::atomic<hdz::Band> _band;           // band()
   double _lv_power = 0, _lv_power_b = 0;  // sum of I^2 + Q^2 over the stretch so far, each antenna
   size_t _lv_samples = 0;
 

@@ -6,7 +6,7 @@
 //              [--wifi CH | --wifi-quiet CH] [--wifi-db 20]
 //   kp_gen OUT --digital KIND [--mhz 5769] [--centre MHZ] [--snr 20] [--width MHZ] [--seconds 0.25]
 //   kp_gen OUT --hdz [--mhz 5769] [--centre MHZ (default the 5 MHz grid point nearest)] [--snr 30] [--seconds 1]
-//              [--hdz-mode 720p60 | 540p90 | 1080p30]
+//              [--hdz-mode 720p60 | 540p90crop | 1080p30 | 960x720p60 | 540p90 | 540p60]
 //
 // Writes OUT.cs16 (int16 I,Q at 40 MS/s, 12-bit values << 4, like wsdr_probe) and OUT.json (sample_rate,
 // centre_hz, and what is on the air), which kp_replay and the simulated receiver (kp_sim, KP_SIM_FILE) read.
@@ -26,7 +26,9 @@
 //
 // --hdz: an HDZero VTX the decoder takes (tools/hdz_tx.h: built from what the decoder reads, not the VTX's firmware),
 // sending a test card (bars, a ramp, a box that moves a block a frame) at the level the radio's gain aims for, --snr
-// its density over the noise's, in 720p60 or (--hdz-mode) the VTX's 540p90 crop or 1080p30 (dsp/hdz/mode.h). kp_sim
+// its density over the noise's, in 720p60 or (--hdz-mode) another of the decoder's modes (dsp/hdz/mode.h), with
+// the VTX's status packet on its data link (which tells the decoder 960x720p60 and 540p90 from 720p60 and 540p90
+// crop; 540p60 is in the narrow band). kp_sim
 // plays it as the adapter would: watch it with kp_sim --watch MHZ --hdz, or find
 // it with --scan. Where kp_sim loops the recording the stream jumps, and the decoder locks again (a frame or two).
 //
@@ -34,6 +36,7 @@
 // --wifi-quiet CH one that only sends its beacons, for the Spectrum tab's Wi-Fi (dsp/wifi.h). kp_sim takes the
 // recording for one centred on 5770 MHz and moves it without filtering, and the subcarriers past 18 MHz of the centre
 // are left out, so keep the channel near the middle: 153 (5765 MHz) with --centre 5770, and the VTX off it (--mhz 5785).
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -180,6 +183,7 @@ int write_hdz(const std::string &out, double vtx_mhz, double centre_mhz, double 
   o.mode = &mode;
   o.offset_hz = (vtx_mhz - centre_mhz) * 1e6;
   o.snr_db = snr_db;
+  o.status = kp::hdztx::vtx_byte(mode);  // as a VTX sends it
   kp::hdztx::Transmitter tx(o);
   FILE *f = std::fopen((out + ".cs16").c_str(), "wb");
   if (!f) { std::fprintf(stderr, "cannot write %s.cs16\n", out.c_str()); return 1; }
@@ -214,7 +218,7 @@ int main(int argc, char **argv) {
                          "       kp_gen OUT --digital hdzero|narrow|dji|dji_idle|wifi|ofdm [--mhz F] [--centre F] [--snr DB]"
                          " [--width MHZ] [--seconds S]\n"
                          "       kp_gen OUT --hdz [--mhz F] [--centre F] [--snr DB] [--seconds S]"
-                         " [--hdz-mode 720p60|540p90|1080p30]\n");
+                         " [--hdz-mode 720p60|540p90crop|1080p30|960x720p60|540p90|540p60]\n");
     return 2;
   }
   const std::string out = argv[1];
@@ -249,10 +253,13 @@ int main(int argc, char **argv) {
     else if (k == "--hdz") hdz = true;
     else if (k == "--hdz-mode" && i + 1 < argc) {
       const std::string m = argv[++i];
-      if (m == "720p60") hdz_mode = &hdz::k720p60;
-      else if (m == "540p90") hdz_mode = &hdz::k540p90crop;
-      else if (m == "1080p30") hdz_mode = &hdz::k1080p30;
-      else { std::fprintf(stderr, "--hdz-mode: 720p60, 540p90 or 1080p30, not %s\n", m.c_str()); return 2; }
+      hdz_mode = nullptr;
+      for (const hdz::Mode *mode : hdz::kModes) {  // the mode's name, its space left out ("540p90crop")
+        std::string name = mode->name;
+        name.erase(std::remove(name.begin(), name.end(), ' '), name.end());
+        if (m == name || m == mode->name) hdz_mode = mode;
+      }
+      if (!hdz_mode) { std::fprintf(stderr, "--hdz-mode: 720p60, 540p90crop, 1080p30, 960x720p60, 540p90 or 540p60, not %s\n", m.c_str()); return 2; }
     }
     else if (k == "--snr") snr_db = v();
     else if (k == "--width") width_mhz = v();

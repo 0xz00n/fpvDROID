@@ -342,6 +342,7 @@ private:
   // the DSP thread with the watch's first bank, replaced under _m (the status reads it there).
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
+  hdz::Band _hdz_band = hdz::Band::Wide;  // DSP thread: the band the HDZero watch is made in (radio_hdz.cpp)
   uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
 };
 

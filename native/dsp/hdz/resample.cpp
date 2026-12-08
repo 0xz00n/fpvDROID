@@ -52,11 +52,13 @@ void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b)
 // offset). The passband is flat to 10 MHz and droops to -0.8 dB at 11.5 MHz and -1.3 dB at the outermost carrier:
 // the equalizer takes that out with the channel (signal and noise droop alike), and it buys 24 taps for 40.
 // (32 taps at 13.15 MHz, beta 5.1 gave 55 dB and -0.5 dB: a third more work in the two fullest threads of a Quest
-// with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.)
-Resampler::Resampler(double offset_hz)
-    : h_(size_t(UP) * TAPS), re_(TAPS - 1 + BLOCK), im_(TAPS - 1 + BLOCK), osc_r_(BLOCK), osc_i_(BLOCK), cycles_per_sample_(-offset_hz / 40e6) {
-  const int len = UP * TAPS;
-  const double fs = 40e6 * UP, fc = 12.9e6 / fs, beta = 4.0, mid = (len - 1) / 2.0;
+// with two antennas, for 9 dB on what is noise unless another transmitter sits 15 to 20 MHz away.) The narrow band's
+// in proportion: UP 17, cutoff 8.12 MHz (kepyur's, bd401c4).
+Resampler::Resampler(double offset_hz, Band band)
+    : up_(msps(band)),
+      h_(size_t(up_) * TAPS), re_(TAPS - 1 + BLOCK), im_(TAPS - 1 + BLOCK), osc_r_(BLOCK), osc_i_(BLOCK), cycles_per_sample_(-offset_hz / 40e6) {
+  const int len = up_ * TAPS;
+  const double fs = 40e6 * up_, fc = (band == Band::Narrow ? 8.12e6 : 12.9e6) / fs, beta = 4.0, mid = (len - 1) / 2.0;
   std::vector<double> p(len);
   double sum = 0;
   for (int j = 0; j < len; j++) {
@@ -64,13 +66,20 @@ Resampler::Resampler(double offset_hz)
     p[j] = (t == 0 ? 2 * fc : std::sin(2 * M_PI * fc * t) / (M_PI * t)) * bessel_i0(beta * std::sqrt(std::max(0.0, 1 - r * r))) / bessel_i0(beta);
     sum += p[j];
   }
-  // branch ph, tap k = prototype[ph + UP * k]; stored so tap k multiplies the input k samples before the newest,
-  // reversed to line up with the delay line's oldest-first order; gain UP / 32768 (zero stuffing, int16 scale)
-  for (int ph = 0; ph < UP; ph++)
-    for (int k = 0; k < TAPS; k++) h_[size_t(ph) * TAPS + (TAPS - 1 - k)] = float(p[ph + UP * k] * UP / sum / 32768);
+  // branch ph, tap k = prototype[ph + up_ * k]; stored so tap k multiplies the input k samples before the newest,
+  // reversed to line up with the delay line's oldest-first order; gain up_ / 32768 (zero stuffing, int16 scale)
+  for (int ph = 0; ph < up_; ph++)
+    for (int k = 0; k < TAPS; k++) h_[size_t(ph) * TAPS + (TAPS - 1 - k)] = float(p[ph + up_ * k] * up_ / sum / 32768);
 }
 
 size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *out) {
+  // (the per-output loop's divisor a constant)
+  constexpr int narrow = msps(Band::Narrow), wide = msps(Band::Wide);
+  return up_ == narrow ? process_at<narrow>(iq, pairs, out) : process_at<wide>(iq, pairs, out);
+}
+
+template <int UP>
+size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float> *out) {
   size_t n_out = 0;
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers

@@ -100,10 +100,11 @@ internal class SpectrumPage(
 
     /**
      * Something picked on the tab (a carrier, a channel's name, a chip): tuned as it is named, unless it is digital. HDZero
-     * is watched too: a signal the radio judged HDZero, or one of HDZero's channels on its plan, on that channel.
+     * is watched too: a signal the radio judged HDZero (in either band: the radio tells the narrow band's 540p60 from the
+     * samples), or one of HDZero's channels on its plan, on that channel.
      */
     private fun pick(spot: Spot) {
-        val hdz = spot.kind == SignalKind.HDZERO ||
+        val hdz = spot.kind == SignalKind.HDZERO || spot.kind == SignalKind.HDZERO_NARROW ||
             (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
         // HDZero's channel the signal is on: its block's middle as a sweep measures it, within HDZ_SNAP_MHZ
         val ch = if (hdz) HdzBand.channelAt(spot.mhz, HDZ_SNAP_MHZ) else null

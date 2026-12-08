@@ -123,7 +123,7 @@ if(NOT ANDROID)
   # after
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)
   target_include_directories(kp_scan_tests PRIVATE radio)
-  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp)
+  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp hdz_dsp)  # (hdz_dsp: Pilot::band, band.h)
   target_compile_options(kp_scan_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME scan COMMAND kp_scan_tests)
   # the decoder's sync tracking, on a signal the test makes itself

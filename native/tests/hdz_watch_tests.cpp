@@ -94,7 +94,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   double level = 0;
   HdzWatch::Status st;
   {
-    HdzWatch watch({kOffsetHz, antennas, true}, settings, [&](const Frame &f) {
+    HdzWatch watch({kOffsetHz, antennas, true, mode.band}, settings, [&](const Frame &f) {
       // a whole picture of the test card, of the mode's size: its first bar is 75 % grey
       const bool card = f.width == mode.w && f.height == mode.h && f.y0 == 0 && f.y1 == mode.h &&
                         std::abs(f.data[(100 * mode.w + 60) * 4] - 191) <= 8 && f.times.t_first < f.times.t_last;
@@ -141,8 +141,9 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
         json.find("\"std\":\"" + st.std_name() + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"mode\":\"") + mode.name + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
-  CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":0") != std::string::npos);
-  // these banks have no data link: nothing tells the frames' mode but the frames, and nothing is held back
+  CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":") != std::string::npos);
+  CHECK(st.band == mode.band);
+  // nothing is held back: these banks have no data link, or one that names the mode their frames are in
   CHECK(!st.undecoded && st.fe.held == 0 && json.find("\"decoded\":true,\"held\":0,") != std::string::npos);
   CHECK(!st.log().empty());
 }
@@ -189,6 +190,28 @@ static void a_watch_in_strips(const Banks &banks, const hdz::Mode &mode) {
   CHECK(same == static_cast<int>(got[1].pictures.size()));
   CHECK(got[1].parts >= static_cast<int>(got[1].pictures.size()) * 3);  // (9 a 720p60 frame when the decoder keeps up)
   CHECK(got[1].out_of_order == 0 && got[1].odd_size == 0 && got[1].bad_times == 0);
+}
+
+// A VTX in the narrow band (540p60), watched first in the wide band: its front end never locks, and the samples show
+// the narrow band (band(), dsp/hdz/band.h) within half a second; the watch the radio then makes in the narrow band
+// gives its pictures, and its band stays.
+static void a_watch_in_the_wrong_band() {
+  const Banks banks = banks_of_the_vtx(hdz::k540p60, 0x33);
+  HdzWatch::Settings settings;
+  int frames = 0;
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Wide}, settings, [&](const Frame &) { frames++; });
+    play(watch, banks, 2);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(watch.band() == hdz::Band::Narrow);
+    CHECK(!watch.status().fe.locked);
+  }
+  CHECK(frames == 0);
+  {
+    HdzWatch watch({kOffsetHz, Diversity::Off, true, hdz::Band::Narrow}, settings, [&](const Frame &) {});
+    play(watch, banks, 2);
+    CHECK(watch.band() == hdz::Band::Narrow);
+  }
 }
 
 // A watch whose pictures go nowhere (a screen that takes one and then no more): its decode queue fills and loses
@@ -326,6 +349,11 @@ int main(int argc, char **argv) {
   // sanitizer, and its pictures are too long to lose: 9 to 18 of the 36 came, where a third is asked for. The decoder
   // with two antennas in 1080p30 is in kp_hdz_tests.)
   a_watch(banks_of_the_vtx(hdz::k1080p30), Diversity::Off, 4, hdz::k1080p30);
+  // the modes the status byte tells, the narrow band's among them (its front end at 17 MS/s)
+  a_watch(banks_of_the_vtx(hdz::k960x720p60, 0x55), Diversity::Off, 4, hdz::k960x720p60);
+  a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE), Diversity::Best, 4, hdz::k540p90);
+  a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60);
+  a_watch_in_the_wrong_band();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);

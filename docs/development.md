@@ -69,8 +69,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   **Digital** any other flat block 12–31 MHz wide that is there all the time or in a regular frame of its own.
   Analog video (its spectrum is not flat), Wi-Fi (bursts with no rhythm: named below), and anything narrower than 12 MHz
   (DJI's 10 MHz channels) or wider than 31 (DJI's 40 and 60 MHz modes: wider than a retune can see) are not
-  judged and keep their channel's name alone. A chip that says HDZero watches that channel as HDZero (the one within
-  6 MHz of the block's middle); one that says DJI, HDZero narrow or Digital tunes nothing. A
+  judged and keep their channel's name alone. A chip that says HDZero or HDZero narrow watches that channel as HDZero
+  (the one within 6 MHz of the block's middle; the radio tells the band itself); one that says DJI or Digital tunes
+  nothing. A
   signal does not always fit in one retune's 33 MHz: one cut between two neighbouring retunes is put back
   together, and since the two grids of passes cut a signal in different places, it may be judged on one of them
   only. So a verdict is kept until the retunes over it (those at the ends reach 16.5 MHz past the band shown) have
@@ -217,17 +218,42 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display
   is asked for the mode's rate (the status's `"rate"`: 90). The goggles name the mode by the first byte of the VTX's
   status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30, and six more:
-  `kStatusModes` in `mode.h`). The VTX's other modes (1080p24, 720p50 and 30, 540p60, the 16:9 540p90, 960 × 720p60)
-  are not decoded, and the symbols after their headers do not tell them apart (before 1080p30 was decoded its frames
-  read as 540p90 crop, and came out as noise). So the status byte vetoes: once the data link has a status packet
+  `kStatusModes` in `mode.h`). Three more modes are kepyur's (bd401c4, measured on a Nano 90 by fumimatsu):
+  960x720p60 (0x55: 960 × 720 at 60 fps in units of 56 cells, luma 20 and colour 8, read as 88 and 36 bits as
+  720p60's are), 540p90 (0xEE: the crop's format with units of 66 cells, 23 and 10, all 92 and 40 bits read; 720 × 536,
+  the encoder's lines, where kepyur's gives 540) and 540p60 (0x33: the VTX's narrow setting, 17 MS/s, frames 268
+  symbols apart, units of 62). The VTX's firmware confirms the units (its encoder's register 0x21 is half a unit's
+  cells in every format) and the sizes (its input registers), and the frames' timing is 720p60's and 540p90 crop's
+  (the same clocks), so the symbols after the headers cannot tell these from those: two status packets in a row that
+  name one tell it (`told_mode`, `VtxMode::told`; from then on the frames' readings only veto a frame of a mode they
+  tell, read as another, and vote no more, and the told mode stays through lost locks). Before the first packets
+  the frames decide among the three they tell, and a 960x720p60 or 540p90 VTX's frames, which read as none of them,
+  are given up. Where these three modes' headers end was not measured: their picture is taken from symbol 19 on (the
+  front end passes over the header's kind, as inside every picture) until five frames' pictures have begun, three
+  symbols over the line in a row, and from the median of where they began after that (`PictureStart` in `mode.h`; on
+  the synthetic transmitter at 8 dB, the header's last symbols, taken for picture now and then, slipped a frame here
+  and there before). The
+  loudness check of the weak-signal section starts where a frame's picture has begun in every mode (it was the mode's
+  first picture symbol plus 3: the same frames on the phone's recordings). The narrow band (`band.h`, kepyur's
+  detect.h): the cyclic prefix's correlation at each band's symbol period tells it from 3.3 ms of samples before any
+  lock. The scan's try tells it first and runs its front end in that band (the pilot keeps it for the watch), and a
+  watch whose front end has no lock looks every quarter second and is made again in the other band once two looks in
+  a row show it (`BandProbe`, `HdzWatch::band`; the status's
+  `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
+  same 40 (kepyur's resampler; its 20 MS/s input, a lighter stream, is not used here). Not run on a real VTX in any
+  of the three here. The VTX's other modes (1080p24, 720p50 and 30) are not decoded, and the symbols after their
+  headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90 crop, and came out as noise).
+  So the status byte vetoes: once the data link has a status packet
   naming one of those (`undecoded_mode`), the front end gives no frame on and counts them (`"hdz":{"held"}`;
   `hdz_replay` prints the count), the status names the VTX's mode instead, with no rate (`"std":"HDZero 1080p24"`,
   `"rate":0`, `"hdz":{"mode":"1080p24","decoded":false}`, "locked 1080p24 (not decoded)" in the log) and the app says
-  it cannot show that mode yet. The byte never picks between the decoded modes, and with no status packet (none decoded yet, or
-  a byte the goggles do not know) the frames decide alone: those before the first packet are shown, noise and all. A
+  it cannot show that mode yet. With no status packet (none decoded yet, or a byte the goggles do not know) the frames
+  decide alone: those before the first packet are shown, noise and all. A
   byte counts as decoded when `kModes` has a mode of the name the goggles give it, so a mode added to the decoder is
   shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
-  goggles'). Decoding the other modes needs a recording of each first.
+  goggles'). Decoding the other modes needs a recording of each first. The camera's aspect ratio is not a mode: the
+  status packet's byte 15 says it (0xAA 4:3, 0x55 16:9), and a 16:9 camera sends 720p60 or 1080p30 in the same format
+  as a 4:3 one, squeezed to the width the goggles stretch it back from; the app does not read it yet (View's 16:9).
 - **Weak signal** (kepyur's 66ecb98, adapted to the modes: what kind a symbol is, `native/dsp/hdz/symbol_kind.h`, and
   what the frames make of it, `FrontEnd::frame_symbol` and `start_frame`): kepyur's
   decoder told a frame's header symbols (QPSK-like, none of their cells on the inner points) from its picture
@@ -299,10 +325,12 @@ How it is tested here: kepyur checked its decoder on recordings of a real VTX, w
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
 lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine
-through fades, Best on an antenna that goes dark, 540p90 crop, 1080p30, a VTX that changes mode, and one whose status
-packet names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it); `kp_sim`
-plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90` or `1080p30`). Of the
-data link the synthetic signal has the status packet alone, and only where a test asks for it (no recording of a real
+through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60
+in the narrow band), the band told before a lock, a VTX that changes mode, and one whose status packet names a mode
+the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it, and one of a narrow VTX begun in
+the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode
+540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the data link
+the synthetic signal has the status packet alone (no recording of a real
 VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
 On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
 are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
@@ -538,8 +566,9 @@ KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz   # HDZero: "hd
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -i -
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --scan   # the analog bands, then "scan: HDZero R4 5769 MHz ... -> HDZERO", and it watches R4 as HDZero
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --diversity   # both antennas, combined in the decoder (--best: the better one)
-build/desktop/kp_gen rec/hdz90 --hdz --mhz 5769 --hdz-mode 540p90   # the same VTX in 540p90 crop (720 x 536 at 90 fps)
+build/desktop/kp_gen rec/hdz90 --hdz --mhz 5769 --hdz-mode 540p90crop   # the same VTX in 540p90 crop (720 x 536 at 90 fps)
 build/desktop/kp_gen rec/hdz30 --hdz --mhz 5769 --hdz-mode 1080p30   # and in 1080p30 (1440 x 1080)
+build/desktop/kp_gen rec/hdz60n --hdz --mhz 5769 --hdz-mode 540p60   # and in the narrow band (kp_sim moves its watch there)
 build/desktop/hdz_replay rec-134602.cs16 --b rec-134602_b.cs16 --offset 2e6 --osd   # one of the app's recordings (offset: its .json's shift_hz)
 build/desktop/hdz_replay rec-134602.cs16 --offset 2e6 --frames --osd-font android/app/src/main/assets/osd/BTFL_000.bmp | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM

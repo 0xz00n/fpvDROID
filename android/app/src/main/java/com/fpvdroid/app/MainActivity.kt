@@ -884,7 +884,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
         /** The VTX is in an HDZero [mode] ("1080p24") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
-        fun undecodedModeAdvice(mode: String) = "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 540p90 crop or 1080p30."
+        fun undecodedModeAdvice(mode: String) =
+            "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 1080p30 or one of its 540p modes."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

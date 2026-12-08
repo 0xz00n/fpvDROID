@@ -1,9 +1,11 @@
-// Mixer and resampler: 40 MS/s int16 I, Q -> 27 MS/s complex with the HDZero carrier at 0 Hz.
+// Mixer and resampler: 40 MS/s int16 I, Q -> the band's 27 (or 17) MS/s complex with the HDZero carrier at 0 Hz.
 #pragma once
 #include <complex>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+
+#include "band.h"
 
 namespace hdz {
 
@@ -14,24 +16,27 @@ void ramp(float *cr, float *ci, int n, double a, double b);
 
 class Resampler {
  public:
-  // offset_hz: where the carrier sits in the input; the output has it at 0 Hz.
-  explicit Resampler(double offset_hz);
+  // offset_hz: where the carrier sits in the input; the output has it at 0 Hz, at the band's rate (msps(band)).
+  explicit Resampler(double offset_hz, Band band = Band::Wide);
+  size_t capacity(size_t pairs) const { return pairs * up_ / DOWN + 2; }  // the most process writes for `pairs`
   // Take the input's offset out before the mixer: the mean of each whole BLOCK of inputs, as a running mean of the
   // last 64, comes off the blocks after it. For two antennas (the 8812BU's path B has ~21 LSB, 12 dB over one
   // carrier: on a channel tuned without a shift it fills the signal's empty centre). Call before the first process.
   void remove_dc() { dc_ = true; }
-  // Shift by -offset_hz, scale by 1 / 32768, resample by 27 / 40. `out` must hold pairs * 27 / 40 + 2 values.
+  // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
   // State carries across calls: any chunking gives the same output. Returns the number of values written.
   size_t process(const int16_t *iq, size_t pairs, std::complex<float> *out);
 
-  static constexpr int UP = 27, DOWN = 40, TAPS = 24;  // taps per polyphase branch
+  static constexpr int DOWN = 40, TAPS = 24;  // the input's rate, MS/s; taps per polyphase branch
 
  private:
+  template <int UP> size_t process_at(const int16_t *iq, size_t pairs, std::complex<float> *out);
+  const int up_;                             // the output's rate, MS/s (UP in the polyphase's terms)
   static constexpr int BLOCK = 4096;         // inputs per oscillator table; it is rebuilt at multiples of it
-  std::vector<float> h_;                     // UP x TAPS, branch-major, oldest input first
+  std::vector<float> h_;                     // up_ x TAPS, branch-major, oldest input first
   std::vector<float> re_, im_;               // mixed input: TAPS - 1 of history, then up to BLOCK new
   int fill_ = TAPS - 1;                      // valid samples in re_ / im_
-  int64_t t_ = int64_t(UP) * (TAPS - 1);     // next output: UP x (index of its newest input) + its phase
+  int64_t t_ = int64_t(up_) * (TAPS - 1);    // next output: up_ x (index of its newest input) + its phase
   std::vector<float> osc_r_, osc_i_;         // mixer: exp(2 pi i cycles_per_sample n) for the inputs of this BLOCK
   double cycles_per_sample_;
   uint64_t n_ = 0;                           // input samples so far
