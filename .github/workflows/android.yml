@@ -25,7 +25,7 @@ jobs:
     env:
       APK_DIR: android/app/build/outputs/apk/release
       # the release key's certificate (docs/development.md: Releases)
-      RELEASE_CERT_SHA256: 0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827
+      RELEASE_CERT_SHA256: 4299d9742a8f2696ae994c7c5b3812f741c966e6b0c543fca460a282494a6e82
     steps:
       - uses: actions/checkout@v4
         with:

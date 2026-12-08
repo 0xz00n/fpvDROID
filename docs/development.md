@@ -355,7 +355,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
 Everything comes from `shell.nix`:
 
 ```sh
-git clone https://github.com/Auburn/fpvDROID && cd fpvDROID
+git clone https://github.com/0xz00n/fpvDROID && cd fpvDROID
 git submodule update --init third_party/libusb third_party/wifi-sdr
 git -C third_party/wifi-sdr submodule update --init external/devourer
 nix-shell
@@ -386,15 +386,15 @@ Every APK CI publishes, the releases and the main pre-release, is signed with th
 installs over the one before and the app keeps its settings. The key lives in two repository secrets,
 `FPVDROID_KEYSTORE` (the PKCS12 keystore in base64) and `FPVDROID_KEYSTORE_PASSWORD`; the build fails without
 them. Keep a copy of the keystore and its password somewhere safe (a password manager): with a new key, every
-phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID`)
-has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no APK
+phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID-0xz00n`)
+has the SHA-256 `4299d9742a8f2696ae994c7c5b3812f741c966e6b0c543fca460a282494a6e82`, and CI publishes no APK
 signed with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
 
 ```sh
 keytool -genkeypair -keystore fpvdroid-release.p12 -storetype PKCS12 -alias fpvdroid \
-  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=fpvDROID"     # asks for the password
-base64 -w0 fpvdroid-release.p12 | gh secret set FPVDROID_KEYSTORE -R Auburn/fpvDROID
-gh secret set FPVDROID_KEYSTORE_PASSWORD -R Auburn/fpvDROID          # asks for it
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=fpvDROID-0xz00n"     # asks for the password
+base64 -w0 fpvdroid-release.p12 | gh secret set FPVDROID_KEYSTORE -R 0xz00n/fpvDROID
+gh secret set FPVDROID_KEYSTORE_PASSWORD -R 0xz00n/fpvDROID          # asks for it
 ```
 
 A release build signed with it on your own machine:
