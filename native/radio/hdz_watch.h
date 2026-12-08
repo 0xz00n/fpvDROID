@@ -120,6 +120,14 @@ public:
   uint64_t lost() const { return _fq.dropped() + _eq.dropped() + _dq.dropped(); }
   // Its busiest thread's share of its time, as last measured (Status's loads). Any thread.
   double load() const { return std::max({_load_b.load(), _load_fe.load(), _load_eq.load(), _load_decode.load()}); }
+  // What waits in its queues now: blocks of samples for the front end (with those still on their way through antenna
+  // B's resampler), batches of symbols for the equalizer, frames (or strips) for the decoder. A caller that can hold
+  // its banks back while these are long loses nothing to a full queue: the tests do, on a computer slower than the
+  // adapter. Any thread.
+  struct Queued {
+    size_t blocks = 0, batches = 0, frames = 0;
+  };
+  Queued queued() const { return {_bq.size() + _fq.size(), _eq.size(), _dq.size()}; }
   // The band its samples show while its front end has no lock (dsp/hdz/band.h BandProbe: two stretches of 3.3 ms in a
   // row, a quarter of a second apart): another than Setup::band means the VTX is in the other band, and the watch must
   // be made again for it. Setup::band until then. Any thread.
@@ -195,7 +203,7 @@ private:
   std::atomic<float> _fps{0};
   std::atomic<int64_t> _last_frame_ms{-1};
   mutable std::mutex _sm;  // the status's values below
-  hdz::Status _stat{};     // the front end's, each second
+  hdz::Status _stat{};     // the front end's, every 0.1 s
   hdz::Osd _osd{};         // the data link's (the OSD screen), as the equalizer thread last had it
   double _level = 0, _level_a = 0, _level_b = 0;
 
