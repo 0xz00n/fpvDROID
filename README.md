@@ -28,12 +28,17 @@ cannot decode them.
 
 ## Install
 
-Download [`fpvdroid-main.apk`](https://github.com/Auburn/fpvDROID/releases/download/main-latest/fpvdroid-main.apk)
-from the [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest) and open it on the
-phone. That release is rebuilt on every change to `main`, so the link always gives the newest build.
+Download [`fpvdroid.apk`](https://github.com/Auburn/fpvDROID/releases/latest/download/fpvdroid.apk) from the
+[latest release](https://github.com/Auburn/fpvDROID/releases/latest) and open it on the phone. A newer release
+installs over it and keeps your settings.
 
-It is a debug build signed with the build server's key. If a fpvDROID you built yourself is on the phone,
-uninstall it first. An older kepyur build is a separate app and stays installed until you remove it.
+For changes that are not in a release yet, the [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest)
+has `fpvdroid-main.apk`, rebuilt on every change to `main`. It is signed with the same key as the releases, so you
+can move between the two and keep your settings.
+
+APKs from before version 0.1.0 were each signed with a different key. If one of those is on the phone, or a
+fpvDROID you built yourself, uninstall it first (its settings go with it). An older kepyur build is a separate app
+and stays installed until you remove it.
 
 ## Watching
 

@@ -1,5 +1,9 @@
-# Build the debug APK on every push to main and publish it as the rolling "main" pre-release
-# (tag main-latest, replaced each time). No versioned releases yet.
+# On every push to main: build the release APK, signed with the project's key (the FPVDROID_KEYSTORE and
+# FPVDROID_KEYSTORE_PASSWORD secrets, docs/development.md: Releases) and checked against that key's certificate, and
+# publish it as the rolling "main" pre-release (tag main-latest, replaced each time).
+# When versionName in android/app/build.gradle.kts names a version that has no release yet, also open a draft release
+# for it (vX.Y.Z at this commit) with the APK and the changes since the last version. Publishing it is left to a person:
+# the tag is made then.
 name: android
 
 on:
@@ -10,6 +14,7 @@ on:
 permissions:
   contents: write
 
+# a newer push cancels the run before it; the newer run then drafts any version the cancelled one would have
 concurrency:
   group: main-apk
   cancel-in-progress: true
@@ -17,8 +22,14 @@ concurrency:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      APK_DIR: android/app/build/outputs/apk/release
+      # the release key's certificate (docs/development.md: Releases)
+      RELEASE_CERT_SHA256: 0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the version tags and the history since the last one, for the release notes
 
       # devourer only: its own submodules are vendor driver trees the build does not use
       - name: Submodules
@@ -40,23 +51,77 @@ jobs:
           key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}
           restore-keys: gradle-
 
+      - name: Release key
+        env:
+          KEYSTORE: ${{ secrets.FPVDROID_KEYSTORE }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::error::The FPVDROID_KEYSTORE secret is not set (docs/development.md: Releases)"
+            exit 1
+          fi
+          # base64, with any line breaks or blanks it was pasted with left out
+          tr -d '[:space:]' <<< "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "FPVDROID_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
       # the toolchain (Android SDK/NDK, JDK, Gradle, CMake, mipsel binutils) comes from shell.nix
       - name: Build
-        run: nix-shell --run scripts/build-android.sh
+        env:
+          FPVDROID_KEYSTORE_PASSWORD: ${{ secrets.FPVDROID_KEYSTORE_PASSWORD }}
+        run: nix-shell --run "scripts/build-android.sh release"
 
-      - name: Publish the main release
+      # an APK signed with any other key would install over none of the ones before it: nothing goes out unless it
+      # carries the release key's certificate
+      - name: Check the signing key
+        run: |
+          certs=$(nix-shell --run '"$ANDROID_HOME"/build-tools/35.0.1/apksigner verify --print-certs "$APK_DIR/app-release.apk"')
+          echo "$certs"
+          if ! grep -qx "Signer #1 certificate SHA-256 digest: $RELEASE_CERT_SHA256" <<< "$certs"; then
+            echo "::error::The APK is not signed with the release key (certificate SHA-256 $RELEASE_CERT_SHA256)"
+            exit 1
+          fi
+
+      - name: Publish the main build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp android/app/build/outputs/apk/debug/app-debug.apk fpvdroid-main.apk
+          cp "$APK_DIR/app-release.apk" fpvdroid-main.apk
           short=$(git rev-parse --short HEAD)
           {
-            echo "Debug APK built from \`main\` at ${short}:"
+            echo "APK built from \`main\` at ${short}:"
             echo
             git log -1 --format='%s'
             echo
-            echo "Rolling build, replaced on every push to main. Install: \`adb install -r fpvdroid-main.apk\`."
+            echo "Rolling build, replaced on every push to main. It is signed with the same key as the releases," \
+              "so either installs over the other. Install: \`adb install -r fpvdroid-main.apk\`."
           } > notes.md
           gh release delete main-latest --yes --cleanup-tag || true
           gh release create main-latest fpvdroid-main.apk --prerelease --target "$GITHUB_SHA" \
             --title "main (${short})" --notes-file notes.md
+
+      - name: Draft a release for a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # the version the APK was built with (versionName, X.Y.Z: build.gradle.kts checks that)
+          ver=$(jq -er '.elements[0].versionName' "$APK_DIR/output-metadata.json")
+          tag=v$ver
+          # finds a draft too, which has no tag until it is published
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag has a release already"
+            exit 0
+          fi
+          prev=$(git tag -l 'v[0-9]*' --sort=-v:refname | sed -n 1p)
+          {
+            if [ -n "$prev" ]; then
+              echo "### Changes since $prev"
+              echo
+              git log --first-parent --format='- %s' "$prev..HEAD"
+            else
+              echo "The first release."
+            fi
+            echo
+            echo "Install: download \`fpvdroid.apk\` and open it on the phone."
+          } > notes.md
+          cp "$APK_DIR/app-release.apk" fpvdroid.apk
+          gh release create "$tag" fpvdroid.apk --draft --target "$GITHUB_SHA" --title "fpvDROID $ver" \
+            --notes-file notes.md

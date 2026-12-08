@@ -15,10 +15,11 @@ Smooth lines, two-antenna diversity, tuning beside the channel and the sturdier 
 The TP-Link Archer T3U (`2357:012d`) and T3U Plus (`2357:0138`) carry the same chip and should work the same
 way, but are untested so far: reports welcome.
 
-The latest APK from `main` is the rolling **main** pre-release (tag `main-latest`), rebuilt by CI
-(`.github/workflows/android.yml`) on every push to `main`. It is a debug build signed with CI's key: if a
-locally built fpvDROID is installed, uninstall it first (`adb uninstall com.fpvdroid.app`). Builds from before
-the rename are `com.kepyur.app`, a separate app that stays installed beside it until uninstalled.
+CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
+the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
+`main-latest`), rebuilt on every push to `main`. A locally built fpvDROID is signed with your own debug key: to
+put one of those over it, or it over one of those, uninstall first (`adb uninstall com.fpvdroid.app`). Builds
+from before the rename are `com.kepyur.app`, a separate app that stays installed beside it until uninstalled.
 
 ## The app
 
@@ -313,7 +314,7 @@ git submodule update --init third_party/libusb third_party/wifi-sdr
 git -C third_party/wifi-sdr submodule update --init external/devourer
 nix-shell
 scripts/build-desktop.sh      # build/desktop/kp_replay, kp_live, kp_sim, kp_gen (+ kp_render with EGL / GLES 3)
-scripts/build-android.sh      # android/app/build/outputs/apk/debug/app-debug.apk
+scripts/build-android.sh      # android/app/build/outputs/apk/debug/app-debug.apk (release: see Releases)
 scripts/build-web.sh          # build/web/site; serve it with: node web/serve.mjs (http://localhost:8080)
 ```
 
@@ -326,6 +327,38 @@ to PNG files, with a transparent background where the picture shows through.
 cd android && gradle testDebugUnitTest                                                               # everything
 cd android && gradle testDebugUnitTest --tests com.fpvdroid.app.MenuScreenshotTest -Pshots=/tmp/menu   # /tmp/menu/*.png
 ```
+
+## Releases
+
+The version is `versionName` in `android/app/build.gradle.kts` (`versionCode` follows from it: 1.2.3 is 10203).
+To release, raise it, say from 0.1.0 to 0.2.0, and merge that into `main`. CI then opens a draft release, `v0.2.0` at
+that commit, with `fpvdroid.apk` and the commits since the last version tag as its notes. Edit the notes and
+publish it: GitHub makes the tag then, and the readme's download link (`releases/latest/download/fpvdroid.apk`)
+gives the new APK.
+
+Every APK CI publishes, the releases and the main pre-release, is signed with the one release key, so each
+installs over the one before and the app keeps its settings. The key lives in two repository secrets,
+`FPVDROID_KEYSTORE` (the PKCS12 keystore in base64) and `FPVDROID_KEYSTORE_PASSWORD`; the build fails without
+them. Keep a copy of the keystore and its password somewhere safe (a password manager): with a new key, every
+phone has to uninstall the app, and lose its settings, before the next APK installs. Its certificate (`CN=fpvDROID`)
+has the SHA-256 `0a10cad4783778bbb6e56f4b90f468e5b5185e8032d6a8f11251208969146827`, and CI publishes no APK
+signed with any other (`RELEASE_CERT_SHA256` in the workflow). The key was made once, outside the checkout:
+
+```sh
+keytool -genkeypair -keystore fpvdroid-release.p12 -storetype PKCS12 -alias fpvdroid \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=fpvDROID"     # asks for the password
+base64 -w0 fpvdroid-release.p12 | gh secret set FPVDROID_KEYSTORE -R Auburn/fpvDROID
+gh secret set FPVDROID_KEYSTORE_PASSWORD -R Auburn/fpvDROID          # asks for it
+```
+
+A release build signed with it on your own machine:
+
+```sh
+FPVDROID_KEYSTORE=/path/to/fpvdroid-release.p12 FPVDROID_KEYSTORE_PASSWORD=... scripts/build-android.sh release
+```
+
+Without `FPVDROID_KEYSTORE`, `scripts/build-android.sh release` signs with the local debug key.
+`$ANDROID_HOME/build-tools/35.0.1/apksigner verify --print-certs APK` shows which key signed an APK.
 
 ## On the phone
 

@@ -3,6 +3,10 @@ build/
 *.cs16
 .gradle/
 local.properties
+# the release key stays out of the repository (docs/development.md: Releases)
+*.p12
+*.jks
+*.keystore
 .cxx/
 logs/
 rec/
