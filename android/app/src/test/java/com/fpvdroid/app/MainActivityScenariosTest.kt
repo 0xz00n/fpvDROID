@@ -712,20 +712,8 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ 11b. HDZero
+    // (what the status line says of the VTX's mode: HdzeroModeScenariosTest)
     private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
-
-    /** An HDZero picture says which of the VTX's modes it is, as the radio learned it from the frames. */
-    @Test
-    fun anHdzeroPictureSaysTheVtxsMode() {
-        running()
-        fake.watchHdz = true
-        fake.locked = true
-        advance(500)
-        assertTrue(detail, detail.startsWith("HDZero 720p60 ·"))
-        fake.hdzStd = "HDZero 540p90 crop"
-        advance(500)
-        assertTrue(detail, detail.startsWith("HDZero 540p90 crop ·"))
-    }
 
     @Test
     fun theSystemPickerWatchesTheChannelAsHdzeroAndBack() {

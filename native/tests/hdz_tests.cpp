@@ -2,7 +2,7 @@
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in each
-// of the VTX modes it takes (mode.h), and a VTX that changes mode.
+// of the VTX modes it takes (mode.h), and a VTX that changes mode; and the VTX's status byte for its mode.
 //
 //   kp_hdz_tests          every case; exits 1 if any fails
 //   kp_hdz_tests -v       ... with each run's numbers
@@ -127,6 +127,7 @@ struct Run {
   int frames = 0;          // frames the decoder delivered
   double worst = 1, mean = 0;  // of those, the share of cells equal to the frame sent that they are nearest
   hdz::Status st{};
+  hdz::Osd link{};         // the data link, as the decoder had it at the end
   uint64_t switches = 0;   // Best: changes of antenna
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
 };
@@ -183,6 +184,7 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
     }
   }
   r.st = fe.status();
+  r.link = fe.osd();
   r.mean = r.frames ? sum / r.frames : 0;
   if (r.frames == 0) r.worst = 0;
   r.switches = sel.switches();
@@ -616,12 +618,69 @@ static void the_osd_in_the_picture() {
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
+// The VTX's own word on its mode, the first byte of its status packet (mode.h, kStatusModes: the goggles' bytes), and
+// what the front end goes by (undecoded_mode): a status packet that names a mode the decoder does not take keeps the
+// frames back; nothing else does (no packet yet, a mode the decoder takes, a byte the goggles do not know).
+static void the_vtx_says_its_mode() {
+  // the bytes of the modes the decoder takes say them by the decoder's own names (which is how they count as taken),
+  // and the goggles know six more
+  const auto says = [](uint8_t code, const char *name) {
+    const hdz::StatusMode *m = hdz::status_mode(code);
+    return m && m->code == code && std::strcmp(m->name, name) == 0;
+  };
+  CHECK(says(0xAA, hdz::k720p60.name) && says(0x99, hdz::k720p60.name));
+  CHECK(says(0x44, hdz::k540p90crop.name) && says(0x77, hdz::k1080p30.name));
+  CHECK(says(0x66, "720p50") && says(0xCC, "720p30") && says(0xEE, "540p90") && says(0x55, "960x720p60") &&
+        says(0x33, "540p60") && says(0xBB, "1080p24"));
+  int known = 0;
+  for (int c = 0; c < 256; c++) known += hdz::status_mode(uint8_t(c)) != nullptr;
+  CHECK(known == 10);  // and no other byte
+  for (const hdz::Mode *m : hdz::kModes) CHECK(hdz::decoder_takes(m->name));
+  CHECK(!hdz::decoder_takes("540p90") && !hdz::decoder_takes("1080p24"));  // (the 16:9 540p90 is not its crop)
+
+  hdz::Osd link;  // the data link as the front end holds it: no status packet yet
+  link.status[0] = 0xBB;
+  CHECK(hdz::undecoded_mode(link) == nullptr);
+  link.have_status = true;  // a 1080p24 VTX's
+  const hdz::StatusMode *u = hdz::undecoded_mode(link);
+  CHECK(u && u->code == 0xBB && std::strcmp(u->name, "1080p24") == 0);
+  for (uint8_t c : {0xAA, 0x99, 0x44, 0x77, 0x00, 0x12, 0xFF}) {  // decoded, or not a mode the goggles know
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == nullptr);
+  }
+  for (uint8_t c : {0x66, 0xCC, 0xEE, 0x55, 0x33, 0xBB}) {
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == hdz::status_mode(c));
+  }
+}
+
+// ... and the decoder on a VTX that says so (the transmitter's data link: its status packet, whatever its frames
+// are). One that names the mode its frames are in has every frame given; one that names a mode the decoder does not
+// take has none given from the first packet on, and those are counted.
+static void a_vtx_that_says_a_mode_not_decoded() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.status = 0xAA;  // 720p60, as its frames are
+  const Run said = decode(o, 0.5);
+  show("status 720p60", said);
+  CHECK(said.link.have_status && said.link.status[0] == 0xAA && said.link.packets >= 50 && said.link.bad == 0);
+  CHECK(said.frames >= 27 && said.worst >= 0.999 && said.st.held == 0);  // 30 sent in 0.5 s
+  o.status = 0xBB;  // 1080p24
+  const Run kept = decode(o, 0.5);
+  show("status 1080p24", kept);
+  CHECK(kept.link.have_status && kept.link.status[0] == 0xBB && kept.link.bad == 0);
+  CHECK(kept.st.locked && kept.st.mode == &hdz::k720p60);  // the front end goes on as before: its frames are whole
+  CHECK(kept.frames <= 2);                                  // (those before the first packet)
+  CHECK(kept.st.held >= 25 && kept.st.frames == uint64_t(kept.frames) + kept.st.held);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   the_carriers();
   the_frames_room();
   the_picture();
   the_osd_in_the_picture();
+  the_vtx_says_its_mode();
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
@@ -630,6 +689,7 @@ int main(int argc, char **argv) {
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
+  a_vtx_that_says_a_mode_not_decoded();
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
   an_off_clock_and_noise();

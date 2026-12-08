@@ -105,6 +105,11 @@ class RadioStatus private constructor(s: JSONObject) {
     /** null: not measured (not watching, or not yet). */
     val snrDb: Double? = if (s.has("snr_db")) s.num("snr_db") else null
     val video: Video? = s.optJSONObject("video")?.let { Video(it) }
+    /**
+     * An HDZero watch whose VTX says it is in a mode the decoder does not take: that mode ("1080p24"), of which no
+     * picture comes (native/radio/hdz_watch.cpp: "hdz" with "decoded" false). null otherwise.
+     */
+    val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
 
     // the scan

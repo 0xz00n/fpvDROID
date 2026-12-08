@@ -424,6 +424,7 @@ HdzWatch::Status HdzWatch::status() const {
     const double idle = r > 0 && lv[0] > 0 && lv[1] > 0 ? r + 20 * std::log10(lv[!s.active] / lv[s.active]) : 0;
     s.snr_db[s.active] = static_cast<float>(r), s.snr_db[!s.active] = static_cast<float>(idle);
   }
+  s.undecoded = hdz::undecoded_mode(_osd);
   s.link_packets = _osd.packets, s.link_bad = _osd.bad;
   s.osd_cols = _osd.cols, s.osd_rows = _osd.rows;
   // ("BTFL"; ff ff ff ff without one. Bytes off the air: only what a JSON string takes as it is)
@@ -439,8 +440,9 @@ void HdzWatch::Status::json(std::ostream &o) const {
   // the decoder's reading of the antenna in use, or of the better of two combined
   if (fe.locked) o << ",\"snr_db\":" << num(std::max(fe.ant_snr_db[0], fe.ant_snr_db[1]));
   // the keys an analog watch's "video" has; locked: a picture is coming (the front end's lock is its timing alone,
-  // which comes and goes on a transmitter a channel away with no frame decoded)
-  const bool pic = fe.locked && fps > 0;
+  // which comes and goes on a transmitter a channel away with no frame decoded, and of a VTX in a mode the decoder
+  // does not take the front end gives no frame)
+  const bool pic = fe.locked && fps > 0 && !undecoded;
   o << ",\"video\":{\"locked\":" << yes(pic) << ",\"holding\":false,\"lock\":" << (pic ? 1 : 0)
     << ",\"std\":\"" << std_name() << "\",\"fps\":" << num(fps) << ",\"acquisitions\":0,\"losses\":0,\"rephases\":0"
     << ",\"colour\":true,\"evm_db\":" << num(fe.evm_db) << "}";
@@ -448,8 +450,8 @@ void HdzWatch::Status::json(std::ostream &o) const {
   o << ",\"antennas\":{\"diversity\":\"" << diversity_name(antennas) << "\",\"active\":" << std::max(0, active)
     << ",\"snr_a\":" << num(snr_db[0])
     << ",\"snr_b\":" << num(snr_db[1]) << "}";
-  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << fe.mode->name << "\""
-    << ",\"carrier_hz\":" << num(fe.carrier_hz)
+  o << ",\"hdz\":{\"locked\":" << yes(fe.locked) << ",\"mode\":\"" << mode_name() << "\",\"decoded\":"
+    << yes(!undecoded) << ",\"held\":" << fe.held << ",\"carrier_hz\":" << num(fe.carrier_hz)
     << ",\"clock_ppm\":" << num(fe.clock_ppm) << ",\"evm_db\":" << num(fe.evm_db) << ",\"frames\":" << fe.frames
     << ",\"dropped\":" << fe.dropped << ",\"fps\":" << num(fps) << ",\"frame_age_ms\":" << frame_age_ms
     << ",\"ant_snr_db\":[" << num(snr_db[0]) << "," << num(snr_db[1]) << "],\"antennas\":"
@@ -466,12 +468,13 @@ std::string HdzWatch::Status::log() const {
   char s[512];
   std::snprintf(s, sizeof s,
                 "antennas %d%s, level %.0f (a %.0f b %.0f), load b %.0f%% front end %.0f%% equalize %.0f%% decode "
-                "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s carrier %.0f Hz clock %.1f "
+                "%.0f%%, dropped front end %llu equalize %llu decode %llu, re-pins %llu, %s %s%s carrier %.0f Hz clock %.1f "
                 "ppm evm %.1f dB, frames %llu dropped %llu, fps %.0f, link packets %llu bad %llu",
                 antennas == Diversity::Off ? 1 : 2, active < 0 ? "" : active ? " (best: B)" : " (best: A)", level,
                 level_a, level_b, load_b * 100, load_fe * 100, load_eq * 100, load_decode * 100,
                 (unsigned long long)dropped_fe, (unsigned long long)dropped_eq, (unsigned long long)dropped_decode,
-                (unsigned long long)repins, fe.locked ? "locked" : "searching", fe.mode->name,
+                (unsigned long long)repins, fe.locked ? "locked" : "searching", mode_name(),
+                undecoded ? " (not decoded)" : "",
                 fe.carrier_hz, fe.clock_ppm, fe.evm_db,
                 (unsigned long long)fe.frames, (unsigned long long)fe.dropped, fps, (unsigned long long)link_packets,
                 (unsigned long long)link_bad);

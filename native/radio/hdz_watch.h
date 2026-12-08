@@ -59,6 +59,10 @@ public:
   struct Status {
     Diversity antennas = Diversity::Off;
     hdz::Status fe{};        // the front end's: lock, carrier, clock, EVM, frames, the VTX's mode
+    // The VTX's mode where its status packet names one the decoder does not take (dsp/hdz/mode.h, undecoded_mode):
+    // then the front end gives no frame (fe.held counts them), and this mode is named in place of fe.mode. nullptr
+    // otherwise.
+    const hdz::StatusMode *undecoded = nullptr;
     float snr_db[2] = {};    // each antenna's signal over noise (0: none). Best: the idle one's is an estimate
     int active = -1;         // Best: the antenna receiving (0 = A, 1 = B); -1: not Best
     uint64_t switches = 0;   // Best: its changes of antenna
@@ -73,10 +77,13 @@ public:
     int osd_cols = 0, osd_rows = 0;
     // The keys every watch has in the radio's status, as HDZero fills them ("decode_load": its busiest thread after
     // the DSP thread; "snr_db"; "video": "locked" says a picture is coming, "std" std_name(); "antennas"), then its
-    // own detail: "hdz" (the decoder, its threads, "mode") and "link" (the data link). Each begins with a comma.
+    // own detail: "hdz" (the decoder, its threads, "mode", "decoded": false while undecoded) and "link" (the data
+    // link). Each begins with a comma.
     void json(std::ostream &o) const;
-    // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (dsp/hdz/mode.h)
-    std::string std_name() const { return std::string("HDZero ") + fe.mode->name; }
+    // "720p60", "540p90 crop", "1080p30" (dsp/hdz/mode.h), or undecoded's ("1080p24")
+    const char *mode_name() const { return undecoded ? undecoded->name : fe.mode->name; }
+    // "HDZero 720p60", "HDZero 540p90 crop", "HDZero 1080p30" (mode_name)
+    std::string std_name() const { return std::string("HDZero ") + mode_name(); }
     std::string log() const;  // the same for the log, in a line
   };
 

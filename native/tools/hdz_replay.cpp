@@ -10,8 +10,10 @@
 //
 // --offset HZ: where the channel is from the recording's centre (an app recording's .json has it as shift_hz).
 // Prints the status at the end: frames, lock, carrier, clock, EVM, frames dropped, the VTX's mode as the decoder
-// learned it, and the speed (wall time of the decoding against the recording's length). --osd: the data link after
-// it: packets, the status packet's 15 bytes, the OSD screen as text ('#': a symbol of the goggles' font).
+// learned it, and the speed (wall time of the decoding against the recording's length). Of a VTX whose status
+// packet names a mode the decoder does not take (1080p24 and the like: dsp/hdz/mode.h, undecoded_mode) the decoder
+// gives no frame from then on, and a line after the status counts those. --osd: the data link after it: packets, the
+// status packet's 15 bytes, the OSD screen as text ('#': a symbol of the goggles' font).
 // --frames: RGBX frames to stdout (the text then goes to stderr), each of its mode's size (960 x 720, 720 x 536,
 //   1440 x 1080):
 //   hdz_replay REC.cs16 --offset 2e6 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
@@ -161,8 +163,13 @@ int replay(const Args &a) {
   std::fclose(in);
   if (in_b) std::fclose(in_b);
   if (a.frames && std::fflush(stdout) != 0) die("cannot write frames");
-  print_status(dec.status(), wall > 0 ? double(pairs) / 40e6 / wall : 0, a.frames ? stderr : stdout);
-  if (a.osd) print_osd(dec.osd(), a.frames ? stderr : stdout);
+  FILE *const to = a.frames ? stderr : stdout;
+  const hdz::Status st = dec.status();
+  print_status(st, wall > 0 ? double(pairs) / 40e6 / wall : 0, to);
+  if (const hdz::StatusMode *said = hdz::undecoded_mode(dec.osd()); said && st.held)
+    std::fprintf(to, "held %llu of the %llu frames: the VTX said it was in %s (status 0x%02x), which the decoder does "
+                 "not take\n", (unsigned long long)st.held, (unsigned long long)st.frames, said->name, said->code);
+  if (a.osd) print_osd(dec.osd(), to);
   if (a.select)
     std::fprintf(stderr, "select: %llu switches, %.0f %% of the time on B\n", (unsigned long long)sel.switches(),
                  100.0 * double(on_b) / double(std::max<uint64_t>(chunks, 1)));

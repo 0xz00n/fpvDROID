@@ -578,7 +578,10 @@ void FrontEnd::equalize_in(const EqIn &in, const FrameFn &on_frame) {
   const double t0 = now();
   const bool done = equalize_symbol(s, then.in->band, in.ph, in.h2r, in.h2i, in.cnt, in.ants == 2 ? &sec : nullptr);
   prof_.equalize += now() - t0;
-  if (done) on_frame(cells_.data(), n_cells_, vtx_mode_.mode());
+  if (!done) return;
+  // the frame is whole: given on, unless the VTX itself says it is in a mode the decoder does not take
+  if (undecoded_mode(dl_.osd())) frames_held_++;
+  else on_frame(cells_.data(), n_cells_, vtx_mode_.mode());
 }
 
 // Begins the frame that starts 15 symbols before s, if one does: s ends its header (ofdm.frame_starts: a run of 13
@@ -771,7 +774,7 @@ bool FrontEnd::equalize_symbol(uint64_t s, const cf *band, int ph, const float *
 Status FrontEnd::status() const {
   const double evm = evm_acc_;
   Status st{locked_, offset_hz_ + cfo_ + SP, drift_ / T * 1e6, evm >= 0 ? 10 * std::log10(evm) : 0.0,
-            frames_, dropped_, {}, ants_, shown_mode_};
+            frames_, dropped_, frames_held_, {}, ants_, shown_mode_};
   for (int x = 0; x < ants_; x++) {
     const float sg = signal_[x], n = noise_[x];
     st.ant_snr_db[x] = locked_ && sg > 0 && n > 0 ? 10 * std::log10(sg / n) : 0.0f;

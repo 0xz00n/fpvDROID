@@ -240,6 +240,10 @@ abstract class AppHarness {
     val detail: String get() = shown(menu.statusLine.detail)
     val action: String get() = shown(menu.statusLine.action)
 
+    /** The Signal tab's numbers, whether or not that tab is the one open. */
+    fun statsText(): String =
+        (MenuView::class.java.getDeclaredField("stats").apply { isAccessible = true }.get(menu) as TextView).text.toString()
+
     /** The words of the status line along the top, as it shows now (closed, the menu keeps it over the picture). */
     val line: String get() = if (menu.statusLine.visibility != View.VISIBLE || menu.statusLine.alpha < 1f) ""
         else listOf(detail, action).filter { it.isNotEmpty() }.joinToString(" ")

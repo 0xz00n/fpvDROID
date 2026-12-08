@@ -21,14 +21,19 @@
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
-// Not sent: the data link (the VTX's status and the OSD, on carriers -9..-11: random points here, which the decoder
-// finds no packets in), the 540p narrow mode, and the VTX's other picture modes (720p30 and the like).
+// - The data link (carriers -9..-11), when Options::status asks for it: the VTX's status packet over and over, whose
+//   first byte names its mode (StatusLink, below). Without it those carriers hold random points, which the decoder
+//   finds no packets in.
+// Not sent: the OSD's packets on the data link, the 540p narrow mode, and the VTX's other picture modes (720p30 and
+// the like).
 #pragma once
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -208,10 +213,55 @@ inline bool carries_cells(const hdz::Mode &m, int fsym, uint64_t sym) {
   return fsym != 23;
 }
 
+// ---- the data link ----
+
+// The VTX's status packet sent over and over, as the data link's cells: what dsp/hdz/datalink.cpp reads, backwards.
+// The packet (56 80, type ff, length 15, the 15 bytes, two checksums) and filler go 15 bytes to a block of 128 bits:
+// the block's first byte marks it as in use and holds the sync word of its place in the cycle of 8 (the idle block's,
+// tables.h DL_IDLE, with its two top bits set), and the 15 bytes' bits follow, permuted (DL_PERM) and XORed with the
+// idle block's. Every bit goes through the convolutional code (K = 7, two outputs a bit), and its two outputs are the
+// signs of a cell's two axes.
+class StatusLink {
+public:
+  // status: the packet's first byte, the VTX's mode as the goggles read it (dsp/hdz/mode.h kStatusModes); its other
+  // bytes are zero (no flight controller's name)
+  explicit StatusLink(uint8_t status) {
+    uint8_t packet[2 * 15] = {0x56, 0x80, 0xFF, 15, status};  // two blocks' bytes: zeros after it, which a reader skips
+    uint8_t &sum = packet[19], &crc = packet[20];
+    for (int i = 0; i < 19; i++) {
+      sum ^= packet[i], crc ^= packet[i];
+      for (int k = 0; k < 8; k++) crc = uint8_t(crc & 0x80 ? crc << 1 ^ 0xD5 : crc << 1);  // (the firmware's crc8)
+    }
+    for (int place = 0; place < 8; place++) {  // the packet's first half in the even places, its second in the odd
+      const uint8_t *bytes = &packet[15 * (place % 2)], *idle = hdz::DL_IDLE[place];
+      uint8_t *b = &_bits[128 * place], payload[120];
+      for (int i = 0; i < 120; i++) payload[hdz::DL_PERM[i]] = bytes[i / 8] >> (7 - i % 8) & 1;
+      for (int i = 0; i < 8; i++) b[i] = (idle[0] | 0xC0) >> (7 - i) & 1;
+      for (int i = 0; i < 120; i++) b[8 + i] = payload[i] ^ (idle[1 + i / 8] >> (7 - i % 8) & 1);
+    }
+  }
+  // The next cell (three a symbol: carriers -9, -10, -11), of the 16QAM points' mean power.
+  cf next() {
+    _coder = (_coder << 1 | _bits[_at]) & 0x7f;  // bit i: the input i cells ago
+    _at = (_at + 1) % sizeof _bits;
+    const auto out = [&](unsigned taps) { return std::popcount(_coder & taps) & 1 ? 0.707f : -0.707f; };
+    return {out(0b1001111), out(0b1101101)};
+  }
+
+private:
+  uint8_t _bits[8 * 128];  // the cycle's 8 blocks
+  size_t _at = 0;
+  unsigned _coder = 0;
+};
+
 // ---- the transmitter ----
 
 struct Options {
   const hdz::Mode *mode = &hdz::k720p60;  // its video mode (dsp/hdz/mode.h)
+  // The mode it says it is in: the first byte of the status packet on its data link (dsp/hdz/mode.h kStatusModes),
+  // which need not be `mode`'s: the decoder keeps back the frames of a VTX that says a mode it does not take. -1: no
+  // data link.
+  int status = -1;
   double offset_hz = 0;  // its centre (the channel), from the samples' centre
   double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
@@ -234,6 +284,7 @@ public:
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
+    if (_o.status >= 0) _link.emplace(uint8_t(_o.status));
     // windowed sinc, cut off at 13.5 MHz (27 MS/s's Nyquist): flat to the outermost carrier (11.7 MHz), 60 dB down
     // from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65)
     const auto bessel0 = [](double x) {
@@ -354,6 +405,8 @@ private:
         const unsigned c = _ncell < _cells.size() ? _cells[_ncell++] : bits16(_rng);  // past the stream's end: any
         v[j] = qam(c ^ L.gx[ph][j]);
       }
+    if (_link)
+      for (int k = -9; k >= -11; k--) v[k + 513] = _link->next();
     // the symbol in time: carrier K at FFT index K (an inverse FFT by the forward one, conjugated)
     cf x[N];
     int used = 0;
@@ -371,6 +424,7 @@ private:
 
   Options _o;
   std::mt19937_64 _rng;
+  std::optional<StatusLink> _link;  // the data link, if it sends one
   std::vector<float> _h;  // interpolator taps, (kPhases + 1) x kTaps
   double _sigma = 0, _step = 0;
   // the 27 MS/s stream from sample _in0 on: silence before its first sample, as far back as the interpolator's taps

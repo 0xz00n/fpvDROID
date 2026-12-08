@@ -20,7 +20,8 @@ struct Status {
   double carrier_hz;  // relative to the tuned centre
   double clock_ppm;   // the VTX's sample clock against ours
   double evm_db;      // constellation error, as ofdm.py prints it
-  uint64_t frames, dropped;
+  uint64_t frames, dropped;  // whole frames; frames begun and lost
+  uint64_t held;  // of `frames`, those not given: the VTX said it was in a mode the decoder does not take (mode.h)
   float ant_snr_db[2];  // per antenna: channel power over the noise on the empty carriers (0: none yet, or unlocked)
   int ants;             // 1 or 2: how many of ant_snr_db are set
   const Mode *mode = &k720p60;  // the VTX's mode, as its frames settled it (VtxMode; never null)
@@ -64,7 +65,9 @@ class FrontEnd {
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
   // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
   // end settles on its first few frames' mode; after that another takes a second or two, so a VTX set to another
-  // mode while it is watched shows no picture for that long.
+  // mode while it is watched shows no picture for that long. And no frame is delivered while the VTX's status packet
+  // names a mode the decoder does not take (mode.h undecoded_mode: the frames of such a mode read as one of the
+  // decoder's, and decode to noise); those are counted (Status::held).
   void push(const int16_t *iq, size_t pairs, const FrameFn &on_frame, const int16_t *iq_b = nullptr);
   // The same after the resampler: 27 MS/s samples with the carrier at 0 Hz, as Resampler::process writes them (so
   // the resampler can run on another thread). A front end fed only this way never uses its own resampler.
@@ -178,7 +181,7 @@ class FrontEnd {
 
   // status
   Profile prof_;
-  std::atomic<uint64_t> frames_{0}, dropped_{0};  // atomic: the equalizer writes, the sync side reads
+  std::atomic<uint64_t> frames_{0}, dropped_{0}, frames_held_{0};  // atomic: the equalizer writes, the sync side reads
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
   std::atomic<const Mode *> shown_mode_{&k720p60};  // vtx_mode_'s, for status()

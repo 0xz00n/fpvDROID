@@ -208,8 +208,18 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   frame is three of 540p90's and two of 720p60's, so its headers fit their schedules). The status says the mode
   (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display
   is asked for the mode's rate. The goggles name the mode by the first byte of the VTX's status packet
-  (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30); the VTX's other modes
-  (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
+  (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30, and six more: `kStatusModes`
+  in `mode.h`). The VTX's other modes (1080p24, 720p50 and 30, 540p60, the 16:9 540p90, 960 × 720p60) are not decoded,
+  and the symbols after their headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90
+  crop, and came out as noise). So the status byte vetoes: once the data link has a status packet naming one of those
+  (`undecoded_mode`), the front end gives no frame on and counts them (`"hdz":{"held"}`; `hdz_replay` prints the
+  count), the status names the VTX's mode instead (`"std":"HDZero 1080p24"`,
+  `"hdz":{"mode":"1080p24","decoded":false}`, "locked 1080p24 (not decoded)" in the log) and the app says it cannot
+  show that mode yet. The byte never picks between the decoded modes, and with no status packet (none decoded yet, or
+  a byte the goggles do not know) the frames decide alone: those before the first packet are shown, noise and all. A
+  byte counts as decoded when `kModes` has a mode of the name the goggles give it, so a mode added to the decoder is
+  shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
+  goggles'). Decoding the other modes needs a recording of each first.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
@@ -246,12 +256,14 @@ How it is tested here: kepyur checked its decoder on recordings of a real VTX, w
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
 lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine
-through fades, Best on an antenna that goes dark, 540p90 crop, 1080p30, and a VTX that changes mode; `kp_sim` plays
-`kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90` or `1080p30`). The data link
-is not in the synthetic signal: the OSD's drawing is tested with a made-up screen. On the phone (2026-12-06) a VTX
-in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30 are what those modes were
-measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the OSD as the app does)
-decodes such a recording on a PC.
+through fades, Best on an antenna that goes dark, 540p90 crop, 1080p30, a VTX that changes mode, and one whose status
+packet names a mode the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it); `kp_sim`
+plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90` or `1080p30`). Of the
+data link the synthetic signal has the status packet alone, and only where a test asks for it (no recording of a real
+VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
+On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
+are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
+OSD as the app does) decodes such a recording on a PC.
 
 ## Web version
 

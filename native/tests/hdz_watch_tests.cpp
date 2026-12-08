@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -44,10 +45,12 @@ constexpr double kSeconds = 0.3, kOffsetHz = 1e6;
 using Banks = std::vector<std::vector<uint8_t>>;
 
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
-// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`.
-static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60) {
+// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
+// link says it is in (hdztx::Options::status; -1: no data link).
+static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1) {
   hdztx::Options o;
   o.mode = &mode;
+  o.status = status;
   o.offset_hz = kOffsetHz;
   o.snr_db = 30;
   o.b_gain = 0.8;
@@ -67,11 +70,23 @@ static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60) {
   return out;
 }
 
-// A watch of the banks, `rounds` times over (the stream jumps where they start again, as a restarted stream does, and
-// the decoder locks again), at the adapter's pace: its pictures, its level readings, what it says of itself. The
-// banks are of a VTX in `mode`.
-static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60) {
+// The banks into a watch, `rounds` times over (the stream jumps where they start again, as a restarted stream does,
+// and the decoder locks again), at the adapter's pace. on_level: each level reading the watch gives.
+static void play(HdzWatch &watch, const Banks &banks, int rounds, const std::function<void(double)> &on_level = {}) {
   using Clock = std::chrono::steady_clock;
+  const auto t0 = Clock::now();
+  size_t n = 0;
+  for (int r = 0; r < rounds; r++)
+    for (const auto &bank : banks) {
+      std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
+      const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
+      if (const std::optional<double> lv = watch.bank(bank, now); lv && on_level) on_level(*lv);
+    }
+}
+
+// A watch of the banks, `rounds` times over, at the adapter's pace: its pictures, its level readings, what it says
+// of itself. The banks are of a VTX in `mode`.
+static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60) {
   HdzWatch::Settings settings;
   std::atomic<int> frames{0}, wrong{0};
   int levels = 0;
@@ -85,14 +100,7 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
       frames++;
       if (!card) wrong++;
     });
-    const auto t0 = Clock::now();
-    size_t n = 0;
-    for (int r = 0; r < rounds; r++)
-      for (const auto &bank : banks) {
-        std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
-        const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
-        if (const std::optional<double> lv = watch.bank(bank, now)) levels++, level = *lv;
-      }
+    play(watch, banks, rounds, [&](double lv) { levels++, level = lv; });
     std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
     st = watch.status();
     CHECK(watch.lost() == st.dropped_fe + st.dropped_eq + st.dropped_decode);
@@ -133,6 +141,8 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(json.find(std::string("\"mode\":\"") + mode.name + "\"") != std::string::npos);
   CHECK(json.find(std::string("\"diversity\":\"") + diversity_name(antennas) + "\"") != std::string::npos);
   CHECK(json.find(",\"hdz\":{") != std::string::npos && json.find(",\"link\":{\"packets\":0") != std::string::npos);
+  // these banks have no data link: nothing tells the frames' mode but the frames, and nothing is held back
+  CHECK(!st.undecoded && st.fe.held == 0 && json.find("\"decoded\":true,\"held\":0,") != std::string::npos);
   CHECK(!st.log().empty());
 }
 
@@ -141,7 +151,6 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
 // first frame once the decoder has made six, however long that takes it (under the thread sanitizer it makes ten a
 // second, and a screen that only took its time kept up with it).
 static void a_watch_that_falls_behind(const Banks &banks) {
-  using Clock = std::chrono::steady_clock;
   HdzWatch::Settings settings;
   std::atomic<int> frames{0};
   std::atomic<bool> stuck{true};
@@ -149,13 +158,7 @@ static void a_watch_that_falls_behind(const Banks &banks) {
     frames++;
     while (stuck) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   });
-  const auto t0 = Clock::now();
-  size_t n = 0;
-  for (int r = 0; r < 3; r++)
-    for (const auto &bank : banks) {
-      std::this_thread::sleep_until(t0 + std::chrono::duration<double>(double(n++) * kBank / hdztx::kFs));
-      watch.bank(bank, 0);
-    }
+  play(watch, banks, 3);
   // what is still on its way through the threads: until a frame is lost, for 10 s at most
   for (int i = 0; i < 1000 && watch.status().dropped_decode == 0; i++)
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -196,9 +199,64 @@ static void a_watch_not_yet_begun() {
   CHECK(json.find("\"frame_age_ms\":-1") != std::string::npos);
 }
 
+// A VTX whose status packet names a mode the decoder does not take (dsp/hdz/mode.h, undecoded_mode): the front end
+// gives none of its frames, and the status says so in the same keys: no picture, and the VTX's mode, not the one its
+// frames read as. Here the keys, of a status made by hand; below, a watch of such a VTX.
+static void a_vtx_in_a_mode_not_decoded() {
+  HdzWatch::Status st;
+  st.fe.locked = true;
+  st.fe.mode = &hdz::k540p90crop;  // (what the frames of a mode not decoded read as: one of the decoder's)
+  st.fps = 45;                     // frames decoded a moment ago, before the status packet came
+  const auto json_of = [&] {
+    std::ostringstream o;
+    st.json(o);
+    return o.str();
+  };
+  std::string json = json_of();
+  CHECK(st.std_name() == "HDZero 540p90 crop" && json.find("\"video\":{\"locked\":true") != std::string::npos);
+  CHECK(json.find("\"mode\":\"540p90 crop\",\"decoded\":true") != std::string::npos);
+
+  st.undecoded = hdz::status_mode(0xBB);
+  st.fe.held = 12;
+  json = json_of();
+  CHECK(st.std_name() == "HDZero 1080p24");
+  CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
+  CHECK(json.find("\"std\":\"HDZero 1080p24\"") != std::string::npos);
+  CHECK(json.find(",\"hdz\":{\"locked\":true,\"mode\":\"1080p24\",\"decoded\":false,\"held\":12,") != std::string::npos);
+  CHECK(st.log().find(" locked 1080p24 (not decoded) carrier ") != std::string::npos);
+}
+
+// ... and a watch of one: the transmitter's frames are 720p60's, and its data link says 1080p24. No picture comes
+// but what came before the first packet, and the watch names the mode the VTX said.
+static void a_watch_of_a_vtx_in_a_mode_not_decoded() {
+  const int rounds = 4;  // (the front end's part of the status is renewed once a second)
+  const Banks banks = banks_of_the_vtx(hdz::k720p60, 0xBB);
+  HdzWatch::Settings settings;
+  std::atomic<int> frames{0};
+  HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &) { frames++; });
+  play(watch, banks, rounds);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));  // what is still on its way through the threads
+  const HdzWatch::Status st = watch.status();
+  std::ostringstream o;
+  st.json(o);
+  const std::string json = o.str();
+  const int sent = static_cast<int>(rounds * kSeconds * hdz::k720p60.fps());
+  if (g_verbose)
+    std::printf("mode not decoded: %d frames shown of %d sent, front end frames %llu held %llu, link packets %llu, "
+                "%s\n", frames.load(), sent, (unsigned long long)st.fe.frames, (unsigned long long)st.fe.held,
+                (unsigned long long)st.link_packets, st.std_name().c_str());
+  CHECK(frames <= 2);
+  CHECK(st.link_packets > 0 && st.undecoded == hdz::status_mode(0xBB) && st.std_name() == "HDZero 1080p24");
+  CHECK(st.fe.mode == &hdz::k720p60 && st.fe.held >= static_cast<uint64_t>(sent / 3) && st.fe.held <= st.fe.frames);
+  CHECK(json.find("\"video\":{\"locked\":false") != std::string::npos);
+  CHECK(json.find("\"mode\":\"1080p24\",\"decoded\":false,\"held\":") != std::string::npos);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
+  a_vtx_in_a_mode_not_decoded();
+  a_watch_of_a_vtx_in_a_mode_not_decoded();
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);

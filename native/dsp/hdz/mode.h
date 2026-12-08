@@ -3,9 +3,9 @@
 // A mode is what its frames look like on the air: how far apart the frames start (symbols of 1056 samples at
 // 27 MS/s), where in a frame the picture begins, the picture's size and how many cells its blocks take. The
 // carriers, pilots, header, cells and block coding are the same in all. The goggles name the mode from the first
-// byte of the VTX's status packet (hdzero-goggle src/core/msp_displayport.c, camTypeDetect: 0xAA or 0x99 720p60,
-// 0x44 540p90 crop, 0x77 1080p30); the decoder tells it from the symbols after the frames' headers, which needs no
-// data link (VtxMode: ModeReader, ModeVote).
+// byte of the VTX's status packet (kStatusModes); the decoder tells it from the symbols after the frames' headers,
+// which needs no data link (VtxMode: ModeReader, ModeVote), and takes the VTX's word only for a mode that is none of
+// its own (undecoded_mode).
 //
 // 540p90 crop was measured on recordings of a VTX set to it (2026-12-06, Pixel 8 Pro): frames 284 symbols apart,
 // every 11th 285 (90.00 Hz); after the 13-symbol header come 39 more of the same kind, so the picture starts at the
@@ -36,7 +36,10 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <string_view>
 #include <utility>
+
+#include "datalink.h"
 
 namespace hdz {
 
@@ -185,5 +188,53 @@ class VtxMode {
   const Mode *said_ = nullptr;  // what that frame said, once it has: a vote when the next one begins
   bool agreed_ = false;
 };
+
+// The VTX's own word on its mode: the first byte of its status packet (the data link: Osd::status), as the goggles
+// read it (hdzero-goggle src/core/msp_displayport.c, camTypeDetect; the names after its video_resolution_t). A mode
+// the decoder takes is one of kModes by the same name. The others are named so that a watch can say which mode it
+// cannot show: their frames are not those of kModes, but the symbols after the headers alone do not tell (before the
+// decoder took 1080p30, its frames read as 540p90 crop), and the picture they decode to is noise.
+struct StatusMode {
+  uint8_t code;
+  const char *name;
+};
+inline constexpr StatusMode kStatusModes[] = {  // (camTypeDetect's order)
+    {0xAA, "720p60"},
+    {0x99, "720p60"},  // (what a VTX with a 4:3 camera sent in 720p60, 2026-12-06)
+    {0x66, "720p50"},
+    {0xCC, "720p30"},
+    {0xEE, "540p90"},      // 16:9
+    {0x55, "960x720p60"},  // (not seen on the air here)
+    {0x44, "540p90 crop"},
+    {0x33, "540p60"},
+    {0x77, "1080p30"},
+    {0xBB, "1080p24"},
+};
+// Whether the decoder takes the mode the goggles call `name`: a mode added to kModes is taken from then on, with
+// nothing to change here ...
+constexpr bool decoder_takes(std::string_view name) {
+  return std::any_of(std::begin(kModes), std::end(kModes), [name](const Mode *m) { return name == m->name; });
+}
+// ... as long as it goes by the goggles' name (under another it would count as not decoded, and have its frames kept
+// back)
+static_assert(std::all_of(std::begin(kModes), std::end(kModes), [](const Mode *m) {
+  const auto named = [m](const StatusMode &s) { return std::string_view(s.name) == m->name; };
+  return std::any_of(std::begin(kStatusModes), std::end(kStatusModes), named);
+}), "every mode the decoder takes goes by the name the goggles give it");
+// The mode a status packet's first byte names; nullptr: a byte the goggles do not know.
+inline const StatusMode *status_mode(uint8_t code) {
+  for (const StatusMode &m : kStatusModes)
+    if (m.code == code) return &m;
+  return nullptr;
+}
+// The mode the VTX says it is in, when that is one the decoder does not take: then the front end gives none of its
+// frames, whatever they read as, and a watch names the mode instead. nullptr otherwise (no status packet yet, a mode
+// the decoder takes, a byte the goggles do not know): the frames decide alone, as they do before the data link has a
+// packet. The status byte only ever keeps frames back; it never picks between the decoder's modes.
+inline const StatusMode *undecoded_mode(const Osd &link) {
+  if (!link.have_status) return nullptr;
+  const StatusMode *m = status_mode(link.status[0]);
+  return m && !decoder_takes(m->name) ? m : nullptr;
+}
 
 }  // namespace hdz

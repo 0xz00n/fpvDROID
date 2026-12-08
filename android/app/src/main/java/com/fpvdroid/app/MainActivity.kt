@@ -595,6 +595,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
+        val undecoded = st.undecodedMode?.let { undecodedModeAdvice(it) }
         val name = channelAt(watchHz / 1e6)?.name
         val where = (if (st.hdzero) "HDZero " else "") + (if (name != null) "$name · " else "") +
             "${(watchHz / 1e6).roundToInt()} MHz"   // finite: RadioStatus
@@ -627,6 +628,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     it.banks, it.expected, it.seqGaps, it.restarts)
             } ?: "Starting…")
             Mode.WATCH -> when {
+                // the VTX says it is in a mode the decoder does not take: no picture will come, whatever else is so
+                undecoded != null -> base.copy(tone = Tone.WARN, headline = where, detail = undecoded,
+                    stats = "$undecoded\n$stats")
                 // again on the Signal tab (a small screen may cut the status line short), where the sample rate is
                 overloaded && st.hdzero -> base.copy(tone = Tone.WARN, headline = where, detail = HDZERO_OVERLOAD_ADVICE,
                     stats = "$HDZERO_OVERLOAD_ADVICE\n$stats")
@@ -881,6 +885,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
+        /** The VTX is in an HDZero [mode] ("1080p24") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
+        fun undecodedModeAdvice(mode: String) = "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 540p90 crop or 1080p30."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null
