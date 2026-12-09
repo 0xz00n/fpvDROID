@@ -13,8 +13,9 @@
 // 960x720p60 960 x 720; every 540 format 720 x 536; 1080p30 1920 x 1080, 1440 wide on the air) and, in register 0x21,
 // half a unit's cells: 0x1F = 62 (720p60, 540p90 crop, 540p60), 0x1B = 54 (1080p30), 0x1C = 56 (960x720p60),
 // 0x21 = 66 (540p90), 0x25 = 74 (720p50). 540p90 and 540p90 crop differ in that register alone. The camera's aspect
-// ratio is not a format: the status packet's byte 15 says it (0xAA 4:3, 0x55 16:9), and a 16:9 camera sends 720p60
-// or 1080p30 in the same format as a 4:3 one, squeezed to the width the goggles stretch it back from.
+// ratio is not a format: the status packet says it (its byte 15, Osd::status[11]: 0xAA 4:3, 0x55 16:9), and a 16:9
+// camera sends 720p60 or 1080p30 in the same format as a 4:3 one, squeezed to the width the goggles stretch it back
+// from (Mode::shown, picture_aspect).
 //
 // 540p90 crop was measured on recordings of a VTX set to it (2026-12-06, Pixel 8 Pro): frames 284 symbols apart,
 // every 11th 285 (90.00 Hz); after the 13-symbol header come 39 more of the same kind, so the picture starts at the
@@ -77,6 +78,14 @@ struct Unit {
 // 540p60), 54 (1080p30), 56 (960x720p60: its blocks read as 720p60's are, kepyur's) and 66 (540p90).
 inline constexpr Unit kUnit62{22, 9}, kUnit54{19, 8}, kUnit56{20, 8, 88, 36}, kUnit66{23, 10};
 
+// The shape the goggles show a mode's picture at (hdzero-goggle src/core/app_state.c, src/driver/screen-goggle.c,
+// set_ratio): in 720p60 and 960x720p60 the camera's, as the VTX's status packet gives it (msp_displayport.c
+// vtxCamRatioDetect: picture_aspect, below); in 1080p30 always 16:9 and in the 540 modes always 4:3, whatever it
+// gives. The VTX's firmware agrees with them for the cameras it knows (camera.c): a RunCam Micro V2 or V3 sends
+// 1080p30 only when set to 16:9, and the 540 modes come only from the Nano 90, which is 4:3; the phone's recordings
+// say 0x55 in 1080p30 and 0xAA in 720p60 and 540p90 crop.
+enum class Aspect : uint8_t { Camera, Standard, Wide };  // the camera's, 4:3, 16:9
+
 struct Mode {
   const char *name;
   int frame;         // symbols from one frame's start to the next ...
@@ -85,7 +94,8 @@ struct Mode {
   int w, h;          // the picture, pixels
   int rows, units;   // its rows of 8 lines, and units of 16 pixels in a row
   Unit unit;         // a unit's blocks
-  Band band = Band::Wide;  // its OFDM's sample rate: 27 MS/s, or 17 in the narrow band (540p60)
+  Band band;         // its OFDM's sample rate: 27 MS/s, or 17 in the narrow band (540p60)
+  Aspect shown;      // the shape its picture is shown at
 
   constexpr size_t row_cells() const { return size_t(units) * unit.cells(); }  // cells of a picture row
   constexpr size_t stream() const { return size_t(rows) * row_cells(); }       // cells of a frame's picture
@@ -98,12 +108,12 @@ struct Mode {
   constexpr double symbol_s() const { return 1056 / (msps(band) * 1e6); }  // a symbol's time
 };
 
-inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, kUnit62};
-inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, kUnit62};
-inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, kUnit54};
-inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, 960, 720, 90, 60, kUnit56};
-inline constexpr Mode k540p90{"540p90", 284, 11, 19, 720, 536, 67, 45, kUnit66};
-inline constexpr Mode k540p60{"540p60", 268, 3, 19, 720, 536, 67, 45, kUnit62, Band::Narrow};
+inline constexpr Mode k720p60{"720p60", 426, 7, 17, 960, 720, 90, 60, kUnit62, Band::Wide, Aspect::Camera};
+inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, 720, 536, 67, 45, kUnit62, Band::Wide, Aspect::Standard};
+inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
+inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, 960, 720, 90, 60, kUnit56, Band::Wide, Aspect::Camera};
+inline constexpr Mode k540p90{"540p90", 284, 11, 19, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
+inline constexpr Mode k540p60{"540p60", 268, 3, 19, 720, 536, 67, 45, kUnit62, Band::Narrow, Aspect::Standard};
 inline constexpr const Mode *kModes[] = {&k720p60, &k540p90crop, &k1080p30, &k960x720p60, &k540p90, &k540p60};
 // How many of the decoder's modes a front end of a band sees, and that one when it is one (the narrow band's 540p60:
 // then nothing is to be told), else nullptr. (A count of values: GCC's sanitizer builds take no comparison of these
@@ -321,10 +331,10 @@ struct StatusMode {
 };
 inline constexpr StatusMode kStatusModes[] = {  // (camTypeDetect's order)
     {0xAA, "720p60"},
-    {0x99, "720p60"},  // (what a VTX with a 4:3 camera sent in 720p60, 2026-12-06)
+    {0x99, "720p60"},  // (what the VTX's firmware sends now: seen on the air 2026-12-06)
     {0x66, "720p50"},
     {0xCC, "720p30"},
-    {0xEE, "540p90"},      // 16:9
+    {0xEE, "540p90"},
     {0x55, "960x720p60"},  // (not seen on the air here)
     {0x44, "540p90 crop"},
     {0x33, "540p60"},
@@ -366,6 +376,17 @@ inline const Mode *told_mode(const Osd &link, Band band) {
   for (const Mode *m : kModes)
     if (std::string_view(m->name) == said->name && m->band == band) return m;
   return nullptr;
+}
+// The shape the goggles would show a picture of the mode m at (Mode::shown), as the data link last had the VTX's
+// status: "4:3" or "16:9"; nullptr while it is not known (in a mode shown at the camera's shape, before a status
+// packet, or one whose ratio byte the goggles do not know: they keep the one they had).
+inline const char *picture_aspect(const Mode &m, const Osd &link) {
+  Aspect a = m.shown;
+  if (a == Aspect::Camera && link.have_status) {  // the camera's: the packet's byte 15
+    if (link.status[11] == 0xAA) a = Aspect::Standard;
+    if (link.status[11] == 0x55) a = Aspect::Wide;
+  }
+  return a == Aspect::Standard ? "4:3" : a == Aspect::Wide ? "16:9" : nullptr;
 }
 
 }  // namespace hdz

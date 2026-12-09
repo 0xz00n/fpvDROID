@@ -795,6 +795,25 @@ static void the_vtx_says_its_mode() {
     link.status[0] = uint8_t(hdztx::vtx_byte(*m));
     CHECK(hdz::told_mode(link, m->band) == m);
   }
+
+  // the shape the goggles show the picture at: the mode's own, or in 720p60 and 960x720p60 the camera's, which the
+  // status packet's byte 11 gives (none before a packet, or of a byte they do not know)
+  const auto shape = [](const hdz::Mode &m, const hdz::Osd &l) {
+    const char *a = hdz::picture_aspect(m, l);
+    return std::string(a ? a : "none");
+  };
+  const hdz::Osd fresh;
+  CHECK(shape(hdz::k720p60, fresh) == "none" && shape(hdz::k960x720p60, fresh) == "none");
+  CHECK(shape(hdz::k1080p30, fresh) == "16:9");
+  for (const hdz::Mode *m : {&hdz::k540p90crop, &hdz::k540p90, &hdz::k540p60}) CHECK(shape(*m, fresh) == "4:3");
+  link.status[11] = 0x55;  // a 16:9 camera
+  CHECK(shape(hdz::k720p60, link) == "16:9" && shape(hdz::k960x720p60, link) == "16:9");
+  CHECK(shape(hdz::k540p90crop, link) == "4:3" && shape(hdz::k540p90, link) == "4:3");  // (the goggles' own)
+  link.status[11] = 0xAA;  // a 4:3 one
+  CHECK(shape(hdz::k720p60, link) == "4:3" && shape(hdz::k960x720p60, link) == "4:3");
+  CHECK(shape(hdz::k1080p30, link) == "16:9");
+  link.status[11] = 0x00;
+  CHECK(shape(hdz::k720p60, link) == "none" && shape(hdz::k1080p30, link) == "16:9");
 }
 
 // The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's, and their

@@ -583,7 +583,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ view
     private fun buildViewPage(): View {
         val p = page()
-        p.addView(SettingRow(context, "Aspect ratio", "Camera's aspect ratio",
+        p.addView(SettingRow(context, "Aspect ratio", "An analog camera's. HDZero follows what the VTX says",
             Segmented(context, listOf("4:3", "16:9"), if (s.wide) 1 else 0) { i ->
                 s.wide = i == 1
                 requestLayout()   // the preview takes the picture's shape

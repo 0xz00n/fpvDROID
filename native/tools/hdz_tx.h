@@ -26,8 +26,8 @@
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
 // - The data link (carriers -9..-11), when Options::status asks for it: the VTX's status packet over and over, whose
-//   first byte names its mode (StatusLink, below). Without it those carriers hold random points, which the decoder
-//   finds no packets in.
+//   first byte names its mode and whose byte 15 its camera's shape (StatusLink, below). Without it those carriers
+//   hold random points, which the decoder finds no packets in.
 // Not sent: the OSD's packets on the data link, and the VTX's modes the decoder does not take (720p50 and the like).
 // The modes the decoder tells by the status byte alone (dsp/hdz/mode.h: those ModeReader::tells is false for) need
 // Options::status (vtx_byte).
@@ -245,10 +245,11 @@ inline bool carries_cells(const hdz::Mode &m, int fsym, uint64_t sym) {
 // signs of a cell's two axes.
 class StatusLink {
 public:
-  // status: the packet's first byte, the VTX's mode as the goggles read it (dsp/hdz/mode.h kStatusModes); its other
-  // bytes are zero (no flight controller's name)
-  explicit StatusLink(uint8_t status) {
+  // status: the packet's first byte, the VTX's mode as the goggles read it (dsp/hdz/mode.h kStatusModes); ratio: its
+  // byte 15, the camera's shape (0xAA 4:3, 0x55 16:9); its other bytes are zero (no flight controller's name)
+  StatusLink(uint8_t status, uint8_t ratio) {
     uint8_t packet[2 * 15] = {0x56, 0x80, 0xFF, 15, status};  // two blocks' bytes: zeros after it, which a reader skips
+    packet[15] = ratio;
     uint8_t &sum = packet[19], &crc = packet[20];
     for (int i = 0; i < 19; i++) {
       sum ^= packet[i], crc ^= packet[i];
@@ -284,6 +285,7 @@ struct Options {
   // which need not be `mode`'s: the decoder keeps back the frames of a VTX that says a mode it does not take. -1: no
   // data link.
   int status = -1;
+  int ratio = 0xAA;  // the camera's shape its status packet gives (Osd::status[11]: 0xAA 4:3, 0x55 16:9)
   double offset_hz = 0;  // its centre (the channel), from the samples' centre
   double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
@@ -306,7 +308,7 @@ public:
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
-    if (_o.status >= 0) _link.emplace(uint8_t(_o.status));
+    if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
     // proportion

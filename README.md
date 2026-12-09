@@ -80,9 +80,12 @@ The app remembers your channel for next time.
   at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and
   says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
   been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
-  no picture then, and the status line says which mode the VTX is in. The flight controller's OSD is drawn over the picture as the HDZero
-  goggles lay it out (the Picture tab's HDZero OSD turns it off). Set View to 16:9 to see the OSD's characters in
-  their own proportions.
+  no picture then, and the status line says which mode the VTX is in.
+- The picture is shown at the aspect ratio the VTX says its camera has, as the goggles show it: 4:3, or 16:9 for a
+  widescreen camera (1080p30 always is). The View tab's aspect ratio is for analog cameras.
+- The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero
+  OSD turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw it across their
+  whole 16:9 screen.
 - On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
   decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
 - With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
@@ -98,7 +101,7 @@ The app remembers your channel for next time.
 
 ![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/1ad18927-f2cb-4136-98bc-c92292cdff04)
 
-- Aspect ratio: 4:3, or 16:9 for a widescreen camera.
+- Aspect ratio: an analog camera's, 4:3 or 16:9 for a widescreen one. HDZero takes the VTX's.
 - Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
 - Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
   spacing and horizontal and vertical offset line the two pictures up with the lenses.

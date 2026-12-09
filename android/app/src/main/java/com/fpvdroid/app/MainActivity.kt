@@ -81,6 +81,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
     private var asked: Pair<RefreshAsk, Float>? = null   // what the display was last asked for, and FIELD's rate (Hz)
     private var displayFor: RadioStatus.Video? = null   // the last picture watched, which the display fits (null: none)
+    private var viewGiven: ViewOpts? = null              // the view the engine was last given
     /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplay] would ask for. */
     private var refreshOverride: RefreshAsk? = null
     private var toldRefresh = 0f           // the display's refresh rate as last told to the engine ([tellRefresh])
@@ -276,7 +277,18 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         return engine.setOffsetTuning(settings.offsetTune) || rate || gain
     }
 
-    private fun applyView() = engine.setView(settings.view)
+    /**
+     * The engine has the view the settings make ([Settings.view]): given when it is another than the last. So this is
+     * also asked at every status ([refresh]), for what changes the view from outside the View tab: an HDZero VTX said
+     * its shape, or the channel's system changed.
+     */
+    private fun applyView() {
+        val view = settings.view
+        if (view == viewGiven) return
+        engine.setView(view)
+        if (view.aspect != viewGiven?.aspect && ::menu.isInitialized) menu.requestLayout()   // the preview takes its shape
+        viewGiven = view
+    }
 
     /** The picture fills the screen ([MenuView.pictureFull]), or sits in the menu's preview over the black backdrop. */
     private fun showPicture() {
@@ -520,6 +532,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (!::menu.isInitialized) return
         val running = link.state == UsbLink.State.RUNNING
         val st = if (running) radioState() else linkState()
+        applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
     }
@@ -591,6 +604,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             displayFor = v
             matchDisplay()
             noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
+            // an HDZero VTX says what shape its picture is: kept for its next watch too, and the view follows (refresh)
+            v?.wide?.let { if (it != settings.hdzWide) settings.hdzWide = it }
         }
 
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())

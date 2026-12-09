@@ -107,7 +107,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   both is taken for it. Tapping a Wi-Fi chip tunes nothing. The radio lists the networks with the digital signals
   (`spectrum_json`'s "signals", of kind "wifi", in use or idle as "active"; a busy one's carrier has its kind). The
   idea comes from the channel analyser of [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver).
-- **View** — aspect ratio (4:3, or 16:9 for a widescreen camera), scaling (**Fit** the whole picture,
+- **View** — aspect ratio (an analog camera's, 4:3 or 16:9 for a widescreen one: an HDZero picture takes its
+  VTX's, under HDZero's Modes), scaling (**Fit** the whole picture,
   **Stretch** it to the screen, or **Crop** it to fill the screen), size (50–150 %), and **Goggles**: the
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
@@ -253,7 +254,14 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
   goggles'). Decoding the other modes needs a recording of each first. The camera's aspect ratio is not a mode: the
   status packet's byte 15 says it (0xAA 4:3, 0x55 16:9), and a 16:9 camera sends 720p60 or 1080p30 in the same format
-  as a 4:3 one, squeezed to the width the goggles stretch it back from; the app does not read it yet (View's 16:9).
+  as a 4:3 one, squeezed to the width the goggles stretch it back from. The picture is shown at the shape the goggles
+  give it (`picture_aspect`, from their source): in 720p60 and 960x720p60 the camera's, in 1080p30 always 16:9, in
+  the 540 modes always 4:3. The VTX's firmware sends the same with the cameras it knows (a RunCam Micro V2 or V3 has
+  1080p30 only at 16:9, the 540 modes are the Nano 90's, which is 4:3), and so do the phone's recordings (0xAA in
+  720p60 and 540p90 crop, 0x55 in 1080p30). The status gives the shape as `"video":{"aspect":"16:9"}` while a picture
+  is coming and the shape is known (in 720p60 and 960x720p60 not before a status packet); the app keeps the last one
+  (`Settings.hdzWide`) for an HDZero channel, so a VTX's next watch starts at it, and View's aspect ratio is
+  analog's alone.
 - **Weak signal** (kepyur's 66ecb98, adapted to the modes: what kind a symbol is, `native/dsp/hdz/symbol_kind.h`, and
   what the frames make of it, `FrontEnd::frame_symbol` and `start_frame`): kepyur's
   decoder told a frame's header symbols (QPSK-like, none of their cells on the inner points) from its picture
@@ -308,12 +316,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen into each frame with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)). Drawn
   into the picture, it is wherever the picture is (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
-  grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
-  16:9 stretches it back.
+  grid on a 1280 × 720 screen, wider than a 4:3 picture: here it is squeezed to the picture's width, and stretched
+  back with a 16:9 camera's picture (over a 4:3 one its characters stay narrower than on the goggles).
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
   `"video"` with the analog keys (`"std"`: "HDZero " and the mode; `"rate"`: the mode's frames a second, 59.9991,
   90 or 30.0008, where an analog watch's is its standard's fields a second, 59.94 or 50, and either, to the
-  hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming) and
+  hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming; and HDZero's
+  own `"aspect"`, the shape to show it at, under Modes) and
   `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
   estimate from the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
   antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and

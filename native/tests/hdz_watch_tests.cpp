@@ -20,6 +20,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -49,11 +50,12 @@ using Banks = std::vector<std::vector<uint8_t>>;
 
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
-// link says it is in (hdztx::Options::status; -1: no data link).
-static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1) {
+// link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
+static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
+  o.ratio = ratio;
   o.offset_hz = kOffsetHz;
   o.snr_db = 30;
   o.b_gain = 0.8;
@@ -119,8 +121,10 @@ static Played play(HdzWatch &watch, const Banks &banks, int rounds, bool wait_fo
 }
 
 // A watch of the banks, `rounds` times over, at the adapter's pace: its pictures, its level readings, what it says
-// of itself. The banks are of a VTX in `mode`.
-static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60) {
+// of itself. The banks are of a VTX in `mode`, whose picture is shown at `aspect` ("4:3", "16:9": the mode's own, or
+// in 720p60 and 960x720p60 the camera's as the VTX's data link gives it; nullptr: not known, there being no data link).
+static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hdz::Mode &mode = hdz::k720p60,
+                    const char *aspect = nullptr) {
   HdzWatch::Settings settings;
   std::atomic<int> frames{0}, wrong{0};
   Played played;
@@ -144,12 +148,12 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   const int sent = static_cast<int>(rounds * kSeconds * mode.fps());
   if (g_verbose)
     std::printf("%s, %s: %d frames of %d sent (%d wrong), %d level readings (last %.0f), front end %s frames %llu, "
-                "fps %.0f, snr %.1f / %.1f dB, active %d, loads b %.2f fe %.2f eq %.2f decode %.2f, dropped %llu %llu "
-                "%llu, banks waited %.0f ms\n",
+                "fps %.0f, aspect %s, snr %.1f / %.1f dB, active %d, loads b %.2f fe %.2f eq %.2f decode %.2f, "
+                "dropped %llu %llu %llu, banks waited %.0f ms\n",
                 mode.name, diversity_name(antennas), frames.load(), sent, wrong.load(), played.levels, played.level,
-                st.fe.locked ? "locked" : "unlocked", (unsigned long long)st.fe.frames, st.fps, st.snr_db[0],
-                st.snr_db[1], st.active, st.load_b, st.load_fe, st.load_eq, st.load_decode,
-                (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
+                st.fe.locked ? "locked" : "unlocked", (unsigned long long)st.fe.frames, st.fps,
+                st.aspect ? st.aspect : "none", st.snr_db[0], st.snr_db[1], st.active, st.load_b, st.load_fe,
+                st.load_eq, st.load_decode, (unsigned long long)st.dropped_fe, (unsigned long long)st.dropped_eq,
                 (unsigned long long)st.dropped_decode, played.waited_s * 1e3);
   CHECK(frames >= sent / 3);
   CHECK(wrong == 0);
@@ -179,6 +183,11 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
   CHECK(st.band == mode.band);
   // nothing is held back: these banks have no data link, or one that names the mode their frames are in
   CHECK(!st.undecoded && st.fe.held == 0 && json.find("\"decoded\":true,\"held\":0,") != std::string::npos);
+  // the picture's shape, which "video" says while a picture is coming (not while it is locking again after a jump)
+  CHECK(std::string_view(st.aspect ? st.aspect : "none") == (aspect ? aspect : "none"));
+  if (st.picture())
+    CHECK(aspect ? json.find(std::string(",\"aspect\":\"") + aspect + "\"}") != std::string::npos
+                 : json.find("\"aspect\"") == std::string::npos);
   CHECK(!st.log().empty());
 }
 
@@ -374,25 +383,54 @@ static void a_watch_of_a_vtx_in_a_mode_not_decoded() {
   CHECK(json.find("\"mode\":\"1080p24\",\"decoded\":false,\"held\":") != std::string::npos);
 }
 
+// The shape to show the picture at, in "video" while one is coming (dsp/hdz/mode.h picture_aspect). Here the keys, of
+// a status made by hand; each watch below says its own (a_watch).
+static void the_status_says_the_pictures_shape() {
+  HdzWatch::Status st;
+  st.fe.locked = true;
+  st.fe.mode = &hdz::k1080p30;
+  st.fps = 30;
+  st.aspect = "16:9";
+  const auto json_of = [&] {
+    std::ostringstream o;
+    st.json(o);
+    return o.str();
+  };
+  CHECK(json_of().find(",\"evm_db\":0,\"aspect\":\"16:9\"},\"antennas\":{") != std::string::npos);
+  CHECK(st.log().find(" locked 1080p30 16:9 carrier ") != std::string::npos);
+  st.aspect = nullptr;  // not known yet
+  CHECK(json_of().find("\"aspect\"") == std::string::npos);
+  st.aspect = "4:3";
+  st.fe.locked = false;  // no picture: no shape
+  CHECK(json_of().find("\"aspect\"") == std::string::npos && st.log().find(" 4:3") == std::string::npos);
+  st.fe.locked = true;
+  st.undecoded = hdz::status_mode(0xBB);
+  CHECK(json_of().find("\"aspect\"") == std::string::npos);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   a_watch_not_yet_begun();
   the_status_says_each_modes_rate();
   a_vtx_in_a_mode_not_decoded();
   a_watch_of_a_vtx_in_a_mode_not_decoded();
+  the_status_says_the_pictures_shape();
+  // (no data link: a 720p60 picture's shape, the camera's, is not known; the other modes have their own)
   const Banks banks = banks_of_the_vtx();
   a_watch(banks, Diversity::Off, 4);
   a_watch(banks, Diversity::Combine, 4);
-  a_watch(banks, Diversity::Best, 4);
-  a_watch(banks_of_the_vtx(hdz::k540p90crop), Diversity::Combine, 4, hdz::k540p90crop);
+  // ... and 720p60 with its data link, as a real VTX has one: it says the camera's shape, here a 4:3 camera's
+  a_watch(banks_of_the_vtx(hdz::k720p60, 0x99, 0xAA), Diversity::Best, 4, hdz::k720p60, "4:3");
+  a_watch(banks_of_the_vtx(hdz::k540p90crop), Diversity::Combine, 4, hdz::k540p90crop, "4:3");
   // (1080p30 with one antenna. With two combined the front end cannot keep the adapter's pace under the thread
   // sanitizer, and its pictures are too long to lose: 9 to 18 of the 36 came, where a third is asked for. The decoder
   // with two antennas in 1080p30 is in kp_hdz_tests.)
-  a_watch(banks_of_the_vtx(hdz::k1080p30), Diversity::Off, 4, hdz::k1080p30);
-  // the modes the status byte tells, the narrow band's among them (its front end at 17 MS/s)
-  a_watch(banks_of_the_vtx(hdz::k960x720p60, 0x55), Diversity::Off, 4, hdz::k960x720p60);
-  a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE), Diversity::Best, 4, hdz::k540p90);
-  a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60);
+  a_watch(banks_of_the_vtx(hdz::k1080p30), Diversity::Off, 4, hdz::k1080p30, "16:9");
+  // the modes the status byte tells, the narrow band's among them (its front end at 17 MS/s): 960x720p60 with a 16:9
+  // camera, and the 540 modes, shown at 4:3 whatever the camera
+  a_watch(banks_of_the_vtx(hdz::k960x720p60, 0x55, 0x55), Diversity::Off, 4, hdz::k960x720p60, "16:9");
+  a_watch(banks_of_the_vtx(hdz::k540p90, 0xEE, 0x55), Diversity::Best, 4, hdz::k540p90, "4:3");
+  a_watch(banks_of_the_vtx(hdz::k540p60, 0x33), Diversity::Combine, 4, hdz::k540p60, "4:3");
   a_watch_in_the_wrong_band();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
