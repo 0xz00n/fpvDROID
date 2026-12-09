@@ -24,6 +24,8 @@ The patch as built on 2026-11-24:
 | 40 MS/s watch | 155 s: two new starts; fell back to 20 MS/s after 150 s | 2 x 150 s: no new start, no fall back | fell back to 20 MS/s 16 to 25 s in |
 | 40 MS/s stream test | 4 min: one new start | 150 s: no new start | 146 s: one new start, ~400 banks dropped |
 
+Since 2026-12-09 the guard at 40 MS/s is 4 us, not 20: "Samples lost while a bank is still going out", below.
+
 ## The pulse that frees a wedge
 
 What frees a wedged engine is switching the RX DMA enables in REG_CR (0x100 bits 1 and 3) off and on. It was
@@ -205,7 +207,8 @@ them. On the LG, parts go out past 185 us whole, so lateness alone does not cut 
 
 So the limit became the time left for a whole bank to go out before the ADC is back at its first byte: the
 period less the guard less 165 us. That is about a bank's send time at USB 3 (168 to 181 us for 90 % of the
-Pixel 8 Pro's banks, median 173). It comes to 20 us at 40 MS/s and ~225 us at 20 MS/s.
+Pixel 8 Pro's banks, median 173). It comes to 20 us at 40 MS/s and ~225 us at 20 MS/s. (36 us at 40 MS/s since
+the guard there is 4 us: "Samples lost while a bank is still going out", below.)
 
 Tried on the Pixel 8 Pro's 40 MS/s stream test, two minutes per arm, each limit twice, interleaved:
 
@@ -244,6 +247,59 @@ of more than 20 us costs a skipped bank where before the bank came late but whol
 - 40 MS/s stream test, 146 s: one new start (the first wedge), but ~400 banks dropped, nearly all short after a
   pulse.
 - 20 MS/s watch, 150 s: one new start, 130 wedges freed, 10 banks dropped.
+
+## Samples lost while a bank is still going out
+
+"Lateness judged per part" let a bank end after the ADC was back at its first byte, because no part of it is
+overwritten before it has gone. That is true of the bank being sent. But for as long as one of its packets is
+still going out then, the samples the ADC writes at the bank's start do not reach the buffer, and two banks
+later that bank comes with its first samples as they were before: 0.41 ms old at 40 MS/s. The stream has
+always found such banks, by a descriptor of the revolution before left in them (`BankInfo::stale`), but nothing
+above it read the count.
+
+Measured on 2026-12-08 and 09 with raw recordings of half a second (2441 banks, both antennas, no transmitter
+on, so the samples are noise and never repeat): a sample is stale when it equals, on both antennas, the one
+two banks before it. Away from a bank's start that is 0.01 % of the samples or less, at every setting.
+
+**LG G7+ at 40 MS/s,** by the guard (how long after the ADC has left a bank the onboard program starts on it):
+
+| Guard | Stale samples, of all | Banks with a stale start |
+|---|---|---|
+| 20 us | 1.90 % | 46 % |
+| 8 us | 0.13 % | 6 % |
+| 4 us | 0.043 % | 1.6 % |
+| 2 us | 0.027 % | 0.8 % |
+
+Two more recordings at 20 us read 1.89 and 1.92 %. With 20 us the stale stretch ran up to ~775 samples (19 us)
+into the bank, and the bank's samples 13 to 15, where the descriptor of its first data packet is written, still
+held that descriptor in 49 % of the banks.
+
+**Pixel 8 Pro at 40 MS/s:** 0.006 % at 20, 8, 4 and 2 us alike, and 0.000 to 0.009 % in four older recordings
+at 20 us. Its banks are out before the ADC is back.
+
+**The other end of the guard:** were it too short, the onboard program would be on a bank before the ADC had
+left it, and the bank's last samples would be the stale ones. At every guard down to 2 us, on both phones, the
+last 16 samples of the banks are stale no more often than the middle. The program's clock counts whole
+microseconds, so 4 us leaves about 2.
+
+**One-minute HDZero watches** (40 MS/s, by turns), banks dropped, with the RX DMA pulses in brackets:
+
+| Guard | LG G7+ | Pixel 8 Pro, not throttled, pulse armed from the start |
+|---|---|---|
+| 20 us | 2, 17 | 10 (6), 12 (7) |
+| 4 us | 0, 27 | 7 (3), 7 (3), 2 (1) |
+| 2 us | 3, 8 | 12627 (12368; 125 new starts), 30 (31), 5 (3) |
+
+No new start and no wedge on the LG in any of them. The one 2 us run that fell apart on the Pixel did so from
+its first second, in the phone's usual way (pulses, packets that came with their start twice); its bank ends
+were whole, so the guard is not shown to be the cause, but 2 us was not taken. After nine runs the Pixel
+throttled (Thermal Status 1, 38.4 C) and lost thousands of banks a minute at every guard.
+
+So the Receiver sets 4 us at 40 MS/s and leaves 20 us at the slower rates, where a bank has twice the time and
+more, and at 40 MS/s gapped (which the app never asks for): there the capture is stopped while its bank goes
+out, so a shorter guard has nothing to save. `WSDR_GUARD_US` sets it at every rate, gapped or not. The Receiver
+counts the stale banks in `RxStatus::stale`, which the app's status line shows. Not measured: the picture with
+a transmitter on, and another adapter.
 
 ## USB errors and run-to-run variation on the Pixel 8 Pro
 

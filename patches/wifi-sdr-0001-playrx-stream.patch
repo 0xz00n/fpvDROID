@@ -117,7 +117,7 @@ index 0e6f157..57ae2d4 100644
          LI32    $2, 0xfff8
          addu    $6, $6, $2              # a2 = last sample of the bank
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index 5cb18c1..bfa5430 100644
+index 5cb18c1..a419cc1 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
 @@ -4,6 +4,7 @@
@@ -207,7 +207,29 @@ index 5cb18c1..bfa5430 100644
      c.la.igi = cur.agc ? -1 : igi_for(cur.gain_db, _caps.cu);
      c.la.no_cca = !cur.agc;
      // 0 leaves devourer's DFIR (8822B: BW20 set; 8822C: per width)
-@@ -377,6 +402,16 @@ void Receiver::worker() {
+@@ -353,6 +378,21 @@ void Receiver::worker() {
+     if (!_caps.cu)
+       c.la.dma_type = kDmaBothPaths8822b;
+     c.gapped = cur.rate_sel < _caps.min_rate_sel;
++    // fpvDROID: at 40 MS/s the onboard program starts on a bank 4 us after the ADC has left it, not 20
++    // (StreamCfg::guard_us). The ADC is back at the bank's first byte one period after it left, 204.8 us, and
++    // for as long as a packet of the bank is still going out then, the ADC's samples do not reach the buffer:
++    // the bank's first samples come out two banks later as what was there before (BankInfo::stale). A Pixel
++    // 8 Pro has a bank out in time either way. An LG G7 sends a little slower: with the 20 us its last packet
++    // was still going out, by up to 19 us, in nearly every other bank, and 1.9 % of all samples were 0.4 ms
++    // old. With 4 us: 0.04 %. Slower rates leave a bank twice the time and more and keep the 20 us. So does
++    // gapped 40 MS/s (the 8812CU's, and the 8812BU's on USB 2): the LA is stopped while its bank goes out, so
++    // a shorter wait has nothing to save there, and one too short would stop the LA before the bank is full.
++    // The measurements are in fpvDROID's patches/c2h-wedge.md. WSDR_GUARD_US sets the wait instead, at every
++    // rate, gapped or not.
++    if (cur.rate_sel == 1 && !c.gapped) // 40 MS/s, continuous
++      c.guard_us = 4;
++    if (const char *e = std::getenv("WSDR_GUARD_US"))
++      c.guard_us = std::max(0, std::atoi(e));
+     c.live_igi = live_gain(cur, step >= 0) ? &_live_igi : nullptr;
+     c.gain_retries = &_gain_retries;
+     BankMeta meta;
+@@ -377,6 +417,16 @@ void Receiver::worker() {
        _st.gapped = c.gapped;
        _st.state = RxState::Streaming;
      }
@@ -224,7 +246,7 @@ index 5cb18c1..bfa5430 100644
      bool clean_start = false;
      // A sweep step ends once dwell_s of samples has been delivered (gapped: of wall time, as its banks
      // are separate captures).
-@@ -388,11 +423,15 @@ void Receiver::worker() {
+@@ -388,14 +438,19 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -240,7 +262,11 @@ index 5cb18c1..bfa5430 100644
        {
          std::lock_guard<std::mutex> l(_m);
          _st.banks++;
-@@ -437,12 +476,26 @@ void Receiver::worker() {
++        _st.stale += bi.stale;
+         // A frequency change inside the same step needs no restart (set() leaves _cfg alone), so the
+         // shift follows _set; after a hardware change (_cfg moved on) this run keeps its own frequency.
+         meta.shift_hz = (step < 0 && _cfg == cfg ? _set.freq : cur.freq) - centre;
+@@ -437,12 +492,26 @@ void Receiver::worker() {
      // The count and the reason change together: a status() read between them would show a new
      // restart with the old (or no) text, and the reason is the only record of why.
      RxState next = RxState::Starting;
@@ -267,7 +293,7 @@ index 5cb18c1..bfa5430 100644
        why = "stream keeps failing: " + ss.error;
      }
      {
-@@ -451,6 +504,9 @@ void Receiver::worker() {
+@@ -451,6 +520,9 @@ void Receiver::worker() {
        _st.state = next;
        _st.error = why;
        _st.last_fault = why;
@@ -277,7 +303,7 @@ index 5cb18c1..bfa5430 100644
      }
      if (next != RxState::Starting)
        break;
-@@ -478,7 +534,11 @@ void Receiver::worker() {
+@@ -478,7 +550,11 @@ void Receiver::worker() {
        }
        continue;
      }
@@ -291,7 +317,7 @@ index 5cb18c1..bfa5430 100644
  }
  
 diff --git a/src/receiver.h b/src/receiver.h
-index 6e206ed..a726a70 100644
+index 6e206ed..60f0d5d 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
 @@ -40,6 +40,9 @@ namespace wsdr {
@@ -337,7 +363,7 @@ index 6e206ed..a726a70 100644
  struct RxStatus {
    RxState state = RxState::Closed;
    uint64_t banks = 0, restarts = 0;
-@@ -109,6 +125,15 @@ struct RxStatus {
+@@ -109,6 +125,21 @@ struct RxStatus {
    unsigned gain_retries = 0; // live gain transfers the chip refused and the stream sent again (since construction)
    int step = -1;         // sweep step of the current run (-1: not sweeping)
    uint32_t pass = 0;     // its sweep pass
@@ -350,10 +376,16 @@ index 6e206ed..a726a70 100644
 +  // fpvDROID: wedges freed without that, since open(): by the onboard program inside the bank (nothing lost, or a
 +  // bank), and by the pulse and new start after a wedge that got past it (a restart, counted there too).
 +  uint64_t unwedged = 0;
++  // fpvDROID: banks delivered with samples the ADC never wrote, since open() (BankInfo::stale): the bank was
++  // still going out when the ADC came back to it two banks before, and its first samples are what was there
++  // then (or, gapped, the LA was stopped before the bank was full). A few in a run are the banks after a late
++  // one; a steady share of all banks is a host that sends too slowly for the rate (see the guard at 40 MS/s in
++  // Receiver's worker).
++  uint64_t stale = 0;
  };
  
  class Receiver {
-@@ -155,8 +180,10 @@ public:
+@@ -155,8 +186,10 @@ public:
        return 20;
      // 8812BU at 20 MS/s: 40 MHz too, but not at the ends of 5 GHz, where the 40 MHz centres stop 10 MHz
      // short (18/231 against 16/233) and would leave the frequency at or past fs/2
@@ -365,7 +397,7 @@ index 6e206ed..a726a70 100644
    int lowest_rate_sel(const RxSettings &s) const {
      return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
    }
-@@ -167,7 +194,7 @@ public:
+@@ -167,7 +200,7 @@ public:
      return s;
    }
    // The hardware centre (Hz) for these settings; freq - centre_for is BankMeta::shift_hz.
@@ -441,7 +473,7 @@ index 80ea25f..7284d3e 100644
    auto dev = driver.CreateRadio(h, ctx, lock, cfg);
    if (!dev)
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 47ef788..7272b43 100644
+index 47ef788..2fd491a 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -4,10 +4,13 @@
@@ -532,7 +564,7 @@ index 47ef788..7272b43 100644
  } // namespace
  
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
-@@ -89,11 +133,33 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -89,11 +133,35 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    InOrderReader rd(_s.handle(), _s.context(), _c.depth);
    const uint32_t period5 = 512u << _c.la.rate_sel;
    const int32_t guard5 = _c.guard_us * 5;
@@ -541,7 +573,9 @@ index 47ef788..7272b43 100644
 +  // less some slack:
 +  //  - data packet k may start until the ADC is back at its descriptor, at chunk_off(k) - 24, less kPartMargin5.
 +  //    The chip takes a packet faster than the ADC writes one (16376 bytes in 38..49 us against 51 at 40 MS/s), so
-+  //    a part that starts ahead of the ADC stays ahead;
++  //    a part that starts ahead of the ADC stays ahead. (That is the part's own bytes. While it goes out after
++  //    the ADC is back at the bank's first byte, the ADC's samples there are lost: BankInfo::stale two banks
++  //    on, and why the Receiver's guard is short at 40 MS/s);
 +  //  - the bank may end until the ADC is back at its end, less kPartMargin5: after that the sentinel written behind
 +  //    it would land on the next revolution's samples;
 +  //  - the onboard program skips a bank that would start too late to go out whole before the ADC is back at its
@@ -549,11 +583,11 @@ index 47ef788..7272b43 100644
 +  const auto adc_back5 = [&](size_t at) {
 +    return static_cast<int32_t>(period5) - guard5 + static_cast<int32_t>(at * period5 / kBankBytes);
 +  };
-+  // fpvDROID: how late a bank may start before the onboard program skips it: 20 us at 40 MS/s, ~225 us at 20 MS/s
-+  // (0: never; so in gapped mode, where every round starts afresh). A bank that starts later has parts going out
-+  // after the ADC is back in it, and the chip often sends such a part short; a pause leaves several banks in a row
-+  // late, and the short banks end the run on the burst rule. Skipped at once, it costs one bank and the next is on
-+  // time. The measurements are in fpvDROID's patches/c2h-wedge.md.
++  // fpvDROID: how late a bank may start before the onboard program skips it: with the guards the Receiver sets, 36 us
++  // at 40 MS/s and ~225 us at 20 MS/s (0: never; so in gapped mode, where every round starts afresh). A bank that
++  // starts later has parts going out after the ADC is back in it, and the chip often sends such a part short; a pause
++  // leaves several banks in a row late, and the short banks end the run on the burst rule. Skipped at once, it costs
++  // one bank and the next is on time. The measurements are in fpvDROID's patches/c2h-wedge.md.
 +  const uint32_t skip5 =
 +      _c.skip_late && !_c.gapped ? static_cast<uint32_t>(std::max(1, adc_back5(0) - kBankSend5)) : 0;
  
@@ -566,7 +600,7 @@ index 47ef788..7272b43 100644
    bool seen[2] = {false, false};
    const auto t0 = clk::now();
    // Live gain. While the streamer runs the chip executes most register writes with the data of the last
-@@ -210,8 +276,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -210,8 +278,11 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      std::memcpy(trl, trl_desc, 24);
      r.sram_write(kTrailerOcp, trl, sizeof trl);
  
@@ -580,7 +614,7 @@ index 47ef788..7272b43 100644
      std::memcpy(&state[8], data_desc, 4);
      cpu.dmem_write(kStateOff, state, sizeof state);
      uint32_t rec[2][16] = {};
-@@ -233,7 +302,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -233,7 +304,7 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
  
      rd.start();
      st.depth = static_cast<unsigned>(rd.depth());
@@ -589,7 +623,7 @@ index 47ef788..7272b43 100644
      cpu.start();
      // Now and then (~1 start in 30, issue #2) the CPU stalls at its first MAC-register access (the LA
      // arm) until the host itself reads the MAC block; a read of 0x0003 or 0x0080 does not release it.
-@@ -264,12 +333,59 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -264,12 +335,59 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -651,7 +685,7 @@ index 47ef788..7272b43 100644
        BankInfo bi;
        bi.seq = seq;
        bi.bank = b;
-@@ -283,9 +399,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -283,9 +401,19 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
              stopped = true;
              break;
            }
@@ -674,7 +708,7 @@ index 47ef788..7272b43 100644
            if (retry) {
              std::fprintf(stderr, "stream: no first packet in %u ms, starting again%s\n", first_ms, why.c_str());
              st.start_retries++;
-@@ -300,43 +426,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -300,43 +428,178 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
          if (d.status != LIBUSB_TRANSFER_COMPLETED)
            throw std::runtime_error("bulk-IN status " + std::to_string(d.status));
          const bool c2h = d.len >= 24 && (d.data[11] & 0x10);
@@ -877,7 +911,7 @@ index 47ef788..7272b43 100644
        // CPU-written windows: descriptors ([104,128) and the 24 bytes before chunks 1..3) and the
        // sentinel in the last sample. In live data the ADC must have overwritten all of them.
        uint8_t *tail = bank.data() + kBankBytes - 8;
-@@ -374,6 +635,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -374,6 +637,12 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    } catch (...) {
    }
    rd.stop();

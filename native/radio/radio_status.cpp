@@ -1,6 +1,7 @@
 // fpvDROID radio: what the Radio says of itself: its status and the band picture for the app (polled), and the watch
 // that is on in a line of the log.
 #include <cmath>
+#include <cstdio>
 #include <sstream>
 
 #include "log.h"
@@ -99,25 +100,34 @@ std::string Radio::spectrum_json(double lo_hz, double hi_hz) {
   return _band.json(lo_hz, hi_hz, at, 2 * ScanPlan::kEdge, _mode == Mode::Sweep ? _sweep.passes() : 0);
 }
 
+// What the adapter's stream has counted since the adapter was opened, as the status line of either kind of watch has
+// it. stale: blocks that came with samples the ADC never wrote (wsdr::RxStatus::stale): a steady share of all blocks
+// (~4900 a second at 40 MS/s) is a host that sends too slowly for the rate.
+static std::string stream_log(const wsdr::RxStatus &rs) {
+  char s[160];
+  std::snprintf(s, sizeof s, "stale %llu, restarts %llu, unwedged %llu, gain retries %u",
+                (unsigned long long)rs.stale, (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged,
+                rs.gain_retries);
+  return s;
+}
+
 // Under _m, every few seconds of a watch.
 void Radio::log_watch(const wsdr::RxStatus &rs) {
   if (_watch_kind == Kind::Hdz) {
-    KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, restarts "
-            "%llu, unwedged %llu, gain retries %u, %s", _watch_hz / 1e6, _gain.asked_db(), _load * 100,
-            (unsigned long long)_dropped.load(), (unsigned long long)rs.mid_drops, (unsigned long long)rs.restarts,
-            (unsigned long long)rs.unwedged, rs.gain_retries,
+    KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
+            _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
+            (unsigned long long)rs.mid_drops, stream_log(rs).c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
   KP_LOGI("status: watch %.1f MHz, gain %.0f dB, stream %.0f counts, cpu demod %.0f%% decode %.0f%%, dropped "
-          "stream %llu usb %llu decode %llu, restarts %llu, unwedged %llu, gain retries %u, %s %s%s lock %.2f fps %.0f, "
-          "acq %llu "
+          "stream %llu usb %llu decode %llu, %s, %s %s%s lock %.2f fps %.0f, acq %llu "
           "lost %llu rephase %llu, level jumps %llu, fields coasted %llu put right %llu, holds %llu, sync snr "
           "%.1f, channel filter %.0f MHz, torn frames hidden %llu",
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
           _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          (unsigned long long)rs.restarts, (unsigned long long)rs.unwedged, rs.gain_retries, _vstats.std_name,
+          stream_log(rs).c_str(), _vstats.std_name,
           _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
           (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.level_jumps,

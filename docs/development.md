@@ -485,7 +485,11 @@ transfers the stream keeps posted (`RxSettings::depth`; 256 at 40 and 20 MS/s, a
 more rides out longer pauses of the phone, as kepyur's 768 do on a loaded Quest 3S, and a phone whose usbfs memory
 runs short posts what fits and says so in the log. `WSDR_WEDGE_US=0` is another: it turns off the chip's own
 recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
-`unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
+`unwedged`), so that each lock-up shows in the log as a stream fault. `WSDR_GUARD_US=20` is a third: how long
+after the adapter's ADC has left a block the chip starts sending it (4 us at 40 MS/s, 20 us below). A phone whose
+USB sends too slowly for 40 MS/s is still sending a block when the ADC comes back to it, and the samples taken
+meanwhile are lost: the status line counts the blocks that came with old samples in their place as `stale`
+(a few in a run are normal; a steady share of the ~4900 blocks a second is not). The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
 cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
