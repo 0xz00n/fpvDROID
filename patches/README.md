@@ -19,9 +19,9 @@ web bulk-IN reader). What fpvDROID relies on wifi-sdr itself for, beside the pat
   so that the write lands with it, then read back, one transfer per bank; a transfer the chip refuses is sent again
   (`RxStatus::gain_retries`, in the status and the log). Each bank says the gain it was taken at
   (`BankMeta::gain_db`, -1 while a change may be part-way through it).
-- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`, which the radio sets from the
-  `WSDR_URB_DEPTH` debug switch), and a run that posts what the kernel's usbfs memory allows (64 at least) instead
-  of failing when it runs short.
+- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`: the radio asks for 768 for a watch at
+  40 MS/s, and for what the `WSDR_URB_DEPTH` debug switch says), and a run that posts what the kernel's usbfs
+  memory allows (64 at least) instead of failing when it runs short.
 - **A start retry cycles RXDMA_EN** (wifi-sdr's FINDINGS, "The RX-DMA stall"). That stall is the C2H wedge below
   (the request left pending at 0x294, freed by the same REG_CR pulse), and the patch's check for it comes first: a
   run that waits in vain with the request pending ends there and is pulsed on its way out. So here the retry

@@ -350,3 +350,45 @@ The rules are in `native/radio/fallback_policy.h`. What they were measured again
   inside the 10 s grace, the app opened the adapter again, and that cleared the fallback: 13 opens in
   2.5 minutes. With the fallback held over reopens (`FallbackPolicy::receiver_stopped`, `StreamFailing`), it
   settled at 20 MS/s 3.6 s after the first failed start, with one reopen.
+
+## The posted transfers of a 40 MS/s watch
+
+The rule is `kWatchDepth40` in `native/radio/radio.cpp`: a watch at 40 MS/s on USB 3 keeps 768 bulk-IN transfers
+posted, where wifi-sdr posts 256. A bank takes five of them, so 256 hold 10.5 ms of a 40 MS/s stream and 768
+hold 31.5. What it was measured against:
+
+- **The pauses it is for:** the Pixel 8 Pro keeps the stream thread from the processor 50 to 150 times a second,
+  for 3 to 17 ms each (2026-12-02).
+- **Posting them** takes 29 ms for 768 against 10 for 256, at every start of the stream. A scan's and a sweep's
+  steps are each a new start, so they keep the 256. So does 20 MS/s, where 256 hold 21 ms and nothing was lost.
+
+HDZero watches (always 40 MS/s) on 2026-12-08, a minute each, by turns, on a test build that took the number
+from `WSDR_URB_DEPTH`.
+
+**Pixel 8 Pro** (pulse armed from the start with `WSDR_WEDGE_US=100`), banks lost a minute:
+
+| | 768 | 256 |
+|---|---|---|
+| Not throttled (30 to 38.4 C) | 15, 10, 19, 80, 8, 9, 2, 0 (mean 18, no new start) | 248, 140, 178, 178, 191, 131, 108, 210, 261 (mean 183, 6 new starts) |
+| Throttled (Thermal Status 1, 38.5 C and up) | 608, 4782, 8372, 2168 | 236, 4971, 10434 |
+
+The queue does not save a throttled phone.
+
+**LG G7+:** 3, 2, 31, 39, 28 with 768 and 1, 0, 3, 3, 14 with 256 (of ~293,000 banks a minute), no new start and
+no wedge in either. It does not need the deeper queue; the later runs of both were the warmer ones.
+
+**What it costs.** A bank that waited in the queue comes that much later, where before it would have been lost.
+How late banks came against the adapter's own sample clock (a test-only log line), on the Pixel, not throttled:
+
+| | 768 | 256 |
+|---|---|---|
+| Median | 0.4 ms | 0.4 ms |
+| More than 10 ms late | 0.7 to 1.9 % of banks | 0.1 to 0.4 % |
+| More than 20 ms late | 0 to 0.5 % | none |
+| Latest | 17 to 41 ms | about 7 ms (99 %) |
+
+In normal running the queue is near empty and adds nothing. The app's picture-delay readout cannot see this
+wait: it takes a bank's arrival less the chip's shipping time.
+
+Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which keeps
+the 256.

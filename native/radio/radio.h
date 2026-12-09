@@ -185,7 +185,8 @@ private:
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
-  // hardware centre recomputed for this rate)
+  // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
+  // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
   void begin_watch();
   void begin_scan();

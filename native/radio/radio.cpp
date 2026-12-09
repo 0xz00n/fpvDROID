@@ -29,6 +29,24 @@ constexpr double kSnrSpan = 8e6;      // +- span the BW20 RX filter passes flat 
 // Off-centre tuning at 40 MS/s: how far beside the pilot the hardware centre goes (Radio::offset_centre). The
 // video swings about +-2.5 MHz around its carrier; this keeps that clear of the DC point and inside the flat band.
 constexpr double kOffsetAim40 = 6e6;
+// The bulk-IN transfers a watch at 40 MS/s on USB 3 keeps posted, where wifi-sdr posts 256. On a phone the stream
+// thread is kept from the processor many times a second, for milliseconds at a time, and meanwhile the adapter
+// fills what is posted: 256 transfers hold 10.5 ms of a 40 MS/s stream, 768 hold 31.5. With nothing left to fill,
+// the chip's packet engine wedges or the bank is late, and banks are lost (MEASURED 2026-12-08 on a Pixel 8 Pro, not
+// throttled: 18 a minute with 768 against 183). What it costs: a bank that waited comes that much later, where
+// before it did not come at all; and every start of the stream posts them all (29 ms against 10), which is why a
+// scan's and a sweep's steps, each a new start, keep wifi-sdr's number. So does 20 MS/s, where 256 hold 21 ms and
+// nothing was lost. What this was measured against on the phones is in patches/c2h-wedge.md ("The posted transfers
+// of a 40 MS/s watch").
+constexpr int kWatchDepth40 = 768;
+
+// The bulk-IN transfers a stream keeps posted (wsdr::RxSettings::depth; 0: wifi-sdr's own number). deep: it is the
+// stream of a watch at 40 MS/s on USB 3. The debug switch WSDR_URB_DEPTH (the "env" extra) says the number instead,
+// for every stream (at most 1024).
+int posted_transfers(bool deep) {
+  if (const char *d = std::getenv("WSDR_URB_DEPTH")) return std::max(0, std::atoi(d));
+  return deep ? kWatchDepth40 : 0;
+}
 
 // A step's samples as a spectrum (Psd::db(): fftshifted, kFs wide, dB).
 std::vector<float> spectrum_db(const std::vector<cf> &x) {
@@ -77,9 +95,7 @@ void Radio::open(int fd) {
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
   s.gain_db = GainControl::kHigh;
-  // the debug switch WSDR_URB_DEPTH (the "env" extra): the bulk-IN transfers the stream keeps posted, in place of
-  // wifi-sdr's own number (RxSettings::depth: 0 leaves it to wifi-sdr, at most 1024)
-  if (const char *d = std::getenv("WSDR_URB_DEPTH")) s.depth = std::max(0, std::atoi(d));
+  s.depth = posted_transfers(false);  // (no watch's stream yet)
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
   const auto caps = rx->caps();
@@ -221,6 +237,7 @@ void Radio::tune(double hz, int rate_sel, bool watching, Kind kind) {
     // recomputed on every watching tune, so a 20 MS/s fallback gets the centre for its own rate. Not for HDZero: its
     // 23 MHz would reach past the stream's flat band
     s.centre = watching && kind == Kind::Analog && _offset ? offset_centre(hz, wsdr::Receiver::rate_of(rate_sel)) : 0;
+    s.depth = posted_transfers(watching && rate_sel == 1 && _superspeed);
   }
   if (s.centre > 0)
     KP_LOGI("radio: hardware centre %.0f MHz (pilot %+.1f MHz beside it)", s.centre / 1e6, (hz - s.centre) / 1e6);
