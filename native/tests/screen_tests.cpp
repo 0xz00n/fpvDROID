@@ -7,6 +7,7 @@
 
 #include "latency.h"
 #include "dvr_queue.h"
+#include "dvr_preview.h"
 
 using namespace kp;
 
@@ -160,7 +161,30 @@ static void dvr_stalled_and_partial_fields() {
   CHECK(q.changed);
 }
 
+static void dvr_preview_field_boundaries() {
+  DvrPreviewRows rows;
+  CHECK(!rows.post(2, 4, 4));  // clip opened between strips
+  CHECK(!rows.post(0, 2, 4));
+  CHECK(!rows.take().id);       // top strip shown before the field ended
+  const auto first = rows.post(2, 4, 4);
+  CHECK(first != 0);
+  rows.post(0, 1, 4);
+  rows.post(1, 2, 4);
+  const auto split = rows.take();
+  CHECK(split.id == first && split.overwritten == 2);
+  const auto second = rows.post(2, 4, 4);
+  const auto third = rows.post(0, 4, 4);
+  CHECK(first < second && second < third);
+  CHECK(rows.take().id == third && !rows.take().id);
+  rows.post(0, 4, 4);
+  rows.post(1, 2, 4);          // a gap makes this preview unsafe for reuse
+  CHECK(!rows.take().id);
+  rows.clear();
+  CHECK(rows.post(0, 4, 4) > third);
+}
+
 int main() {
+  dvr_preview_field_boundaries();
   dvr_stalled_and_partial_fields();
   whole_fields();
   replaced_presents_go_up_with_the_next();

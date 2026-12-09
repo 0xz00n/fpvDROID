@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "dvr_preview.h"
 #include "display_timing.h"
 #include "front_buffer.h"
 #include "latency.h"
@@ -81,19 +82,21 @@ public:
 
   // Decode thread: copy and go. The frame's new lines into the picture in hand: all of them, or with low latency a
   // strip of it (Frame::y0, y1), the rest as it was. Up with the next present.
-  void post(const Frame &f) {
-    if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return;
+  uint64_t post(const Frame &f, bool recording = false) {
+    uint64_t id = 0;
+    if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return 0;
     const bool strip = f.y0 > 0 || f.y1 < f.height;
     const double now = now_s();
     {
       std::lock_guard<std::mutex> l(_m);
-      if (Clock::now() < _quiet_until) return;
+      if (Clock::now() < _quiet_until) return 0;
       if (f.times.t_last > 0 && _ages.size() < 4096) _ages.push_back(static_cast<float>((now - f.times.t_last) * 1e3));
       _pending_strips = strip && (!_have || _pending_strips);  // a whole picture among them goes up at once
       if (!_have || _posted_t <= 0) _posted_t = now;
       _hold_until = {};
       const size_t rowb = static_cast<size_t>(f.width) * 4;
       if (f.width != _w || f.height != _h || _pending.size() != rowb * f.height) {
+        _dvr_rows.clear();
         // a new shape: black until its lines come
         _w = f.width;
         _h = f.height;
@@ -110,9 +113,12 @@ public:
       _dirty_hi = std::max(_dirty_hi, f.y1);
       if (f.y0 == 0 && f.times.t_first > 0) _top_t = f.times.t_first;
       if (f.finished() && f.times.t_last > 0) _bottom_t = f.times.t_last;
+      if (recording) id = _dvr_rows.post(f.y0, f.y1, f.height);
+      else _dvr_rows.clear();
       _have = true;
     }
     _cv.notify_one();
+    return id;
   }
 
   // Debug (KP_PRESENT_ALIGN), for strips that go through the compositor (no front-buffer drawing): they go up once
@@ -168,6 +174,7 @@ public:
       std::lock_guard<std::mutex> l(_m);
       if (Clock::now() < _hold_until) return;
       _have = false;
+      _dvr_rows.clear();
       _pending.clear();  // the next picture's strips do not land on this one
       _w = _h = 0;
       _clear = true;
@@ -252,6 +259,7 @@ private:
 
   // What the render thread takes of the picture each time round (take_picture).
   struct Taken {
+    DvrPreviewPicture dvr;
     bool got = false;                // lines of the picture came: rows [lo, hi) of _last are new
     int lo = 0, hi = 0;
     double top_t = 0, bottom_t = 0;  // when the picture's top / bottom line that came now was taken (0: none came)
@@ -288,6 +296,7 @@ private:
     _taken_ages.swap(_ages);
     _ages.clear();
     _have = false;
+    t.dvr = _dvr_rows.take();
     t.got = true;
     return t;
   }
@@ -384,6 +393,7 @@ private:
     const EGLint ctx_attr[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
     _ctx = eglCreateContext(_dpy, _cfg, EGL_NO_CONTEXT, ctx_attr);
     if (_ctx == EGL_NO_CONTEXT) KP_LOGE("screen: no OpenGL ES 3 context (0x%x)", eglGetError());
+    dvr_preview_context(_ctx);
     return _ctx != EGL_NO_CONTEXT;
   }
 
@@ -435,6 +445,7 @@ private:
   // EGL and GL from scratch on the same window (the GPU was reset under us, or front-buffer drawing was switched:
   // it may need another config). context_alive: the GL objects can be freed (else they are forgotten).
   void restart_egl(bool context_alive) {
+    dvr_preview_context(EGL_NO_CONTEXT);
     if (_gl_ready) _gl.destroy(context_alive && _surf != EGL_NO_SURFACE);
     _gl_ready = false;
     ANativeWindow *keep = _win;
@@ -473,6 +484,7 @@ private:
       p.t = t_swap;
       p.expected = _timing.expected_shown(t_swap);
     }
+    if (swapped && in.dvr.id) dvr_presented(_gl, in.dvr);
     if (swapped && in.got) _lat.presented(p);
     if (in.got) _lat.handed(_taken_ages);
     if (_timing.frame_times()) _lat.poll(t_swap, [this](uint64_t id) { return _timing.shown_at(id); });
@@ -592,6 +604,7 @@ private:
       scene.bright = bright;
       present(in, view, scene, sw, sh, cleared || dirtied);
     }
+    dvr_preview_context(EGL_NO_CONTEXT);
     if (_gl_ready && _surf != EGL_NO_SURFACE) _gl.destroy();
     drop_surface();
     if (_dpy != EGL_NO_DISPLAY) {
@@ -605,6 +618,7 @@ private:
     _done.notify_all();
   }
 
+  DvrPreviewRows _dvr_rows;  // under _m alongside the pending preview pixels
   std::mutex _m;
   std::atomic<int64_t> _picture_generation{0};
   std::condition_variable _cv, _done;

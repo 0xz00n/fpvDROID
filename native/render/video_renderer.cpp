@@ -172,12 +172,14 @@ bool VideoRenderer::init() {
 
 void VideoRenderer::destroy(bool context_alive) {
   if (context_alive) {
+    if (_copy_fbo) glDeleteFramebuffers(1, &_copy_fbo);
     if (_prog) glDeleteProgram(_prog);
     if (_vbo) glDeleteBuffers(1, &_vbo);
     if (_vao) glDeleteVertexArrays(1, &_vao);
     if (_tex) glDeleteTextures(1, &_tex);
     if (_card) glDeleteTextures(1, &_card);
   }
+  _copy_fbo = 0;
   _prog = 0;
   _vbo = _vao = _tex = _card = 0;
   _tex_w = _tex_h = _card_w = _card_h = 0;
@@ -201,6 +203,18 @@ void VideoRenderer::upload(const uint8_t *rgbx, int width, int height, int y0, i
                       rgbx + static_cast<size_t>(y0) * width * 4);
   }
   _have = true;
+}
+
+bool VideoRenderer::copy_picture_rows(unsigned destination, int width, int height, int first_row) {
+  if (!_have || width != _tex_w || height != _tex_h || first_row < 0 || first_row >= height) return false;
+  if (!_copy_fbo) glGenFramebuffers(1, &_copy_fbo);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, _copy_fbo);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, _tex, 0);
+  glBindTexture(GL_TEXTURE_2D, destination);
+  glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, first_row, 0, first_row, width, height - first_row);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBindTexture(GL_TEXTURE_2D, _tex);
+  return glGetError() == GL_NO_ERROR;
 }
 
 void VideoRenderer::clear() { _have = false; }

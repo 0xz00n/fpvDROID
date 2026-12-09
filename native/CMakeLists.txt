@@ -181,6 +181,12 @@ if(NOT ANDROID)
   target_include_directories(kp_screen_tests PRIVATE render dsp)
   target_compile_options(kp_screen_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME screen COMMAND kp_screen_tests)
+  if(KP_GLES_FOUND)
+    add_executable(kp_dvr_textures_tests tests/dvr_textures_tests.cpp)
+    target_link_libraries(kp_dvr_textures_tests PRIVATE fpvdroid_render)
+    add_test(NAME dvr_textures COMMAND kp_dvr_textures_tests)
+    set_tests_properties(dvr_textures PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless" SKIP_RETURN_CODE 77)
+  endif()
 endif()
 
 # ---- Android JNI ----

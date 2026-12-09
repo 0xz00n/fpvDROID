@@ -184,7 +184,9 @@ poll requires a second of continuous analog lock to auto-start. The renderer pub
 when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
 Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
 Each clip uses the decoder's native samples at the camera's field cadence (about 59.94 or 50 pictures/s).
-Hardware HEVC is tried first, then hardware AVC. Within each family the exact raster is tried first.
+Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input worker
+validates its EGL surface dimensions and blit, before any sample is submitted. Within each family the
+exact raster is tried first.
 The 720 × 480 NTSC fallback crops the outermost two rows at each edge. The MP4 track carries sample
 aspect ratio metadata for the 4:3 or 16:9 setting at clip start. Quality sets a bitrate target, with
 4, 6 and 12 Mb/s presets. Each candidate must support surface input, the raster, field rate and bitrate.
@@ -192,7 +194,11 @@ aspect ratio metadata for the 4:3 or 16:9 setting at clip start. Quality sets a 
 The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
 completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
 the old picture readable for a strip-mode preview that needs its untouched rows. The encoder worker
-uploads the finished buffer in its own EGL context. A full queue drops a recording picture immediately.
+reuses the raw camera rows from the preview after its live swap. Shared GLES textures and fences keep
+an in-flight picture immutable. If the next field already overwrote some top rows, only those rows
+are uploaded from the decoder allocation. A missed presentation, unavailable share group or busy slot
+uses a full upload on the encoder worker. The clip-end log counts each path and reports MiB uploaded
+against the volume of the decoded pictures. A full queue drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
 pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
 leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.

@@ -12,6 +12,8 @@ import android.view.Surface
 import java.io.FileDescriptor
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import kotlin.concurrent.thread
 
 /** JNI owns the picture pool for one clip. Only the input worker uses the last three surface operations. */
@@ -19,10 +21,45 @@ internal object DvrInput {
     external fun begin(height: Int): Long
     external fun detach(handle: Long)
     external fun dispose(handle: Long): Int
-    external fun openSurface(handle: Long, surface: Surface): Boolean
+    external fun openSurface(handle: Long, surface: Surface, height: Int): Boolean
     /** 1 submitted, 0 empty, -1 graphics error, -2 the queue emptied after the video standard changed. */
-    external fun draw(handle: Long): Int
+    external fun draw(handle: Long, finishing: Boolean): Int
     external fun closeSurface(handle: Long)
+}
+
+/** EGL is thread-affine. The worker that validates the candidate keeps its context and feeds the
+ * accepted surface. A rejected worker has finished all native teardown before the next trial. */
+internal fun startDvrInput(open: () -> Boolean, feed: () -> Unit, close: () -> Unit): Thread {
+    val ready = CompletableFuture<Unit>()
+    val worker = thread(name = "DVR input") {
+        try {
+            check(open()) { "Cannot draw to DVR encoder surface" }
+            ready.complete(Unit)
+            feed()
+        } catch (e: Throwable) {
+            if (!ready.completeExceptionally(e)) throw e
+        } finally { close() }
+    }
+    try {
+        ready.join()
+    } catch (e: CompletionException) {
+        worker.join()
+        throw IllegalStateException("Cannot start DVR input", e.cause)
+    }
+    return worker
+}
+
+internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, bitrate: Int, start: (DvrCandidate) -> T): T {
+    var lastError: Exception? = null
+    for (candidate in candidates) {
+        try {
+            return start(candidate)
+        } catch (e: Exception) {
+            android.util.Log.w("fpvDROID", "DVR: ${candidate.encoder.name} rejected ${candidate.output}", e)
+            lastError = e
+        }
+    }
+    throw IllegalStateException("No hardware encoder could start for this feed at ${bitrateMbps(bitrate)} Mb/s", lastError)
 }
 
 /** One foreground recording. The main thread starts/stops admission, the input worker submits complete
@@ -92,12 +129,12 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         }
     }
 
-    private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat)
+    private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
 
     private fun startEncoder(): Started {
         val bitrate = policy.target()
-        var lastError: Exception? = null
-        for ((output, encoder) in DvrEncoders.candidates(DvrEncoders.byFormat, pal, bitrate)) {
+        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, bitrate)
+        return startDvrCandidate(candidates, bitrate) { (output, encoder) ->
             var codec: MediaCodec? = null
             var surface: Surface? = null
             try {
@@ -107,21 +144,20 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = codec.createInputSurface()
                 codec.start()
-                return Started(codec, surface, output)
+                val input = startDvrInput({ DvrInput.openSurface(handle, surface, output.height) },
+                    { feed(codec) }, { DvrInput.closeSurface(handle) })
+                Started(codec, surface, output, input)
             } catch (e: Exception) {
                 // Release this vendor instance before trying another. No samples have entered the MP4.
                 try { surface?.release() } finally { codec?.release() }
-                android.util.Log.w("fpvDROID", "DVR: ${encoder.name} rejected ${output.width}x${output.height}", e)
-                lastError = e
+                throw e
             }
         }
-        throw IllegalStateException("No hardware encoder could start for this feed at ${bitrateMbps(bitrate)} Mb/s", lastError)
     }
 
     private fun encode(fd: FileDescriptor) {
-        val (codec, surface, output) = startEncoder()
+        val (codec, surface, output, input) = startEncoder()
         try {
-            val input = thread(name = "DVR input") { feed(codec, surface) }
             try {
                 val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 try { drain(codec, mux, output) } finally { mux.release() }
@@ -135,24 +171,17 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         }
     }
 
-    private fun feed(codec: MediaCodec, surface: Surface) {
+    private fun feed(codec: MediaCodec) {
         try {
-            check(DvrInput.openSurface(handle, surface)) { "Cannot open DVR encoder surface" }
             while (!abortInput) {
-                when (DvrInput.draw(handle)) {
+                val finishing = stopAt != 0L
+                when (DvrInput.draw(handle, finishing)) {
                     1 -> continue
                     -1 -> error("Cannot submit picture to encoder")
                     -2 -> break
                 }
-                if (stopAt != 0L) {
-                    // A draw just before detach can observe the old empty queue. After reading stopAt,
-                    // drain once more: detach has now waited out the last producer.
-                    when (DvrInput.draw(handle)) {
-                        1 -> continue
-                        -1 -> error("Cannot submit picture to encoder")
-                    }
-                    break
-                }
+                // Reading stopAt before draw means detach has finished and an empty queue is final.
+                if (finishing) break
                 Thread.sleep(3)
             }
             if (!abortInput) {
@@ -161,7 +190,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
             }
         } catch (e: Exception) {
             inputError = e
-        } finally { DvrInput.closeSurface(handle) }
+        }
     }
 
     private fun drain(codec: MediaCodec, mux: MediaMuxer, output: DvrFormat) {

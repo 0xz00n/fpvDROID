@@ -168,6 +168,31 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
+    fun rejectedHevcEglSurfaceClosesBeforeAvcFeedsOnItsOwnThread() {
+        val output = DvrFormat.sizes(true).single()
+        val candidates = listOf("video/hevc", "video/avc").map { mime ->
+            DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime))
+        }
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val input = startDvrCandidate(candidates, DEFAULT_DVR_BITRATE) { candidate ->
+            val mime = candidate.encoder.mime
+            var owner: Thread? = null
+            startDvrInput({
+                events.add("open $mime")
+                owner = Thread.currentThread()
+                mime == "video/avc"
+            }, {
+                events.add("feed $mime on owner=${Thread.currentThread() === owner}")
+            }, {
+                events.add("close $mime on owner=${Thread.currentThread() === owner}")
+            })
+        }
+        input.join()
+        assertEquals(listOf("open video/hevc", "close video/hevc on owner=true", "open video/avc",
+            "feed video/avc on owner=true", "close video/avc on owner=true"), events)
+    }
+
+    @Test
     fun nativeRasterAndCodecFallbackRespectTheRequestedRate() {
         val (ntsc, cropped) = DvrFormat.sizes(false)
         val pal = DvrFormat.sizes(true).single()
