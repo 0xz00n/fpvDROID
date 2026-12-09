@@ -206,9 +206,10 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
 // The hardware centre on the 5 MHz grid (where the chip's 40 MHz channels put it). At 40 MS/s: the one whose
 // distance from the pilot is nearest the aim, either side.
 // At 20 MS/s: the one nearest the pilot, which is where the watch is without off-centre tuning. The stream ends
-// 10 MHz from its centre, and a signal ~18 MHz wide loses one side as soon as it sits off the middle: up to 2 MHz
-// out the picture is the centred one, at 2.5 to 3 MHz PAL already suffers, at 4 to 5 MHz bright colours wash out
-// (measured with the --as20 filter of kp_replay). The grid offers the pilot one centre at most 2.5 MHz away and
+// 10 MHz from its centre (the chip's 20 MHz filter), and a signal ~18 MHz wide loses one side as it sits off the
+// middle: up to 3 MHz out the picture is the centred one, at 4 MHz bright colours begin to fade, at 5 MHz they
+// wash out (kp_gen's colour bars through kp_replay --as20, its model of that filter; the figures are in
+// patches/rate-20-filter.md). The grid offers the pilot one centre at most 2.5 MHz away and
 // the next one at least 2.5 MHz away on the other side, so the near one it is; a pilot 2 MHz off the grid has the
 // DC point at the edge of its video's swing that way, one on the grid has to live with it in the middle.
 double Radio::offset_centre(double hz, double fs) {

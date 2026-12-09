@@ -68,6 +68,11 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **The 8812BU's 20 MHz receive filter at 20 MS/s.** A 20 MS/s stream runs on a 40 MHz channel (at 20 MHz width
+  the chip's packet detection freezes the capture), and its digital receive filter was left as devourer sets it,
+  which is by the channel's width: the 40 MHz one. The 20 MS/s tap is every other sample of what that filter
+  passes, so whatever lay 10 to 20 MHz from the centre folded into the stream. The Receiver now writes the BW20
+  set wherever the rate does not carry the channel's whole width. Measured on air: [rate-20-filter.md](rate-20-filter.md).
 
 ## Applying
 

@@ -9,8 +9,8 @@
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed]
 //   --comb, --smooth: the picture switches of video.h (comb filter, smooth lines). --as20: a 40 MS/s recording as
-//   the adapter delivers it at 20 MS/s: every other sample, what lies past +-10 MHz folded in (dec20 below). So the
-//   noise of --cnr and --fade, which is the 40 MS/s stream's, all lands in it, as on the adapter.
+//   the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then every other sample (Adapter20
+//   below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json.
 //   Path B of one of the app's recordings (NAME_b.cs16, recording.h) without a .json of its own: path A's, NAME.json.
 //   The carrier: where the scanner finds video, or for one of the app's recordings too weak for it, where the app
@@ -114,6 +114,48 @@ private:
   std::uniform_real_distribution<double> _len;  // samples
   float _gain;
   size_t _begin = 0, _end = 0;  // the fade under way, or the next
+};
+
+// --as20: the adapter's 20 MS/s stream out of a 40 MS/s one. The 8812BU gives every other sample of what its 20 MHz
+// receive filter passes (the wifi-sdr patch writes that filter: patches/rate-20-filter.md), so what lies past the
+// stream's edge is cut, not folded in. The filter here is a model of the chip's: a 35-tap low-pass, -6 dB at
+// 10.85 MHz. The chip's, as the recordings of 2026-12-08 show it: -1.4 dB at 9.75 MHz from the centre, -3.2 at
+// 10.25, -5.6 at 10.75, -7.9 at 11.25, -12.5 at 11.75, -23 at 12.36, -27 at 12.75; the model is within 0.3 dB of
+// that as far as 10.75 MHz and within 1.5 dB beyond.
+class Adapter20 {
+public:
+  Adapter20() {
+    double sum = 0;
+    for (int i = 0; i < kTaps; i++) {  // a Blackman-windowed sinc
+      const double k = i - (kTaps - 1) / 2.0, a = 2 * M_PI * i / (kTaps - 1);
+      _h[i] = static_cast<float>((k == 0 ? 2 * kEdge : std::sin(2 * M_PI * kEdge * k) / (M_PI * k)) *
+                                 (0.42 - 0.5 * std::cos(a) + 0.08 * std::cos(2 * a)));
+      sum += _h[i];
+    }
+    for (float &h : _h) h = static_cast<float>(h / sum);
+  }
+  // x: the next n samples of the 40 MS/s stream. In their place the 20 MS/s stream's; returns how many.
+  size_t run(cf *x, size_t n) {
+    _w.insert(_w.end(), x, x + n);  // behind the stream's last kTaps - 1 samples
+    constexpr int kMid = kTaps / 2;
+    size_t o = 0, i = _skip;
+    for (; i < n; i += 2) {  // (the taps are the same from either end)
+      const cf *w = &_w[i];
+      cf acc = w[kMid] * _h[kMid];
+      for (int t = 0; t < kMid; t++) acc += (w[t] + w[kTaps - 1 - t]) * _h[t];
+      x[o++] = acc;
+    }
+    _skip = i - n;
+    _w.erase(_w.begin(), _w.end() - (kTaps - 1));
+    return o;
+  }
+
+private:
+  static constexpr int kTaps = 35;
+  static constexpr double kEdge = 10.85e6 / 40e6;  // the -6 dB point, of the sample rate
+  float _h[kTaps];
+  std::vector<cf> _w = std::vector<cf>(kTaps - 1);
+  size_t _skip = 0;  // the next block's first sample: kept (0) or not (1)
 };
 
 int main(int argc, char **argv) {
@@ -241,17 +283,7 @@ int main(int argc, char **argv) {
   }
 
   // ---- decode ----
-  // --as20: every other sample, in place, nothing cut: the adapter's own 20 MS/s streams have the noise of the whole
-  // 40 MHz folded in. Halved so, a 40 MS/s recording has the noise floor of 20 MS/s ones made at the same gain
-  // minutes later, as high and as flat right to the band edge (within 0.6 dB on path B); a filter ahead of the
-  // halving reads 1-2 dB low and falls away towards the edge.
-  size_t ph20 = 0;  // the next block's first sample: kept (0) or not (1)
-  auto dec20 = [&](cf *xs, size_t n) -> size_t {
-    size_t o = 0, i = ph20;
-    for (; i < n; i += 2) xs[o++] = xs[i];
-    ph20 = i - n;
-    return o;
-  };
+  Adapter20 adapter20;
   const double fs_dec = as20 ? fs / 2 : fs;
   int fw = 0, fh = 0;
   FrontEnd fe(fs_dec, offset, [&](const Frame &fr) {
@@ -358,7 +390,7 @@ int main(int argc, char **argv) {
     const auto ta = std::chrono::steady_clock::now();
     t_dc += std::chrono::duration<double>(ta - tu).count();
     size_t nn = n;
-    if (as20) nn = dec20(x.data(), n);
+    if (as20) nn = adapter20.run(x.data(), n);
     fe.demod(x.data(), nn, dbuf);
     const auto tb = std::chrono::steady_clock::now();
     fe.decode(dbuf);
