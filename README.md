@@ -58,23 +58,6 @@ The app remembers your channel for next time.
 
 ## Features
 
-### Analog DVR
-
-With an NTSC or PAL picture locked, tap **Record** at the top right of the full-screen picture.
-**Stop recording** saves a video-only MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
-In **Menu → Recording**, **Auto-record** starts a clip after one second of stable analog video.
-**Auto-stop** saves the clip when the picture begins fading to colour bars. Both switches default to off
-and work independently. Stopping by hand keeps Auto-record paused until a new feed is acquired.
-With both switches on, a feed that returns after Auto-stop starts a new MP4. Leave Auto-stop off to keep
-the same clip open across signal loss. The clip contains the received picture, including any camera OSD.
-Clips use hardware HEVC (H.265) when available, with hardware AVC (H.264) as fallback. They retain the
-decoder's 720 × 576 PAL or 720 × 484 NTSC picture. Encoders that require 720 × 480 NTSC use a centered crop.
-The clip takes its playback shape from **View → Aspect ratio** at the start of recording.
-
-**Bitrate** controls how much data the encoder can spend on motion, noise and detail. Choose **Low**
-(4 Mb/s), **Balanced** (6 Mb/s, default), **Best** (12 Mb/s), or **Custom bitrate...** for a supported
-target in Mb/s. A busy recorder can skip pictures while the live view continues.
-
 ### Spectrum
 
 ![The Spectrum tab during a sweep, with a DJI signal, an analog one and two Wi-Fi networks](https://github.com/user-attachments/assets/75744b8d-fa79-4152-b092-8f783b886e94)
@@ -174,6 +157,36 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 - A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
   picture's delay.
 
+### Recording
+
+You can record NTSC or PAL on any analog band, including Raceband and Lowband. HDZero is currently live-view only.
+
+1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
+2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery.
+
+Each clip is a video-only MP4 of the received picture, including the camera's on-screen display.
+Changing channels or starting a scan saves the current clip.
+
+#### Recording settings
+
+Open **Menu → Recording** to change how clips start and stop or how much storage they use.
+
+| Setting | What it does | Default |
+|---|---|---|
+| Auto-record | Starts a clip after one second of stable analog video. | Off |
+| Auto-stop | Saves the clip when the picture starts fading to colour bars. | Off |
+| Bitrate | Choose **Low**, **Balanced**, or **Best**. Once a feed locks, the menu shows the suggested Mb/s for its format and the preferred hardware encoder. **Custom bitrate...** lets you enter an exact target. | Balanced |
+
+For a separate clip each time the signal returns, turn on both switches. To keep one clip open through a brief
+dropout, leave **Auto-stop** off. If you stop a clip by hand, **Auto-record** waits for a new feed.
+
+Recording uses the device's hardware HEVC (H.265) encoder first, with hardware H.264 as a fallback.
+PAL clips use the full 720 × 576 picture. For NTSC, the app first tries 720 × 484 at 60 fps and the
+selected bitrate with each codec. If that size fails, it tries 720 × 480 at the same rate. A 480-line
+recording omits two rows from the top and two from the bottom of the received picture.
+Playback uses the **View → Aspect ratio** setting in effect when recording starts.
+The [DVR technical notes](docs/development.md#android-analog-dvr) describe how the app selects an encoder.
+
 ### When something goes wrong
 
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture
@@ -197,8 +210,9 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - Improved decoder: vastly improved image quality and sync lock through low signal strength.
 - A faster decoder: its filters were reworked for about 40 % less processor time on a phone, helps slower
   phones keep up with decoding.
-- A menu with five tabs in place of the transmitter list. Any band and channel can be picked directly, scanning
+- A tabbed menu in place of the transmitter list. Any band and channel can be picked directly, scanning
   is optional, and the channel is remembered.
+- [Recording](#recording) saves the received picture to the device's gallery.
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel

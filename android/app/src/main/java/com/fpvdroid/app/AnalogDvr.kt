@@ -49,7 +49,7 @@ internal fun startDvrInput(open: () -> Boolean, feed: () -> Unit, close: () -> U
     return worker
 }
 
-internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, bitrate: Int, start: (DvrCandidate) -> T): T {
+internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, start: (DvrCandidate) -> T): T {
     var lastError: Exception? = null
     for (candidate in candidates) {
         try {
@@ -59,7 +59,7 @@ internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, bitrate: Int,
             lastError = e
         }
     }
-    throw IllegalStateException("No hardware encoder could start for this feed at ${bitrateMbps(bitrate)} Mb/s", lastError)
+    throw IllegalStateException("No hardware encoder could start for this feed and bitrate setting", lastError)
 }
 
 /** One foreground recording. The main thread starts/stops admission, the input worker submits complete
@@ -132,9 +132,8 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
 
     private fun startEncoder(): Started {
-        val bitrate = policy.target()
-        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, bitrate)
-        return startDvrCandidate(candidates, bitrate) { (output, encoder) ->
+        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, policy)
+        return startDvrCandidate(candidates) { (output, encoder, bitrate) ->
             var codec: MediaCodec? = null
             var surface: Surface? = null
             try {
