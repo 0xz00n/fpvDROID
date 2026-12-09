@@ -19,9 +19,9 @@ web bulk-IN reader). What fpvDROID relies on wifi-sdr itself for, beside the pat
   so that the write lands with it, then read back, one transfer per bank; a transfer the chip refuses is sent again
   (`RxStatus::gain_retries`, in the status and the log). Each bank says the gain it was taken at
   (`BankMeta::gain_db`, -1 while a change may be part-way through it).
-- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`, which the radio sets from the
-  `WSDR_URB_DEPTH` debug switch), and a run that posts what the kernel's usbfs memory allows (64 at least) instead
-  of failing when it runs short.
+- **The posted bulk-IN transfers** as a setting (`RxSettings::depth`: the radio asks for 768 for a watch at
+  40 MS/s, and for what the `WSDR_URB_DEPTH` debug switch says), and a run that posts what the kernel's usbfs
+  memory allows (64 at least) instead of failing when it runs short.
 - **A start retry cycles RXDMA_EN** (wifi-sdr's FINDINGS, "The RX-DMA stall"). That stall is the C2H wedge below
   (the request left pending at 0x294, freed by the same REG_CR pulse), and the patch's check for it comes first: a
   run that waits in vain with the request pending ends there and is pulsed on its way out. So here the retry
@@ -48,9 +48,17 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **A bank is late part by part:** when one of its four data packets started after the ADC came back to it, by
   the times the trailer now carries (`TrailerStamps`). Before, it was late when the whole bank ended after the
   ADC came back to its start, which dropped every bank of a host that sends a little slower.
-- **The onboard program skips a bank that starts too late** to go out whole before the ADC is back at it (20 us
+- **The onboard program skips a bank that starts too late** to go out whole before the ADC is back at it (36 us
   late at 40 MS/s, ~225 us at 20 MS/s), and the next bank goes on time. The stream counts skipped banks as
   dropped, not as a burst (`StreamCfg::skip_late`; `WSDR_SKIP=0` turns it off).
+- **At 40 MS/s a bank starts going out 4 us after the ADC has left it,** not 20 (`StreamCfg::guard_us`, set by
+  the Receiver; `WSDR_GUARD_US` sets it instead, at every rate). While a bank is still going out after the ADC is
+  back at its first byte, the ADC's samples there are lost, and the bank's first samples come out two banks
+  later as what was there before. On an LG G7 that was 1.9 % of all samples, and 0.04 % with the 4 us; a Pixel
+  8 Pro has none either way. Other rates keep the 20 us, and so does 40 MS/s gapped, where the capture is
+  stopped while its bank goes out.
+- **Banks that came with such samples are counted** in `RxStatus::stale` (the stream has always found them, by
+  a descriptor of the revolution before left in the bank). The app's status line in the log has the count.
 - **Why a receiver gave up** is in `RxStatus::gave_up` (`RxGaveUp::Wedged`: open the adapter again;
   `StreamFailing`: five failed starts in a row), so its owner need not read the error text.
   `RxStatus::unwedged` counts the wedges freed.
@@ -60,6 +68,11 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **When a bank's samples were taken:** `BankMeta::end_us` (from the user's Play RX fork) is each bank's shipping
   time on the adapter's own clock, from its last sample to its last packet. With the time the bank came in, that
   says when its samples were taken (the picture-delay readout).
+- **The 8812BU's 20 MHz receive filter at 20 MS/s.** A 20 MS/s stream runs on a 40 MHz channel (at 20 MHz width
+  the chip's packet detection freezes the capture), and its digital receive filter was left as devourer sets it,
+  which is by the channel's width: the 40 MHz one. The 20 MS/s tap is every other sample of what that filter
+  passes, so whatever lay 10 to 20 MHz from the centre folded into the stream. The Receiver now writes the BW20
+  set wherever the rate does not carry the channel's whole width. Measured on air: [rate-20-filter.md](rate-20-filter.md).
 
 ## Applying
 

@@ -16,6 +16,7 @@ struct Osd {
   bool have_status = false;
   uint8_t status[15] = {};         // the status packet: video format, FC name (4), counter, 0x80 + temperature
                                    // level, font, 0, camera id, fc lock, ratio (0xaa = 4:3), firmware version (3)
+  unsigned status_repeats = 0;     // status packets in a row whose video format byte was the same, since a reset
   uint64_t packets = 0, bad = 0;   // packets with both checksums right; headers that failed
 };
 

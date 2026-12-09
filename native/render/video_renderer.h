@@ -71,13 +71,13 @@ public:
   // the last upload (y1 < 0: to the bottom; low latency, PictureOpts::strips): only those go to the GPU, unless the
   // frame's size has changed too.
   void upload(const uint8_t *rgbx, int width, int height, int y0 = 0, int y1 = -1);
+  // After presenting: copy the raw camera rows to a texture shared with the recorder's context.
+  // Both textures use the decoder's top-row-first coordinates. No screen overlays are sampled.
+  bool copy_picture_rows(unsigned destination, int width, int height, int first_row);
   void clear();  // no picture: the NO SIGNAL card until the next upload
   bool has_picture() const { return _have; }
   // The whole viewport, into framebuffer `target` (0 = the window surface).
   void draw(unsigned target, int view_w, int view_h, const ViewOpts &view, const Scene &scene);
-  // Fill a square-pixel recording surface with the last upload using the preview's Catmull-Rom filter.
-  // The caller chooses its aspect through the target dimensions. Draw only the decoded picture.
-  void draw_upscaled(unsigned target, int width, int height);
   // Front-buffer drawing (front_buffer.h), where what was drawn before is still on the screen: only the part of
   // the viewport that shows the picture's rows [y0, y1), and nothing cleared. Only where that is all that can have
   // changed: the last draw() was into the same target at the same size, with the same view and scene, and of the
@@ -103,6 +103,7 @@ private:
     ViewOpts view;
     Scene scene;
   } _drawn;
+  unsigned _copy_fbo = 0;
   unsigned _prog = 0;
   unsigned _vbo = 0, _vao = 0, _tex = 0, _card = 0;
   int _tex_w = 0, _tex_h = 0, _card_w = 0, _card_h = 0;

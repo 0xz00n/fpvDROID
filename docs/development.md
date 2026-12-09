@@ -35,10 +35,15 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   one you were on, if it found that one again). It retunes every 20 MHz and sees 33 MHz at each, so a transmitter
   close by (15–20 MHz wide) may never be whole in one: F1–F8 and R7 sit halfway between two retunes, E8 past the
   highest. Such a transmitter gets a retune of its own as soon as the scan knows where it is (up to eight a scan,
-  each one more in the count under Scan). After the analog bands it tries HDZero's channels (R1–R8, E1, F1, F2, F4)
-  where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
+  each one more in the count under Scan). After the analog bands it tries HDZero's channels (L1–L8, R1–R8, E1, F1,
+  F2, F4) where it saw something wide, each a retune and 30 ms of samples through the HDZero decoder's front end: listed
   (an "HDZ" chip) if it locks. **System** (Analog or HDZero) says what the chosen channel is watched as; a scan that
-  ends on an HDZero VTX, or an HDZ chip, switches it. The channel is remembered for the next start.
+  ends on an HDZero VTX, or an HDZ chip, switches it. With HDZero the band picker offers HDZero's two bands in place
+  of the analog ones, as its goggles do (`HdzBand`): Raceband, R1–R8, E1, F1, F2 and F4 (three rows
+  of tiles, lower on a short screen), and Lowband, L1–L8. Which one is shown follows the band (Lowband on L,
+  Raceband on any other), and back on Analog the tab shows the analog band of the channel picked. A channel off
+  HDZero's (A1, say) stays watched as HDZero when System switches, with no tile lit. The channel is remembered for
+  the next start.
 - **Spectrum** — a spectrum analyser: the band swept over and over (5635–5955 MHz, or 5340–5640 for Lowband),
   each channel of the chosen band marked under it, the ones with something on the air lit and listed (any
   transmitter, analog or not, at least 2 MHz wide and 6 dB over the noise). A pass takes about two seconds
@@ -47,8 +52,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   is opened or the menu closed, which goes back to the channel. Besides the analog bands it can mark the
   channels of the digital systems flown beside them: **DJI** V1/V2 (the DJI FPV System's CH1–CH8; Walksnail
   Avatar uses the same ones), O3 and O4 (CH1–CH3 at 20 or 10 MHz and the one 40/60 MHz channel, from DJI's
-  spec pages: the O4's CH2 and CH3 are not the O3's), and **HDZero** (R1–R8, E1, F1, F2, F4; its unlockable
-  L1–L8 are the Lowband channels). A signal is then named by that system's channel, and for DJI by its width
+  spec pages: the O4's CH2 and CH3 are not the O3's), and **HDZero** in the two bands its goggles pick between:
+  Raceband (R1–R8, E1, F1, F2, F4) and Lowband (L1–L8, the analog Lowband's channels, which an HDZero VTX sends on
+  once unlocked). HDZero's band is the band's own, so its Lowband is swept over the low band's span, and picking
+  Raceband from there moves the band to R. A signal is then named by that system's channel, and for DJI by its width
   too, since DJI numbers its wide modes apart: 30 MHz or wider is V1/V2 at 50 Mbps (its CH1–CH3 are the 25 Mbps
   CH2, CH4 and CH6, per Oscar Liang's chart; DJI publishes only the 25 Mbps table) or the O3's or O4's widest
   channel. Analog video and HDZero can be watched: with HDZero's channels marked, picking one of them watches it as
@@ -62,8 +69,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   **Digital** any other flat block 12–31 MHz wide that is there all the time or in a regular frame of its own.
   Analog video (its spectrum is not flat), Wi-Fi (bursts with no rhythm: named below), and anything narrower than 12 MHz
   (DJI's 10 MHz channels) or wider than 31 (DJI's 40 and 60 MHz modes: wider than a retune can see) are not
-  judged and keep their channel's name alone. A chip that says HDZero watches that channel as HDZero (the one within
-  6 MHz of the block's middle); one that says DJI, HDZero narrow or Digital tunes nothing. A
+  judged and keep their channel's name alone. A chip that says HDZero or HDZero narrow watches that channel as HDZero
+  (the one within 6 MHz of the block's middle; the radio tells the band itself); one that says DJI or Digital tunes
+  nothing. A
   signal does not always fit in one retune's 33 MHz: one cut between two neighbouring retunes is put back
   together, and since the two grids of passes cut a signal in different places, it may be judged on one of them
   only. So a verdict is kept until the retunes over it (those at the ends reach 16.5 MHz past the band shown) have
@@ -99,7 +107,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   both is taken for it. Tapping a Wi-Fi chip tunes nothing. The radio lists the networks with the digital signals
   (`spectrum_json`'s "signals", of kind "wifi", in use or idle as "active"; a busy one's carrier has its kind). The
   idea comes from the channel analyser of [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver).
-- **View** — aspect ratio (4:3, or 16:9 for a widescreen camera), scaling (**Fit** the whole picture,
+- **View** — aspect ratio (an analog camera's, 4:3 or 16:9 for a widescreen one: an HDZero picture takes its
+  VTX's, under HDZero's Modes), scaling (**Fit** the whole picture,
   **Stretch** it to the screen, or **Crop** it to fill the screen), size (50–150 %), and **Goggles**: the
   picture twice, side by side, for goggles that hold a phone. Goggles have a size of their own (in place of
   the screen's), and to line the two pictures up with the lenses an eye spacing slider and a horizontal and
@@ -113,7 +122,8 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   (Battery Saver, heat and the phone's own refresh-rate setting can still cap it), and says under it what rate
   the screen runs at; off, the display is asked for the camera's field rate, which suits a screen that has such a
   mode. **Vsync** (off by default) shows each picture whole, once its field has ended; off, each part of the
-  picture goes up as soon as its lines are decoded, a strip of 32 lines at a time. Where the phone's graphics
+  picture goes up as soon as its lines are decoded, a strip of 32 lines at a time (HDZero: 10 picture rows, 80
+  lines, [HDZero](#hdzero)). Where the phone's graphics
   allow it, each strip is drawn straight into the buffer the display is showing, past the compositor: on a Pixel
   8 Pro at 120 Hz the top line is then drawn 5 ms after the adapter took it, where the compositor shows it after
   34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
@@ -173,31 +183,25 @@ The Recording tab stores Auto-record and Auto-stop independently, both off by de
 poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
 when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
 Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
-The DVR input worker converts decoded frames to square pixels on its own EGL context. Default uses a
-bilinear framebuffer blit. The three HD sizes use the live renderer's Catmull-Rom shader in one full-frame
-draw to the encoder surface. The actual clip resolution selects the filter after codec fallback. Codec discovery checks
-hardware AVC surface input at the selected aspect and 50 or 60 fps. Each compatible encoder retains its
-own supported bitrate range. The Recording tab and clip setup check each candidate resolution at its own
-target bitrate. Balanced uses the existing 6 Mb/s target for the default SD sizes. Its HD targets follow
-the 50/60 fps SDR upload reference in [YouTube's encoding guidance](https://support.google.com/youtube/answer/1722171).
-Low budgets two thirds of Balanced's storage, and Best budgets 50% more for motion and noise.
-These ratios are DVR policy choices. Custom preserves a fixed target in integer bits/s. The recorder captures
-the policy at clip start and resolves the rate for the actual output size. Before analog lock, the menu
-offers sizes supported for both standards. A saved size unavailable on a new feed falls back to the first
-supported size for that clip, preferring Default. The clip follows the camera's field cadence (about
-59.94 or 50 pictures/s) and the aspect selected at start. A scan, sweep,
-channel change, standard change, disconnect or leaving the app finishes it. During a temporary loss of sync,
-the next decoded picture keeps its capture time, so the last picture can stay up across the gap on playback.
-The clip appears in Movies/fpvDROID after the muxer finishes. The debug IQ recording for `kp_replay` is separate.
+Each clip uses the decoder's native samples at the camera's field cadence (about 59.94 or 50 pictures/s).
+Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input worker
+validates its EGL surface dimensions and blit, before any sample is submitted. Within each family the
+exact raster is tried first.
+The 720 × 480 NTSC fallback crops the outermost two rows at each edge. The MP4 track carries sample
+aspect ratio metadata for the 4:3 or 16:9 setting at clip start. Quality sets a bitrate target, with
+4, 6 and 12 Mb/s presets. Each candidate must support surface input, the raster, field rate and bitrate.
 
-The JNI radio sink gives each accepted strip to the screen first. `native/render/dvr_queue.h` copies the
-new rows into preallocated slots. The input worker owns each completed slot until it submits it to a private
-EGL encoder surface. A full pool skips a DVR picture; the save message and log count those losses separately
-from the Signal tab's radio drops. `AnalogDvr.kt` drains a hardware AVC encoder into the pending MediaStore file.
-
-To check HD scaling offscreen, run `kp_render dvr.ppm --dvr --size 720x484 --view 1440x1080`.
-Run `kp_render preview.ppm --fit stretch --size 720x484 --view 1440x1080` for the same test picture in
-the live renderer. Both images should match pixel for pixel. Use `--size 720x576` for a PAL input.
+The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
+completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
+the old picture readable for a strip-mode preview that needs its untouched rows. The encoder worker
+reuses the raw camera rows from the preview after its live swap. Shared GLES textures and fences keep
+an in-flight picture immutable. If the next field already overwrote some top rows, only those rows
+are uploaded from the decoder allocation. A missed presentation, unavailable share group or busy slot
+uses a full upload on the encoder worker. The clip-end log counts each path and reports MiB uploaded
+against the volume of the decoded pictures. A full queue drops a recording picture immediately.
+Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
+pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
+leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.
 
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
@@ -245,9 +249,84 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   frames are started on schedule through a fade only while the last frame seen said the settled mode (a 1080p30
   frame is three of 540p90's and two of 720p60's, so its headers fit their schedules). The status says the mode
   (`"std":"HDZero 540p90 crop"`, `"hdz":{"mode"}`), the Channel tab shows it, and without Max screen Hz the display
-  is asked for the mode's rate. The goggles name the mode by the first byte of the VTX's status packet
-  (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30); the VTX's other modes
-  (720p30 and 50, 540p60, the 16:9 540p90) need a recording of each first.
+  is asked for the mode's rate (the status's `"rate"`: 90). The goggles name the mode by the first byte of the VTX's
+  status packet (`hdzero-goggle` `camTypeDetect`: 0xAA or 0x99 720p60, 0x44 540p90 crop, 0x77 1080p30, and six more:
+  `kStatusModes` in `mode.h`). Three more modes are kepyur's (bd401c4, measured on a Nano 90 by fumimatsu):
+  960x720p60 (0x55: 960 × 720 at 60 fps in units of 56 cells, luma 20 and colour 8, read as 88 and 36 bits as
+  720p60's are), 540p90 (0xEE: the crop's format with units of 66 cells, 23 and 10, all 92 and 40 bits read; 720 × 536,
+  the encoder's lines, where kepyur's gives 540) and 540p60 (0x33: the VTX's narrow setting, 17 MS/s, frames 268
+  symbols apart, units of 62). The VTX's firmware confirms the units (its encoder's register 0x21 is half a unit's
+  cells in every format) and the sizes (its input registers), and the frames' timing is 720p60's and 540p90 crop's
+  (the same clocks), so the symbols after the headers cannot tell these from those: two status packets in a row that
+  name one tell it (`told_mode`, `VtxMode::told`; from then on the frames' readings only veto a frame of a mode they
+  tell, read as another, and vote no more, and the told mode stays through lost locks). Before the first packets
+  the frames decide among the three they tell, and a 960x720p60 or 540p90 VTX's frames, which read as none of them,
+  are given up. Where these three modes' headers end was not measured: their picture is taken from symbol 19 on (the
+  front end passes over the header's kind, as inside every picture) until five frames' pictures have begun, three
+  symbols over the line in a row, and from the median of where they began after that (`PictureStart` in `mode.h`; on
+  the synthetic transmitter at 8 dB, the header's last symbols, taken for picture now and then, slipped a frame here
+  and there before). The
+  loudness check of the weak-signal section starts where a frame's picture has begun in every mode (it was the mode's
+  first picture symbol plus 3: the same frames on the phone's recordings). The narrow band (`band.h`, kepyur's
+  detect.h): the cyclic prefix's correlation at each band's symbol period tells it from 3.3 ms of samples before any
+  lock. The scan's try tells it first and runs its front end in that band (the pilot keeps it for the watch), and a
+  watch whose front end has no lock looks every quarter second and is made again in the other band once two looks in
+  a row show it (`BandProbe`, `HdzWatch::band`; the status's
+  `"hdz":{"band":17}`). A narrow watch resamples to 17 MS/s from the
+  same 40 (kepyur's resampler; its 20 MS/s input, a lighter stream, is not used here). Not run on a real VTX in any
+  of the three here. The VTX's other modes (1080p24, 720p50 and 30) are not decoded, and the symbols after their
+  headers do not tell them apart (before 1080p30 was decoded its frames read as 540p90 crop, and came out as noise).
+  So the status byte vetoes: once the data link has a status packet
+  naming one of those (`undecoded_mode`), the front end gives no frame on and counts them (`"hdz":{"held"}`;
+  `hdz_replay` prints the count), the status names the VTX's mode instead, with no rate (`"std":"HDZero 1080p24"`,
+  `"rate":0`, `"hdz":{"mode":"1080p24","decoded":false}`, "locked 1080p24 (not decoded)" in the log) and the app says
+  it cannot show that mode yet. With no status packet (none decoded yet, or a byte the goggles do not know) the frames
+  decide alone: those before the first packet are shown, noise and all. A
+  byte counts as decoded when `kModes` has a mode of the name the goggles give it, so a mode added to the decoder is
+  shown from then on with nothing to change in `kStatusModes` (a `static_assert` keeps the decoder's names the
+  goggles'). Decoding the other modes needs a recording of each first. The camera's aspect ratio is not a mode: the
+  status packet's byte 15 says it (0xAA 4:3, 0x55 16:9), and a 16:9 camera sends 720p60 or 1080p30 in the same format
+  as a 4:3 one, squeezed to the width the goggles stretch it back from. The picture is shown at the shape the goggles
+  give it (`picture_aspect`, from their source): in 720p60 and 960x720p60 the camera's, in 1080p30 always 16:9, in
+  the 540 modes always 4:3. The VTX's firmware sends the same with the cameras it knows (a RunCam Micro V2 or V3 has
+  1080p30 only at 16:9, the 540 modes are the Nano 90's, which is 4:3), and so do the phone's recordings (0xAA in
+  720p60 and 540p90 crop, 0x55 in 1080p30). The status gives the shape as `"video":{"aspect":"16:9"}` while a picture
+  is coming and the shape is known (in 720p60 and 960x720p60 not before a status packet); the app keeps the last one
+  (`Settings.hdzWide`) for an HDZero channel, so a VTX's next watch starts at it, and View's aspect ratio is
+  analog's alone.
+- **Weak signal** (kepyur's 66ecb98, adapted to the modes: what kind a symbol is, `native/dsp/hdz/symbol_kind.h`, and
+  what the frames make of it, `FrontEnd::frame_symbol` and `start_frame`): kepyur's
+  decoder told a frame's header symbols (QPSK-like, none of their cells on the inner points) from its picture
+  symbols (16QAM, a quarter there) by a fixed line, which noise carries both kinds over: from about 14 dB of signal
+  over noise no header was found any more, though the lock held to 6 dB, and from 10 dB the symbols of the header's
+  kind inside the picture passed for picture and moved the rest of the frame's cells by a symbol. Now the line
+  follows the noise (halfway between where picture symbols are, the median of the last 128 symbols, and where the
+  others then are: kepyur's window is 64, too short for 540p90 crop's 52 header symbols in a row, whose frames then
+  stopped from 10 dB), a frame whose symbols are mostly noise alone is not given (the picture before stays),
+  and a header off the frames' rhythm (a fade's end) starts nothing unless the next one agrees. Two changes to
+  kepyur's: the rhythm rule waits for two headers whole frames apart (a lock's first header is often seen a symbol
+  late, a real VTX's header running on past the 13 symbols that find it, and kepyur's rule then passed over the next
+  real headers and gave the late one's frame of slipped cells), and a symbol between the old fixed line and the
+  noise's is taken for picture unless it is louder than the two symbols each side of it, as the header's kind are
+  (QPSK on the 16QAM's corners, 2 dB): in a fast fade the equalizer's scale lags and picture symbols fell under the
+  noise's line, cutting frames short. On the synthetic transmitter every frame after the lock comes, in each mode, to
+  6 dB (at 8 dB with ~54 % of the cells right, as the noise allows; kepyur's gave 38 of 60 frames in 720p60, 15 of 90
+  in 540p90 crop and 12 of 30 in 1080p30, with 15 to 30 % of their cells right). On the phone's
+  recordings (8 s each of R5 720p60, three of R8 540p90 crop in flight with fast fades, two of 1080p30; as recorded
+  and with noise added at 14 and 8 dB; each frame judged by its picture against those around it) the good frames went
+  from 1431 to 2790 and the garbage ones (a fade's slipped cells, mostly in the bottom of the picture) from 207 to 549.
+  `hdz_replay --snr DB` adds the noise. Tried and left: the fixed line for the cells (more good frames, but 1080p30's
+  header-kind symbols at 14 dB slipped its cells), a lower cap on the noise's line (headers lost), dropping a frame
+  whose stream ended short (most of those are good above the slip), the gate on the equalizer's own power of the
+  symbols before (weaker in fades).
+- **Strips** (kepyur's 02fcec9, with Vsync off: `HdzWatch::Settings::strips`, `FrontEnd::set_strips`): a frame goes to
+  the screen in strips of 10 picture rows (80 lines; 9 a 720p60 frame, 7 a 540p90 crop one, 14 a 1080p30 one) as the
+  equalizer completes them, instead of whole once its last symbol is in. The decode thread decodes a strip's rows from
+  their own cells and draws the OSD into its lines only; a strip that finds the one before it still queued for a decoder
+  that is behind joins it, so the decode queue holds at most 4 frames either way. A frame started on schedule (its
+  header not seen) comes whole, one given up after some of its strips leaves those on the screen, and a strip whose
+  symbols are mostly noise alone is passed over (the picture before stays in its rows). kepyur measured
+  the readout on a phone with front-buffer drawing at 20.5 ms whole, 10.0 in strips.
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, `KP_HDZ_PIN=1|0` to force it), the equalizer and the block decoder (with a
   helper taking every other picture row) each have a thread; with Combine, antenna B's resampler has one too. Each
@@ -269,27 +348,34 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   (`datalink.cpp`), and `native/radio/osd_draw.cpp` draws the screen into each frame with the goggles' font, which
   the app hands over (`assets/osd/BTFL_000.bmp`, MIT: [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)). Drawn
   into the picture, it is wherever the picture is (fitted, cropped, goggles, the preview). The goggles put the 50 × 18
-  grid on a 1280 × 720 screen, wider than the 4:3 picture: here it is squeezed to the picture's width, and View's
-  16:9 stretches it back.
+  grid on a 1280 × 720 screen, wider than a 4:3 picture: here it is squeezed to the picture's width, and stretched
+  back with a 16:9 camera's picture (over a 4:3 one its characters stay narrower than on the goggles).
 - **Status**: `"kind":"hdzero"`, and the keys every watch has, filled HDZero's way: `"decode_load"`, `"snr_db"`, a
-  `"video"` with the analog keys (`"std"`: "HDZero " and the mode, `"locked"`: a picture is coming) and `"antennas"`
-  (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an estimate from
-  the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each antenna's signal
-  over noise, level, each thread's load and its queue's drops since the decoder was made) and `"link"` (packets, the
-  flight controller's name, the OSD's size). What its queues lose is in the top-level `"decode_dropped"` too, which
-  counts both systems' losses after the DSP thread since the adapter was opened: the Signal tab's "dropped" and the
-  "can't keep up" advice go by it. Pilots have their `"kind"` too.
+  `"video"` with the analog keys (`"std"`: "HDZero " and the mode; `"rate"`: the mode's frames a second, 59.9991,
+  90 or 30.0008, where an analog watch's is its standard's fields a second, 59.94 or 50, and either, to the
+  hundredth, is what the app asks the display for without Max screen Hz; `"locked"`: a picture is coming; and HDZero's
+  own `"aspect"`, the shape to show it at, under Modes) and
+  `"antennas"` (which of the three, the one in use, each one's signal over noise; in Best the idle antenna's is an
+  estimate from the two levels). Then the detail under `"hdz"` (lock, the mode, carrier, clock, EVM, frames, each
+  antenna's signal over noise, level, each thread's load and its queue's drops since the decoder was made) and
+  `"link"` (packets, the flight controller's name, the OSD's size). What its queues lose is in the top-level
+  `"decode_dropped"` too, which counts both systems' losses after the DSP thread since the adapter was opened: the
+  Signal tab's "dropped" and the "can't keep up" advice go by it. Pilots have their `"kind"` too.
 
 How it is tested here: kepyur checked its decoder on recordings of a real VTX, which are not public. fpvDROID's
 tests use a synthetic HDZero transmitter (`native/tools/hdz_tx.h`), built from what the decoder reads (its carriers,
 pilots and frame header, and a test card sent as flat blocks; in each mode): `kp_hdz_tests` (ctest "hdz") checks
 lock, every cell of every frame as sent, the carrier and clock readings, a weak signal, a channel 3 MHz off, Combine
-through fades, Best on an antenna that goes dark, 540p90 crop, 1080p30, and a VTX that changes mode; `kp_sim` plays
-`kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode 540p90` or `1080p30`). The data link
-is not in the synthetic signal: the OSD's drawing is tested with a made-up screen. On the phone (2026-12-06) a VTX
-in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30 are what those modes were
-measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the OSD as the app does)
-decodes such a recording on a PC.
+through fades, Best on an antenna that goes dark, each mode (960x720p60 and 540p90 told by the status packets, 540p60
+in the narrow band), the band told before a lock, a VTX that changes mode, and one whose status packet names a mode
+the decoder does not take (no frame given; `kp_hdz_watch_tests` has a watch of it, and one of a narrow VTX begun in
+the wide band); `kp_sim` plays `kp_gen --hdz` recordings to the radio (scan, watch, both antennas; `--hdz-mode
+540p90crop`, `1080p30`, `960x720p60`, `540p90` or `540p60`; kp_gen sends the VTX's status packet). Of the data link
+the synthetic signal has the status packet alone (no recording of a real
+VTX in a mode not decoded is left, now that 1080p30 is decoded); the OSD's drawing is tested with a made-up screen.
+On the phone (2026-12-06) a VTX in 720p60 gave 60 fps, and the app's recordings of one in 540p90 crop and in 1080p30
+are what those modes were measured on: `hdz_replay` (kepyur's tool, here with the modes and `--osd-font` to draw the
+OSD as the app does) decodes such a recording on a PC.
 
 ## Web version
 
@@ -427,11 +513,18 @@ To see how long a phone's USB link holds up, `--ez soak true` streams at 40 MS/s
 watching; `fpvdroid.log` then has each stream fault as it happens (with what wifi-sdr itself reports) and the
 adapter's USB 3 power management at every open. `--es env WSDR_URB_DEPTH=512` passes a switch to wifi-sdr
 (several: comma-separated), in place from the next time the adapter is opened. That one is how many bulk-IN
-transfers the stream keeps posted (`RxSettings::depth`; 256 at 40 and 20 MS/s, about 10 ms at 40; at most 1024):
-more rides out longer pauses of the phone, as kepyur's 768 do on a loaded Quest 3S, and a phone whose usbfs memory
-runs short posts what fits and says so in the log. `WSDR_WEDGE_US=0` is another: it turns off the chip's own
+transfers every stream keeps posted (`RxSettings::depth`, at most 1024), in place of the radio's own number: 768
+for a watch at 40 MS/s on USB 3 (31 ms of the stream, as kepyur's on a loaded Quest 3S; `kWatchDepth40` in
+`native/radio/radio.cpp` says why, `patches/c2h-wedge.md` what it was measured against), 256 for the rest (10 ms
+at 40 MS/s, 21 at 20): a scan's and a sweep's steps, the stream test, a watch at 20 MS/s. More rides out longer
+pauses of the phone, and a phone whose usbfs memory runs short posts what fits and says so in the log.
+`WSDR_WEDGE_US=0` is another: it turns off the chip's own
 recovery from the adapter's USB 3 lock-up (it frees itself within the block, and the status line counts that as
-`unwedged`), so that each lock-up shows in the log as a stream fault. The app's own, under the same
+`unwedged`), so that each lock-up shows in the log as a stream fault. `WSDR_GUARD_US=20` is a third: how long
+after the adapter's ADC has left a block the chip starts sending it (4 us at 40 MS/s, 20 us below). A phone whose
+USB sends too slowly for 40 MS/s is still sending a block when the ADC comes back to it, and the samples taken
+meanwhile are lost: the status line counts the blocks that came with old samples in their place as `stale`
+(a few in a run are normal; a steady share of the ~4900 blocks a second is not). The app's own, under the same
 extra: `KP_CONCEAL=0` shows the frames torn by a stream restart (at once), and `KP_FAST_CPUS=0` lets Android put
 the two processing threads on any core (from the next open; by default they are kept off the phone's slowest
 cores, where they fall behind). `KP_APP_GAIN=0` hands Gain on Auto back to the chip's own gain control (from the
@@ -521,8 +614,9 @@ KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz   # HDZero: "hd
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 960x720 -i -
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --scan   # the analog bands, then "scan: HDZero R4 5769 MHz ... -> HDZERO", and it watches R4 as HDZero
 KP_SIM_FILE=rec/hdz.cs16 build/desktop/kp_sim --watch 5769 --hdz --diversity   # both antennas, combined in the decoder (--best: the better one)
-build/desktop/kp_gen rec/hdz90 --hdz --mhz 5769 --hdz-mode 540p90   # the same VTX in 540p90 crop (720 x 536 at 90 fps)
+build/desktop/kp_gen rec/hdz90 --hdz --mhz 5769 --hdz-mode 540p90crop   # the same VTX in 540p90 crop (720 x 536 at 90 fps)
 build/desktop/kp_gen rec/hdz30 --hdz --mhz 5769 --hdz-mode 1080p30   # and in 1080p30 (1440 x 1080)
+build/desktop/kp_gen rec/hdz60n --hdz --mhz 5769 --hdz-mode 540p60   # and in the narrow band (kp_sim moves its watch there)
 build/desktop/hdz_replay rec-134602.cs16 --b rec-134602_b.cs16 --offset 2e6 --osd   # one of the app's recordings (offset: its .json's shift_hz)
 build/desktop/hdz_replay rec-134602.cs16 --offset 2e6 --frames --osd-font android/app/src/main/assets/osd/BTFL_000.bmp | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x536 -framerate 90 -i -
 build/desktop/kp_hdz_tests -v   # the decoder on the synthetic VTX: each case's frames, cells as sent, carrier, clock, EVM

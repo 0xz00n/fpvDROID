@@ -1,6 +1,5 @@
 package com.fpvdroid.app
 
-import android.widget.TextView
 import com.fpvdroid.app.UsbLink.State
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -19,9 +18,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = AppHarness.PHONE, shadows = [RecordingUsbManager::class])
 class KeepingUpScenariosTest : MenuScenarioSteps() {
-    private fun statsText(): String =
-        (MenuView::class.java.getDeclaredField("stats").apply { isAccessible = true }.get(menu) as TextView).text.toString()
-
     @Test
     fun blocksLostAnywhereOnTheWayAreCountedOnTheSignalTab() {
         running()

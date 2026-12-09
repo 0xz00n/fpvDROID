@@ -18,8 +18,20 @@ class RadioStatus private constructor(s: JSONObject) {
         val locked = o.optBoolean("locked")
         // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode)
         val std: String = o.optString("std")
+        // that standard's fields (analog) or that mode's frames (HDZero) a second: 59.94, 59.9991 (0: none)
+        val rate = o.num("rate")
         val colour = o.optBoolean("colour")
         val fps = o.num("fps")
+        /**
+         * The picture is to be shown at 16:9 (false: at 4:3), where the radio knows its shape: an HDZero VTX's, as the
+         * goggles would show it ("aspect": native/dsp/hdz/mode.h picture_aspect). null: not known, or analog (its View
+         * setting gives it).
+         */
+        val wide: Boolean? = when (o.optString("aspect")) {
+            "16:9" -> true
+            "4:3" -> false
+            else -> null
+        }
     }
 
     /** The two antennas, each alone and in the stream out (dB), as [diversity] has them; on Best, [active] is the one in use (0 A, 1 B). */
@@ -105,6 +117,11 @@ class RadioStatus private constructor(s: JSONObject) {
     /** null: not measured (not watching, or not yet). */
     val snrDb: Double? = if (s.has("snr_db")) s.num("snr_db") else null
     val video: Video? = s.optJSONObject("video")?.let { Video(it) }
+    /**
+     * An HDZero watch whose VTX says it is in a mode the decoder does not take: that mode ("1080p24"), of which no
+     * picture comes (native/radio/hdz_watch.cpp: "hdz" with "decoded" false). null otherwise.
+     */
+    val undecodedMode: String? = s.optJSONObject("hdz")?.takeUnless { it.optBoolean("decoded", true) }?.optString("mode")
     val antennas: Antennas? = s.optJSONObject("antennas")?.let { Antennas(it) }
 
     // the scan

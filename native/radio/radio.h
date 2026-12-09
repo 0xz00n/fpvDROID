@@ -112,7 +112,10 @@ public:
   void set_hdz_pin(int mode) { _hdz_settings.pin = mode; }
   // The decoder's picture switches (video.h), for the watch that is running and those after it. Takes effect
   // within a line of video (no retune). Any thread.
-  void set_picture(const PictureOpts &p) { _picture.store(p, std::memory_order_relaxed); }
+  void set_picture(const PictureOpts &p) {
+    _picture.store(p, std::memory_order_relaxed);
+    _hdz_settings.strips = p.strips;  // (HDZero's pictures in strips too)
+  }
   struct ComboStatus {
     Diversity mode = Diversity::Off;
     Combiner::Stats s;  // the last second; the time offset between the paths as of its end (none while Off)
@@ -182,7 +185,8 @@ private:
   void decode_loop();
   void on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m);
   // watching: for the carrier being watched (its gain: gain_control.h); as analog, off-centre tuning applies (the
-  // hardware centre recomputed for this rate)
+  // hardware centre recomputed for this rate); at 40 MS/s on USB 3 its stream keeps more transfers posted
+  // (kWatchDepth40 in radio.cpp)
   void tune(double hz, int rate_sel, bool watching = false, Kind kind = Kind::Analog);
   void begin_watch();
   void begin_scan();
@@ -339,6 +343,7 @@ private:
   // the DSP thread with the watch's first bank, replaced under _m (the status reads it there).
   HdzWatch::Settings _hdz_settings;
   std::unique_ptr<HdzWatch> _hdz;
+  hdz::Band _hdz_band = hdz::Band::Wide;  // DSP thread: the band the HDZero watch is made in (radio_hdz.cpp)
   uint64_t _hdz_lost = 0;  // under _m: what the HDZero watches since open() lost in their queues, but the one on
 };
 

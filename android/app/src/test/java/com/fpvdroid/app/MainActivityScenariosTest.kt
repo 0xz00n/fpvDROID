@@ -327,59 +327,6 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
-    fun maxScreenHzIsKeptAndSaysTheScreensRate() {
-        running()
-        showTab("Picture")
-        assertTrue("on unless it was set", savedSettings().maxScreenHz)
-        val said = { views(menu).filterIsInstance<SettingRow>().first { it.control === control("Max screen Hz") }.detailView.text.toString() }
-        assertTrue(said(), said().endsWith("\nScreen now 60 Hz"))
-        click(control("Max screen Hz"))
-        assertFalse(savedSettings().maxScreenHz)
-        click(control("Max screen Hz"))
-        assertTrue(savedSettings().maxScreenHz)
-        // an open menu can hold the screen at a faster rate than it has with the picture alone: both are said
-        menu.showScreenHz(120f, 59.94f)
-        assertTrue(said(), said().endsWith("\nScreen now 120 Hz, 59.94 Hz with the menu closed"))
-        menu.showScreenHz(120f, 120f)
-        assertTrue(said(), said().endsWith("\nScreen now 120 Hz"))
-    }
-
-    @Test
-    fun maxScreenHzHoldsTheDisplaysFastestModeAtItsSize() {
-        val dm = app.getSystemService(android.hardware.display.DisplayManager::class.java)
-        val now = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY).mode
-        fun mode(id: Int, w: Int, h: Int, hz: Float) =
-            org.robolectric.shadows.ShadowDisplayManager.ModeBuilder.modeBuilder(id).setWidth(w).setHeight(h).setRefreshRate(hz).build()
-        val w = now.physicalWidth
-        val h = now.physicalHeight
-        val fast = now.modeId + 1
-        org.robolectric.shadows.ShadowDisplayManager.setSupportedModes(android.view.Display.DEFAULT_DISPLAY,
-            mode(now.modeId, w, h, 60f), mode(fast, w, h, 120f), mode(fast + 1, w / 2, h / 2, 144f))
-        val held = { activity.window.attributes.preferredDisplayModeId }
-        running()
-        assertEquals("before any picture: the fastest at the screen's own size", fast, held())
-        showTab("Picture")
-        click(control("Max screen Hz"))
-        assertEquals("none without Max screen Hz", 0, held())
-        click(control("Max screen Hz"))
-        assertEquals(fast, held())
-    }
-
-    @Test
-    fun theDisplaysRefreshRateReachesTheEngine() {
-        // (Robolectric cannot change a display's mode, so a change of refresh rate itself is not tried here)
-        running()
-        assertEquals("told at the start", listOf(call("setDisplayRefresh", 60f)), fake.calls("setDisplayRefresh"))
-        fake.clearCalls()
-        org.robolectric.shadows.ShadowDisplayManager.changeDisplay(android.view.Display.DEFAULT_DISPLAY, "w400dp-h800dp")
-        advance(100)
-        controller.pause().stop()
-        controller.restart().resume()
-        advance(100)
-        assertEquals("not again while it is the same", emptyList<Call>(), fake.calls("setDisplayRefresh"))
-    }
-
-    @Test
     fun signalSettingsReachTheEngine() {
         running()
         showTab("Signal")
@@ -712,20 +659,8 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     // ------------------------------------------------------------------------------------------ 11b. HDZero
+    // (what the status line says of the VTX's mode: HdzeroModeScenariosTest)
     private fun systemPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "System" }
-
-    /** An HDZero picture says which of the VTX's modes it is, as the radio learned it from the frames. */
-    @Test
-    fun anHdzeroPictureSaysTheVtxsMode() {
-        running()
-        fake.watchHdz = true
-        fake.locked = true
-        advance(500)
-        assertTrue(detail, detail.startsWith("HDZero 720p60 ·"))
-        fake.hdzStd = "HDZero 540p90 crop"
-        advance(500)
-        assertTrue(detail, detail.startsWith("HDZero 540p90 crop ·"))
-    }
 
     @Test
     fun theSystemPickerWatchesTheChannelAsHdzeroAndBack() {
@@ -747,6 +682,62 @@ class MainActivityScenariosTest : AppHarness() {
         pick(systemPicker(), 0, 2)
         assertChanges(call("setCardLabel", "F4"), call("watch", 5800e6, true))
         assertFalse(savedSettings().hdzero)
+    }
+
+    /** The channels the tiles offer, in their order. */
+    private fun tilesShown(): List<String> =
+        views(menu).filterIsInstance<ChannelTile>().filter { it.isShown }.mapNotNull { it.channel?.name }
+
+    private fun hdzBandPicker() = views(menu).filterIsInstance<Segmented>().first { it.label == "HDZero band" }
+
+    /**
+     * With HDZero, the Channel tab offers only what its VTX can send on, in the two bands its goggles pick between:
+     * Raceband (R1-R8, E1, F1, F2, F4: three rows of tiles) and Lowband (L1-L8). Picking a band tunes nothing, a tile
+     * does, as HDZero; back on Analog the tab shows the analog band that channel is in.
+     */
+    @Test
+    fun withHdzeroTheChannelTabOffersItsTwoBandsAlone() {
+        running()
+        layOut()
+        assertEquals((1..8).map { "F$it" }, tilesShown())
+        assertFalse(hdzBandPicker().isShown)
+        fake.clearCalls()
+        pick(systemPicker(), 1, 2)   // F2 is on HDZero's Raceband
+        layOut()
+        assertChanges(call("setCardLabel", "HDZero F2"), call("watch", f2, true, "hdzero"))
+        assertEquals((1..8).map { "R$it" } + listOf("E1", "F1", "F2", "F4"), tilesShown())
+        assertTrue(hdzBandPicker().isShown)
+        assertTrue(tile("F2").chosen)
+        val rows = tilesShown().groupBy { tile(it).parent }.values.map { it.size }
+        assertEquals(listOf(4, 4, 4), rows)   // four to a row, as an analog band's
+        val tileHeight = tile("R1").height
+        assertTrue("$tileHeight", tileHeight >= menu.dpi(MenuView.TILE_MIN_DP) - 1)
+
+        fake.clearCalls()
+        pick(hdzBandPicker(), 1, 2)   // Lowband
+        layOut()
+        assertChanges()
+        assertEquals((1..8).map { "L$it" }, tilesShown())
+        assertEquals('L', savedSettings().band)
+        click(tile("L3"))
+        assertChanges(call("setCardLabel", "HDZero L3"), call("watch", 5436e6, true, "hdzero"))
+        assertEquals(5436, savedSettings().channelMhz)
+
+        fake.clearCalls()
+        pick(hdzBandPicker(), 0, 2)   // Raceband: from the low band, R
+        layOut()
+        assertChanges()
+        assertEquals('R', savedSettings().band)
+        click(tile("E1"))
+        assertChanges(call("setCardLabel", "HDZero E1"), call("watch", 5705e6, true, "hdzero"))
+        assertEquals('E', savedSettings().band)
+
+        fake.clearCalls()
+        pick(systemPicker(), 0, 2)
+        layOut()
+        assertChanges(call("setCardLabel", "E1"), call("watch", 5705e6, true))
+        assertEquals((1..8).map { "E$it" }, tilesShown())
+        assertTrue(tile("E1").chosen)
     }
 
     @Test
@@ -773,6 +764,21 @@ class MainActivityScenariosTest : AppHarness() {
         advance(300)
         assertTrue(savedSettings().hdzero)
         assertTrue(headline, headline.contains("HDZero") && headline.contains("R5"))
+    }
+
+    /** HDZero found on its Lowband (an unlocked VTX on L3): the scan ends on it, and the Channel tab shows the Lowband. */
+    @Test
+    fun aScanThatEndsOnHdzeroOnTheLowbandAdoptsItThere() {
+        running()
+        layOut()
+        click(pill("Scan"))
+        fake.finishScan(listOf(FakeEngine.Pilot(5436.0, "L3", 22.0, "HDZero", hdz = true)))
+        advance(300)
+        assertTrue(savedSettings().hdzero)
+        assertEquals(5436, savedSettings().channelMhz)
+        assertEquals('L', savedSettings().band)
+        assertTrue(headline, headline.contains("HDZero") && headline.contains("L3"))
+        assertTrue(views(menu).filterIsInstance<FoundChip>().any { it.contentDescription == "HDZ L3" })
     }
 
     // ------------------------------------------------------------------------------------------ 12. lifecycle

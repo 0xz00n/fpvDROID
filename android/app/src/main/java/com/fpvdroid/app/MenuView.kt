@@ -163,10 +163,17 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private val pages = ArrayList<View>()
 
     // channel page
-    private lateinit var bandPicker: Segmented
     private lateinit var systemPicker: Segmented
-    private val bandName = label(ctx, "", 12.5f, Skin.TEXT_2)
-    private val tiles = List(8) { ChannelTile(ctx) }
+    private lateinit var bands: BandPickers
+    // an analog band's long name, right beside its letters (HDZero's picker spells its bands out itself). It fills the
+    // room between the pickers, blank with HDZero: that is what keeps the band picker at the row's right end.
+    private val bandName = label(ctx, "", 12.5f, Skin.TEXT_2).apply {
+        gravity = Gravity.END
+        maxLines = 1
+        ellipsize = TextUtils.TruncateAt.END
+    }
+    // rows of TILES_PER_ROW: an analog band's 8 channels take two, HDZero's Raceband's 12 three
+    private val tiles = List(12) { ChannelTile(ctx) }
     private val tileRows = ArrayList<LinearLayout>()
     private lateinit var scanButton: PillButton
     private val recordButton = PictureButton(ctx, "Record").apply { setOnClickListener { on.onRecord() } }
@@ -180,11 +187,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
-    private lateinit var resolutionBox: FrameLayout
     private var dvrFormats: Map<DvrFormat, List<DvrEncoder>>? = null
     private lateinit var bitrateButton: PillButton
-    private var resolutionStandard: String? = null
-    private var resolutionWide = false
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -290,7 +294,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val railHeight = cardHeight - rail.paddingTop - rail.paddingBottom
         fitRail(railHeight)
         fitPreview(railHeight)
-        val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST)) / 2).coerceIn(dpi(56f), dpi(84f))
+        // two rows, or three for HDZero's Raceband (lower, down to TILE_MIN_DP, so that the scan row still fits)
+        val rows = tileRows.count { it.visibility == View.VISIBLE }
+        val tileHeight = ((cardHeight - dpi(CHANNEL_PAGE_REST) - (rows - 1) * dpi(TILE_GAP_DP)) / rows)
+            .coerceIn(dpi(if (rows > 2) TILE_MIN_DP else 56f), dpi(84f))
         for (r in tileRows) r.layoutParams.height = tileHeight
         super.onMeasure(w, h)
     }
@@ -401,7 +408,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
-        if (to == Tab.RECORDING) syncResolution()
+        if (to == Tab.RECORDING) syncBitrate()
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -471,7 +478,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     private fun page() = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dpi(22f), dpi(16f), dpi(22f), dpi(16f))
+        setPadding(dpi(22f), dpi(PAGE_PAD_DP), dpi(22f), dpi(PAGE_PAD_DP))
         // a row being dragged gets a backing a little wider than itself, reaching into the padding (peek)
         clipChildren = false
         clipToPadding = false
@@ -528,27 +535,28 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ channel
     private fun buildChannelPage(): View {
         val p = page()
+        // the system on the left, the band on the right, as on the Spectrum tab (BandPickers)
         val head = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(caption(context, "Band"))
-        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(10f) })
-        // what the channel is watched as: analog video, or HDZero (its VTX on the same channels: Raceband, E1, F1, F2, F4)
-        systemPicker = Segmented(context, listOf("Analog", "HDZero"), if (s.hdzero) 1 else 0) { i ->
+        // what the channel is watched as: analog video, or HDZero (its VTX on some of the same channels: with it, the
+        // band picker offers HDZero's two bands, HdzBand, and the tiles their channels)
+        val systems = listOf("Analog", "HDZero")
+        systemPicker = Segmented(context, systems, if (s.hdzero) 1 else 0) { i ->
             s.hdzero = i == 1
             syncChannel()
             if (s.channelMhz > 0) on.onTune()
         }.apply { label = "System" }
-        head.addView(systemPicker, LinearLayout.LayoutParams(dpi(176f), dpi(32f)))
-        p.addView(head)
-        bandPicker = Segmented(context, Channels.bands.map { it.first.toString() }, bandIndex()) { i ->
-            s.band = Channels.bands[i].first
+        head.addView(systemPicker, BandPickers.systemParams(head, systems.size))
+        head.addView(bandName, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dpi(12f) })
+        bands = BandPickers(head, s) { band ->
+            s.band = band
             syncChannel()
         }
-        p.addView(bandPicker, LinearLayout.LayoutParams(-1, dpi(38f)).apply { topMargin = dpi(8f) })
-        for (r in 0 until 2) {
+        p.addView(head)
+        for (r in 0 until tiles.size / TILES_PER_ROW) {
             val line = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             tileRows += line
-            for (c in 0 until 4) {
-                val tile = tiles[r * 4 + c]
+            for (c in 0 until TILES_PER_ROW) {
+                val tile = tiles[r * TILES_PER_ROW + c]
                 tile.setOnClickListener {
                     val ch = tile.channel ?: return@setOnClickListener
                     s.channelMhz = ch.mhz
@@ -558,11 +566,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 }
                 line.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply { if (c > 0) marginStart = dpi(8f) })
             }
-            p.addView(line, LinearLayout.LayoutParams(-1, dpi(60f)).apply { topMargin = if (r == 0) dpi(12f) else dpi(8f) })
+            p.addView(line, LinearLayout.LayoutParams(-1, dpi(60f)).apply { topMargin = dpi(if (r == 0) TILES_TOP_DP else TILE_GAP_DP) })
         }
         val scan = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         scanButton = PillButton(context, "Scan").apply { setOnClickListener { on.onScan() } }
-        scan.addView(scanButton, LinearLayout.LayoutParams(-2, dpi(40f)))
+        scan.addView(scanButton, LinearLayout.LayoutParams(-2, dpi(SCAN_ROW_DP)))
         scan.addView(scanText, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dpi(14f) })
         val chips = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -570,7 +578,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             addView(foundRow)
         }
         scan.addView(chips, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dpi(12f) })
-        p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(14f) })
+        p.addView(scan, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(SCAN_TOP_DP) })
         return p
     }
 
@@ -581,39 +589,29 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         addView(SettingRow(context, "Auto-stop", "Save the clip when the picture fades to colour bars",
             Toggle(context, s.autoStop) { s.autoStop = it }))
         addView(divider(context))
-        resolutionBox = FrameLayout(context)
-        addView(resolutionBox)
-        addView(divider(context))
         bitrateButton = PillButton(context, s.dvrQuality.title).apply {
             setOnClickListener { chooseQuality() }
         }
-        addView(SettingRow(context, "Bitrate", "Target data rate for the next clip", bitrateButton))
+        addView(SettingRow(context, "Bitrate", "Native analog video. Set playback shape in View → Aspect ratio.", bitrateButton))
     }
 
     private fun saveQuality(quality: DvrQuality, custom: Int = s.dvrBitrate) {
         if (quality == DvrQuality.CUSTOM) s.dvrBitrate = custom
         s.dvrQuality = quality
-        resolutionStandard = null
-        syncResolution()
-    }
-
-    private fun effectiveResolution(): DvrResolution {
-        val sizes = dvrFormats?.let { DvrResolution.supported(it, recordingPal(), s.wide, s.recordingBitrate) }.orEmpty()
-        return s.dvrResolution.takeIf { it in sizes } ?: sizes.firstOrNull() ?: s.dvrResolution
+        syncBitrate()
     }
 
     private fun chooseQuality() {
-        val size = effectiveResolution()
         val formats = dvrFormats
         val choices = DvrQuality.entries.filter { quality ->
             quality == DvrQuality.CUSTOM || formats == null ||
-                size in DvrResolution.supported(formats, recordingPal(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate).target())
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
-                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target(size))} Mb/s"
+                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target())} Mb/s"
         }.toTypedArray()
-        AlertDialog.Builder(context).setTitle("Recording bitrate · ${size.title}")
+        AlertDialog.Builder(context).setTitle("Recording bitrate")
             .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
                 dialog.dismiss()
                 val quality = choices[index]
@@ -642,8 +640,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             when {
                 rate == null -> input.error = "Enter a positive bitrate in Mb/s"
                 formats == null -> input.error = "Checking the hardware encoder"
-                effectiveResolution() !in DvrResolution.supported(formats, pal, s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
-                    input.error = "Unsupported bitrate for the selected resolution and video standard"
+                !DvrEncoders.supports(formats, pal, rate) ->
+                    input.error = "Unsupported bitrate for this video standard"
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
                     dialog.dismiss()
@@ -656,69 +654,29 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
         dvrFormats = formats
-        resolutionStandard = null
-        if (tab == Tab.RECORDING) syncResolution()
     }
 
-    /** Rebuild the selector only when its options change. Frequent status updates must leave an active
-     * touch or accessibility focus alone. A selection applies to the next clip, including an auto-start. */
-    private fun syncResolution() {
-        val wide = s.wide
-        if (resolutionStandard == state.recordStd && resolutionWide == wide) return
-        resolutionStandard = state.recordStd
-        resolutionWide = wide
-        val pal = recordingPal()
-        val formats = dvrFormats
-        val sizes = formats?.let { DvrResolution.supported(it, pal, wide, s.recordingBitrate) }.orEmpty()
-        bitrateButton.text = s.dvrQuality.title
-        resolutionBox.removeAllViews()
-        val aspectHint = "Set 4:3 or 16:9 in View → Aspect ratio."
-        if (sizes.isEmpty()) {
-            val detail = when {
-                formats == null -> "Checking hardware encoder"
-                pal == null && formats.isNotEmpty() -> "Tune an analog channel to see available sizes"
-                else -> "No compatible hardware encoder for this format"
-            }
-            resolutionBox.addView(SettingRow(context, "Resolution", "$detail. $aspectHint", View(context)))
-            return
-        }
-        val selected = sizes.indexOf(s.dvrResolution).coerceAtLeast(0)
-        fun showRate(size: DvrResolution) {
-            bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target(size))} Mb/s"
-        }
-        showRate(sizes[selected])
-        fun detail(size: DvrResolution): String {
-            if (pal == null && size == DvrResolution.DEFAULT) {
-                val ntsc = size.output(false, wide)
-                val palSize = size.output(true, wide)
-                return "NTSC ${ntsc.width} × ${ntsc.height} · PAL ${palSize.width} × ${palSize.height}. $aspectHint"
-            }
-            val output = size.output(pal == true, wide)
-            return "Next clip: ${output.width} × ${output.height}. $aspectHint"
-        }
-        lateinit var row: SettingRow
-        val picker = Segmented(context, sizes.map { it.title }, selected) { i ->
-            s.dvrResolution = sizes[i]
-            showRate(sizes[i])
-            row.detailView.text = detail(sizes[i])
-        }
-        row = SettingRow(context, "Resolution", detail(sizes[selected]), picker)
-        resolutionBox.addView(row)
+    private fun syncBitrate() {
+        bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target())} Mb/s"
     }
 
-    private fun bandIndex() = Channels.indexOf(s.band)
-
-    /** The pickers follow [Settings.band] / [Settings.channelMhz] (after a tap here, or when a scan chose a channel). */
+    /**
+     * The pickers follow [Settings.band] / [Settings.channelMhz] / [Settings.hdzero] (after a tap here, or when a scan
+     * chose a channel). With HDZero the band picker is HDZero's, and the tiles are its band's channels.
+     */
     fun syncChannel() {
-        bandPicker.select(bandIndex())
         systemPicker.select(if (s.hdzero) 1 else 0)
-        bandName.text = Channels.bands[bandIndex()].second
-        val list = Channels.of(s.band)
+        bands.sync(if (s.hdzero) ChannelSystem.HDZERO else ChannelSystem.ANALOG)
+        bandName.text = if (s.hdzero) "" else Channels.bands[Channels.indexOf(s.band)].second
+        val list = if (s.hdzero) HdzBand.of(s.band).channels else Channels.of(s.band)
         for ((i, tile) in tiles.withIndex()) {
-            tile.channel = list[i]
-            tile.chosen = list[i].mhz == s.channelMhz
-            tile.bars = barsOn(list[i])
+            val ch = list.getOrNull(i)
+            tile.channel = ch
+            tile.chosen = ch?.mhz == s.channelMhz
+            tile.bars = ch?.let { barsOn(it) } ?: 0
         }
+        // a row with no channel goes, and the rows left share the height (onMeasure)
+        for ((r, row) in tileRows.withIndex()) row.visibility = if (r * TILES_PER_ROW < list.size) View.VISIBLE else View.GONE
         spectrumPage.sync()
     }
 
@@ -730,7 +688,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     // ------------------------------------------------------------------------------------------ view
     private fun buildViewPage(): View {
         val p = page()
-        p.addView(SettingRow(context, "Aspect ratio", "Camera's aspect ratio",
+        p.addView(SettingRow(context, "Aspect ratio", "An analog camera's. HDZero follows what the VTX says",
             Segmented(context, listOf("4:3", "16:9"), if (s.wide) 1 else 0) { i ->
                 s.wide = i == 1
                 requestLayout()   // the preview takes the picture's shape
@@ -940,8 +898,21 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         const val STATUS_ROW_DP = 24f
         /** The margin above and below the menu, against the one at its sides. */
         const val VERTICAL_MARGIN = 0.65f
-        /** Height (dp) of everything on the channel page but its two rows of tiles, paddings included. */
-        const val CHANNEL_PAGE_REST = 168f
+        /** A page's padding above and below (dp). */
+        const val PAGE_PAD_DP = 16f
+        /** On the channel page (dp): the gap above the tiles, the one above the scan row, and the scan row's height. */
+        const val TILES_TOP_DP = 12f
+        const val SCAN_TOP_DP = 14f
+        const val SCAN_ROW_DP = 40f
+        /**
+         * Height (dp) of everything on the channel page but its rows of tiles and the TILE_GAP_DP between them: its
+         * padding, the row of the system and band pickers, the gap above the tiles and the scan row with its own.
+         */
+        const val CHANNEL_PAGE_REST = 2 * PAGE_PAD_DP + BandPickers.ROW_DP + TILES_TOP_DP + SCAN_TOP_DP + SCAN_ROW_DP
+        /** The channel tiles: so many to a row, so far apart (dp), and no lower than this (dp) in a third row. */
+        const val TILES_PER_ROW = 4
+        const val TILE_GAP_DP = 8f
+        const val TILE_MIN_DP = 42f
     }
 
     // ------------------------------------------------------------------------------------------ state
@@ -965,7 +936,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The rail (the dot and the headline over the preview) and the card's pages. */
     private fun renderBody(st: MenuState) {
-        if (tab == Tab.RECORDING) syncResolution()
         (dot.background as GradientDrawable).setColor(when (st.tone) {
             Tone.LIVE -> Skin.ACCENT
             Tone.BUSY -> Color.WHITE
@@ -992,8 +962,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             foundShown = st.found
             foundRow.removeAllViews()
             for (f in st.found.sortedByDescending { it.snrDb }) {
-                // a signal further than that from any channel is shown, saved and tuned by its own frequency
-                val ch = Channels.nearest(f.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
+                // a signal further than that from any channel is shown, saved and tuned by its own frequency; HDZero
+                // found is on one of HDZero's own channels (R7, not F8)
+                val ch = if (f.hdz) HdzBand.channelAt(f.mhz, Channels.SAME_CHANNEL_MHZ)
+                    else Channels.nearest(f.mhz, s.band, Channels.SAME_CHANNEL_MHZ)
                 val name = ch?.name ?: "${f.mhz.roundToInt()}"
                 val chip = FoundChip(context, if (f.hdz) "HDZ $name" else name, barsFor(f.snrDb).coerceAtLeast(1))
                 chip.setOnClickListener {
@@ -1003,7 +975,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 }
                 foundRow.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dpi(8f) })
             }
-            for ((i, tile) in tiles.withIndex()) tile.bars = barsOn(Channels.of(s.band)[i])
+            for (tile in tiles) tile.bars = tile.channel?.let { barsOn(it) } ?: 0
         }
         if (stats.text.toString() != st.stats) stats.text = st.stats
         spectrumPage.render(st)

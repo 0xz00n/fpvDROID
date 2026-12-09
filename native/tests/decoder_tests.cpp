@@ -110,6 +110,36 @@ static void strips_add_up_to_the_frames() {
   }
 }
 
+// An encoder takes every completed allocation. Reconstruct a full preview after every strip,
+// including its old bottom rows, and compare each finished picture with the ordinary decoder.
+static void exchanged_buffers_preserve_strip_preview() {
+  for (const auto *tv : {&kNtscTv, &kPalTv}) {
+    const Signal signal = moving_stripes(0.3, *tv);
+    PictureOpts p;
+    p.strips = p.smooth_lines = true;
+    const auto expected = frames_of(signal, p);
+    size_t count = 0;
+    bool correct = true;
+    std::vector<uint8_t> preview, snapshot;
+    FrameBuffer spare;
+    FrontEnd fe(kFs, 0, [&](const Frame &f) {
+      const size_t bytes = size_t(f.width) * f.height * 4;
+      preview.resize(bytes);
+      snapshot.resize(bytes);
+      f.copy_rows(preview.data(), f.y0, f.y1);
+      f.copy_rows(snapshot.data(), 0, f.height);
+      correct &= preview == snapshot;
+      if (!f.finished()) return;
+      correct &= count < expected.size() && preview == expected[count].px;
+      ++count;
+      if (!spare) spare = std::make_shared<std::vector<uint8_t>>(bytes, 0xa5);
+      f.storage->exchange(spare);
+    }, {}, p);
+    feed(fe, signal, [](size_t) {});
+    CHECK(count == expected.size() && count > 1 && correct);
+  }
+}
+
 // A frame's times: its first line was taken about a field (262.5 lines) before its last, and after the frame
 // before's last. A decoder that is not told when its samples were taken says nothing.
 static void frames_say_when_their_lines_were_taken() {
@@ -623,6 +653,7 @@ static void stripes_at_the_subcarrier_stay_brightness() {
     });
     const Watched comb = watched(s, kComb), notch = watched(s, PictureOpts{});
     CHECK(std::string_view(comb.st.std_name) == tv->std.name && comb.st.acquisitions == 1 && comb.st.losses == 0);
+    CHECK(comb.st.std_field_hz == tv->std.field_hz());
     CHECK(comb.st.colour && notch.st.colour);
     CHECK(comb.pics.size() >= tv->fields(0.2 - kLockS) && comb.pics.size() == notch.pics.size());
     if (comb.pics.empty() || notch.pics.empty()) continue;
@@ -815,6 +846,7 @@ int main() {
   a_gap_in_the_hsync();
   a_step_in_the_line_timing();
   strips_add_up_to_the_frames();
+  exchanged_buffers_preserve_strip_preview();
   frames_say_when_their_lines_were_taken();
   the_window_keeps_the_whole_picture();
   the_levels_jump_with_a_flashing_light();

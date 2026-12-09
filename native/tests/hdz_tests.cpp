@@ -2,7 +2,7 @@
 // kepyur checks its decoder on recordings of a real VTX that are not public; these check what fpvDROID adds around
 // it: that the transmitter the other tests, kp_gen --hdz and kp_sim rely on is one the decoder takes (its carriers,
 // its picture), and the decoder on it as the radio runs it: one antenna, two combined, the better of two; in each
-// of the VTX modes it takes (mode.h), and a VTX that changes mode.
+// of the VTX modes it takes (mode.h), and a VTX that changes mode; and the VTX's status byte for its mode.
 //
 //   kp_hdz_tests          every case; exits 1 if any fails
 //   kp_hdz_tests -v       ... with each run's numbers
@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "band.h"
 #include "blocks.h"
 #include "hdz.h"
 #include "hdz_scan.h"
@@ -127,8 +128,10 @@ struct Run {
   int frames = 0;          // frames the decoder delivered
   double worst = 1, mean = 0;  // of those, the share of cells equal to the frame sent that they are nearest
   hdz::Status st{};
+  hdz::Osd link{};         // the data link, as the decoder had it at the end
   uint64_t switches = 0;   // Best: changes of antenna
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
+  std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
 };
 
 // What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
@@ -154,15 +157,17 @@ struct Sent {
 static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, double decoder_offset_hz = NAN) {
   hdztx::Transmitter tx(o);
   const bool two = ants != Ants::A;
-  hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1);
+  hdz::FrontEnd fe(std::isnan(decoder_offset_hz) ? o.offset_hz : decoder_offset_hz, 8, ants == Ants::Combine ? 2 : 1,
+                   o.mode->band);
   hdz::AntennaPrep prep;
   hdz::AntennaSelect sel;
   Run r;
   Sent sent{tx};
   double sum = 0;
-  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+  const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
     const double best = sent.nearest(cells, n, mode);
     r.other_mode += &mode != &tx.mode();
+    r.each.push_back(best);
     r.frames++;
     r.worst = std::min(r.worst, best);
     sum += best;
@@ -183,6 +188,7 @@ static Run decode(const hdztx::Options &o, double seconds, Ants ants = Ants::A, 
     }
   }
   r.st = fe.status();
+  r.link = fe.osd();
   r.mean = r.frames ? sum / r.frames : 0;
   if (r.frames == 0) r.worst = 0;
   r.switches = sel.switches();
@@ -249,15 +255,15 @@ static void nothing_there() {
   std::vector<int16_t> x(2 * 16384);
   for (int bank = 0; bank < 400; bank++) {
     for (auto &v : x) v = int16_t(std::lround(nd(rng)) * 16);
-    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &) { frames++; });
+    fe.push(x.data(), 16384, [&](const uint8_t *, size_t, const hdz::Mode &, int, int) { frames++; });
   }
   CHECK(frames == 0);
   CHECK(!fe.status().locked);
 }
 
 // Two antennas through fades: each fades out (40 dB down for 40 ms, 5 ms in and out) while the other holds. Antenna A
-// alone loses the frames of its fades and the re-lock after each; combined, carrier by carrier, nothing after the first
-// lock is lost.
+// alone loses the frames of its fades and the re-lock after each, and gives none of them as noise (FrontEnd: a frame
+// of noise alone is not given); combined, carrier by carrier, nothing after the first lock is lost.
 static void two_antennas_combined_through_fades() {
   const auto fade = [](double t, double first) {
     double db = 0;
@@ -279,7 +285,33 @@ static void two_antennas_combined_through_fades() {
   CHECK(c.worst >= 0.999);
   CHECK(c.st.ants == 2);
   CHECK(a.frames <= c.frames - 4);
-  CHECK(a.worst < 0.9);  // (A alone holds through some of a fade, and gives the frames it spoils)
+  CHECK(a.worst >= 0.99);  // (the decoder kepyur's fix 66ecb98 came with gave the frames its fades spoiled: 0.11)
+}
+
+// A weak signal: 8 dB over the noise in each mode, where the decoder before kepyur's fix (66ecb98) no longer told the
+// headers from the picture's symbols, or took the header's kind inside the picture for picture (in a second 38 of 60
+// frames in 720p60, 15 of 90 in 540p90 crop, 12 of 30 in 1080p30, 15 to 30 % of their cells right). Every frame comes
+// after the lock, and none has its cells moved by a symbol: as right as the noise lets a frame be (0.54 of the cells),
+// none under 0.5. (The modes whose header's length was not measured after their first six frames: the front end
+// learns where their picture begins from five, and until then noise can take one of their header's symbols after the
+// 13 for a picture symbol.)
+static void a_weak_signal() {
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 8;
+    o.status = hdztx::vtx_byte(*m);
+    const double secs = m == &hdz::k1080p30 ? 1.0 : 0.5;
+    const Run r = decode(o, secs, Ants::A);
+    const int sent = int(secs * m->fps());
+    show((std::string(m->name) + ", 8 dB").c_str(), r);
+    CHECK(r.frames >= sent - 6);  // (the lock, and the first frames that settle the mode or the status packets)
+    const size_t warm = hdz::ModeReader::tells(*m) ? 0 : std::min<size_t>(6, r.each.size());
+    const double worst = r.each.size() > warm ? *std::min_element(r.each.begin() + long(warm), r.each.end()) : 0;
+    CHECK(worst >= 0.5 && r.mean >= 0.5);
+    CHECK(r.other_mode == 0 && r.st.mode == m);
+  }
 }
 
 // The better of two antennas at a time (select.h): an antenna that goes dark is left for the other, which then gives
@@ -323,21 +355,25 @@ static void hdz_channels_worth_trying() {
   std::vector<float> holes(41, 15.f);  // seen with gaps (the scan's DC points): what was seen counts
   for (int i = 0; i < 41; i += 5) holes[i] = none;
   CHECK(hdz_worth_trying(holes));
-  // every channel's middle fits in the steps the scan's plan takes, so the scan has seen it (kHdzChannels in band)
-  for (const auto &ch : kHdzChannels) CHECK(ch.hz > 5640e6 && ch.hz < 5950e6);
+  // (that the scan's plan sees every channel's middle, the Lowband's too, is kp_scan_tests')
 }
 
-// The channels a scan tries, from its band picture (hdz_tries). An HDZero VTX on R4, seen by the steps around it: R4
-// is tried, with the level its middle stood at. Channels the scan saw with nothing wide on them are not; those it saw
-// nothing of are, with no level.
+// The channels a scan tries, from its band picture (hdz_tries, over the radio's band: Sweep::kBandLo..kBandHi). An
+// HDZero VTX on R4, seen by the steps around it: R4 is tried, with the level its middle stood at; one on L3 likewise,
+// in the low band's steps. Channels the scan saw with nothing wide on them are not; those it saw nothing of are, with
+// no level.
 static void hdz_tries_from_the_band_picture() {
-  BandMap map(5600e6, 6000e6, 0.5e6);
-  for (double centre = 5730e6; centre <= 5810e6; centre += 20e6) {
-    std::vector<float> db(1024, 0.f);
-    for (int i = 0; i < 1024; i++)
-      if (std::fabs(centre + (i - 512) * 40e6 / 1024 - 5769e6) < 11.5e6) db[i] = 20;
-    map.add(db, 40e6, centre, 16.5e6, 1000);  // +-16.5 MHz of each step: ScanPlan::kEdge
-  }
+  BandMap map(5300e6, 6000e6, 0.5e6);
+  const auto steps = [&](double from, double to, double vtx) {
+    for (double centre = from; centre <= to; centre += 20e6) {
+      std::vector<float> db(1024, 0.f);
+      for (int i = 0; i < 1024; i++)
+        if (std::fabs(centre + (i - 512) * 40e6 / 1024 - vtx) < 11.5e6) db[i] = 20;
+      map.add(db, 40e6, centre, 16.5e6, 1000);  // +-16.5 MHz of each step: ScanPlan::kEdge
+    }
+  };
+  steps(5730e6, 5810e6, 5769e6);  // R4
+  steps(5410e6, 5470e6, 5436e6);  // L3
   const std::vector<HdzTry> tries = hdz_tries(map);
   const auto tried = [&](const std::string &name) -> const HdzTry * {
     for (const HdzTry &t : tries)
@@ -348,8 +384,11 @@ static void hdz_tries_from_the_band_picture() {
   CHECK(!tried("R3") && !tried("F1") && !tried("F4") && !tried("R5"));  // seen, nothing wide in their middle
   CHECK(tried("R1") && tried("R1")->level_db == 0);                     // past what these steps saw
   CHECK(tried("R8") && tried("R8")->level_db == 0);
+  CHECK(tried("L3") && tried("L3")->ch.hz == 5436e6 && std::fabs(tried("L3")->level_db - 20) < 3);
+  CHECK(!tried("L2") && !tried("L4"));  // 37 MHz away, seen by the same steps
+  CHECK(tried("L1") && tried("L1")->level_db == 0 && tried("L8") && tried("L8")->level_db == 0);
   for (size_t i = 1; i < tries.size(); i++) CHECK(tries[i - 1].ch.hz < tries[i].ch.hz);  // in kHdzChannels' order
-  CHECK(hdz_tries(BandMap(5600e6, 6000e6, 0.5e6)).size() == kHdzChannels.size());  // nothing seen at all: every one
+  CHECK(hdz_tries(BandMap(5300e6, 6000e6, 0.5e6)).size() == kHdzChannels.size());  // nothing seen at all: every one
 }
 
 // The scan's try of a channel (hdz_scan.h try_hdz), on what a scan's step captures of it (kHdzCapture of 12-bit samples,
@@ -425,6 +464,66 @@ static void a_clean_1080p30_signal() {
   CHECK(c.frames >= 13 && c.worst >= 0.999 && c.other_mode == 0 && c.st.mode == &hdz::k1080p30);
 }
 
+// Low latency (FrontEnd::set_strips): a frame's rows in strips, each with its own rows' cells as soon as those are in,
+// down the picture without gaps or overlaps; put together they are the whole-frame front end's frames, cell for cell,
+// in each mode; and so they are with the strips switched on and off anywhere in a frame (as the setting can be).
+static void strips_add_up() {
+  constexpr int kRows = 10;
+  for (const hdz::Mode *m : hdz::kModes) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.status = hdztx::vtx_byte(*m);  // (the modes the frames do not tell)
+    hdztx::Transmitter tx(o);
+    hdz::FrontEnd whole(1e6, 8, 1, m->band), strips(1e6, 8, 1, m->band), switched(1e6, 8, 1, m->band);
+    strips.set_strips(kRows);
+    std::vector<std::vector<uint8_t>> frames[3];  // whole, strips, switched
+    struct Join {  // a frame put together from its strips
+      std::vector<uint8_t> cells;
+      int next_row = 0, parts = 0, gaps = 0, short_strips = 0, odd_cells = 0;
+    } join[2];
+    const auto on_whole = [&](const uint8_t *cells, size_t n, const hdz::Mode &, int row0, int row1) {
+      CHECK(row0 == 0 && row1 == m->rows);
+      frames[0].emplace_back(cells, cells + n);
+    };
+    const auto joining = [&](int k) {
+      return [&, k](const uint8_t *cells, size_t n, const hdz::Mode &mode, int row0, int row1) {
+        Join &j = join[k];
+        j.cells.insert(j.cells.end(), cells, cells + n);
+        j.parts++;
+        j.gaps += row0 != j.next_row;
+        j.short_strips += row1 < mode.rows && row1 - row0 != kRows;
+        j.odd_cells += row1 < mode.rows && n != (row1 - row0) * mode.row_cells();  // (a strip's cells are its rows')
+        j.next_row = row1 == mode.rows ? 0 : row1;
+        if (row1 == mode.rows) frames[1 + k].push_back(std::move(j.cells)), j.cells.clear();
+      };
+    };
+    const hdz::FrontEnd::FrameFn on_strips = joining(0), on_switched = joining(1);
+    std::mt19937 rng(5);
+    constexpr size_t kChunk = 4096;  // (a chunk at a time: the switch can fall anywhere in a frame)
+    std::vector<int16_t> a(2 * kChunk);
+    const double seconds = m == &hdz::k1080p30 ? 0.6 : 0.3;
+    for (size_t done = 0; done < size_t(seconds * hdztx::kFs); done += kChunk) {
+      tx.next(a.data(), nullptr, kChunk);
+      whole.push(a.data(), kChunk, on_whole);
+      strips.push(a.data(), kChunk, on_strips);
+      switched.set_strips(rng() % 3 ? kRows : 0);
+      switched.push(a.data(), kChunk, on_switched);
+    }
+    if (g_verbose)
+      std::printf("strips, %s: %zu frames whole, %zu from %d strips, %zu from %d with the strips switched\n", m->name,
+                  frames[0].size(), frames[1].size(), join[0].parts, frames[2].size(), join[1].parts);
+    CHECK(frames[0].size() >= 13);  // (13 frames of 1080p30 in 0.6 s, 18 of 720p60 in 0.3 s, 27 of 540p90 crop)
+    CHECK(whole.status().mode == m);
+    CHECK(frames[1] == frames[0]);
+    CHECK(frames[2] == frames[0]);
+    CHECK(join[0].parts >= int(frames[0].size()) * (m->rows / kRows));
+    CHECK(join[0].gaps == 0 && join[0].short_strips == 0 && join[1].gaps == 0);
+    CHECK(join[0].odd_cells == 0 && join[1].odd_cells == 0);
+  }
+}
+
 // How the VTX's mode is settled from what its frames say (mode.h ModeVote): 720p60 for a start, another mode from a
 // fresh one's first frames at once, from a settled one only by MODE_CHANGE more frames for it than against, so a
 // burst of misread frames moves nothing; each other mode counted apart.
@@ -461,10 +560,7 @@ static void a_reading_votes_where_its_frame_ends() {
   // the first symbols of a frame of mode `of`, as the front end classes them, read by v: does it say v's mode?
   const auto read = [](hdz::VtxMode &v, const hdz::Mode &of) {
     bool agrees = true;
-    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) {
-      const bool picture = s >= hdztx::header_end(of);
-      agrees &= v.symbol(s, s >= 3 && !picture, picture);
-    }
+    for (int s = 0; s <= hdz::ModeReader::LONG_TO; s++) agrees &= v.symbol(s, s >= hdztx::header_end(of));
     return agrees;
   };
   // n frames of mode `of`, the next frame begun `gap` symbols after each: how often that changed v's mode
@@ -492,6 +588,39 @@ static void a_reading_votes_where_its_frame_ends() {
   CHECK(!v.agreed() && !v.frame_begins(true, uint64_t(p30.frame)));
 }
 
+// How a symbol's kind is told (symbol_kind.h). The line between picture symbols and the header's kind follows the
+// noise, by the median of the last symbols' shares of cells on the inner points: at 8 dB the header's kind have 0.141
+// there, over the fixed line of 0.1, and 540p90 crop's header is 52 of them in a row, which must not become the
+// median. And a symbol under the noise's line is a picture symbol all the same (a fade's) unless it is louder than the
+// symbols around it, as the header's kind are.
+static void the_kinds_of_symbol() {
+  constexpr int kLook = 15;  // (the front end's, with its channel window of 8 pilot cycles)
+  hdz::SymbolKinds k(kLook);
+  uint64_t s = 0;
+  const auto pictures = [&](int n, float share) {  // n symbols with that share: how many are picture symbols
+    int got = 0;
+    for (int i = 0; i < n; i++) got += k.picture(s++, share);
+    return got;
+  };
+  CHECK(pictures(200, 0.258f) == 200 && pictures(52, 0.003f) == 0 && pictures(200, 0.258f) == 200);  // clean
+  CHECK(pictures(hdz::SymbolKinds::WIN, 0.327f) == hdz::SymbolKinds::WIN);                          // 8 dB
+  CHECK(pictures(52, 0.141f) == 0 && pictures(200, 0.327f) == 200 && pictures(1, 0.141f) == 0);
+  CHECK(hdz::SymbolKinds::noise_alone(0.43f) && !hdz::SymbolKinds::noise_alone(0.37f));
+  // symbols as they come, each asked about kLook later (as the front end equalizes them): all as loud as each other
+  // but the 50th
+  bool first = true, quiet = false, under_fixed = true, loud = true;
+  for (uint64_t sym = 0; sym <= 60 + kLook; sym++) {
+    k.came(sym, sym == 50 ? 1.2f : 1.0f);
+    if (sym == 1 + kLook) first = k.faded_picture(1, 0.15f);  // (not known: nothing came two before it)
+    if (sym == 40 + kLook) quiet = k.faded_picture(40, 0.15f), under_fixed = k.faded_picture(40, 0.05f);
+    if (sym == 50 + kLook) loud = k.faded_picture(50, 0.15f);
+  }
+  CHECK(quiet && !under_fixed && !loud && !first);
+  CHECK(k.faded_picture(60, 0.15f));
+  k.reset();  // a new run of symbols: none of those came in it
+  CHECK(!k.faded_picture(60, 0.15f));
+}
+
 // A VTX whose pilot changes its mode: 720p60, then 540p90 crop, then 1080p30, then 720p60 again, each a fresh
 // transmitter (the VTX starts its stream again). The fresh front end takes the first mode at once; each change takes
 // 60 frames of the new mode (a second or two: mode.h ModeVote), after which every frame comes in it; no frame is ever
@@ -512,7 +641,7 @@ static void a_vtx_that_changes_mode() {
     o.seed = 7 + uint64_t(&seg - segs);
     hdztx::Transmitter tx(o);
     Sent sent{tx};
-    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode) {
+    const auto on_frame = [&](const uint8_t *cells, size_t n, const hdz::Mode &mode, int, int) {
       const double best = sent.nearest(cells, n, mode);
       const bool straddles = seg.first && &seg != segs;  // (the old stream's frame under way)
       seg.first = false;
@@ -616,23 +745,193 @@ static void the_osd_in_the_picture() {
   CHECK(std::all_of(pic3.begin(), pic3.end(), [](uint8_t v) { return v == 9; }));
 }
 
+// The VTX's own word on its mode, the first byte of its status packet (mode.h, kStatusModes: the goggles' bytes), and
+// what the front end goes by: a status packet that names a mode the decoder does not take keeps the frames back
+// (undecoded_mode; nothing else does: no packet yet, a mode the decoder takes, a byte the goggles do not know), and two
+// in a row that name one of the decoder's modes of the front end's band tell it (told_mode).
+static void the_vtx_says_its_mode() {
+  // the bytes of the modes the decoder takes say them by the decoder's own names (which is how they count as taken),
+  // and the goggles know six more
+  const auto says = [](uint8_t code, const char *name) {
+    const hdz::StatusMode *m = hdz::status_mode(code);
+    return m && m->code == code && std::strcmp(m->name, name) == 0;
+  };
+  CHECK(says(0xAA, hdz::k720p60.name) && says(0x99, hdz::k720p60.name));
+  CHECK(says(0x44, hdz::k540p90crop.name) && says(0x77, hdz::k1080p30.name));
+  CHECK(says(0x66, "720p50") && says(0xCC, "720p30") && says(0xEE, "540p90") && says(0x55, "960x720p60") &&
+        says(0x33, "540p60") && says(0xBB, "1080p24"));
+  int known = 0;
+  for (int c = 0; c < 256; c++) known += hdz::status_mode(uint8_t(c)) != nullptr;
+  CHECK(known == 10);  // and no other byte
+  for (const hdz::Mode *m : hdz::kModes) CHECK(hdz::decoder_takes(m->name));
+  CHECK(!hdz::decoder_takes("720p50") && !hdz::decoder_takes("1080p24"));
+
+  hdz::Osd link;  // the data link as the front end holds it: no status packet yet
+  link.status[0] = 0xBB;
+  CHECK(hdz::undecoded_mode(link) == nullptr);
+  link.have_status = true;  // a 1080p24 VTX's
+  const hdz::StatusMode *u = hdz::undecoded_mode(link);
+  CHECK(u && u->code == 0xBB && std::strcmp(u->name, "1080p24") == 0);
+  for (uint8_t c : {0xAA, 0x99, 0x44, 0x77, 0xEE, 0x55, 0x33, 0x00, 0x12, 0xFF}) {  // decoded, or not a mode the goggles know
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == nullptr);
+  }
+  for (uint8_t c : {0x66, 0xCC, 0xBB}) {
+    link.status[0] = c;
+    CHECK(hdz::undecoded_mode(link) == hdz::status_mode(c));
+  }
+  // told: two packets in a row, the mode of the front end's band (the narrow band's 540p60 to a narrow front end alone)
+  link.status_repeats = 1, link.status[0] = 0x55;
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);
+  link.status_repeats = 2;
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k960x720p60 && hdz::told_mode(link, hdz::Band::Narrow) == nullptr);
+  link.status[0] = 0xAA;
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == &hdz::k720p60);
+  link.status[0] = 0x33;
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr && hdz::told_mode(link, hdz::Band::Narrow) == &hdz::k540p60);
+  link.status[0] = 0x66;
+  CHECK(hdz::told_mode(link, hdz::Band::Wide) == nullptr);  // (not decoded: undecoded_mode's)
+  for (const hdz::Mode *m : hdz::kModes) {  // the transmitter's bytes, as the VTX's firmware sends them
+    link.status[0] = uint8_t(hdztx::vtx_byte(*m));
+    CHECK(hdz::told_mode(link, m->band) == m);
+  }
+
+  // the shape the goggles show the picture at: the mode's own, or in 720p60 and 960x720p60 the camera's, which the
+  // status packet's byte 11 gives (none before a packet, or of a byte they do not know)
+  const auto shape = [](const hdz::Mode &m, const hdz::Osd &l) {
+    const char *a = hdz::picture_aspect(m, l);
+    return std::string(a ? a : "none");
+  };
+  const hdz::Osd fresh;
+  CHECK(shape(hdz::k720p60, fresh) == "none" && shape(hdz::k960x720p60, fresh) == "none");
+  CHECK(shape(hdz::k1080p30, fresh) == "16:9");
+  for (const hdz::Mode *m : {&hdz::k540p90crop, &hdz::k540p90, &hdz::k540p60}) CHECK(shape(*m, fresh) == "4:3");
+  link.status[11] = 0x55;  // a 16:9 camera
+  CHECK(shape(hdz::k720p60, link) == "16:9" && shape(hdz::k960x720p60, link) == "16:9");
+  CHECK(shape(hdz::k540p90crop, link) == "4:3" && shape(hdz::k540p90, link) == "4:3");  // (the goggles' own)
+  link.status[11] = 0xAA;  // a 4:3 one
+  CHECK(shape(hdz::k720p60, link) == "4:3" && shape(hdz::k960x720p60, link) == "4:3");
+  CHECK(shape(hdz::k1080p30, link) == "16:9");
+  link.status[11] = 0x00;
+  CHECK(shape(hdz::k720p60, link) == "none" && shape(hdz::k1080p30, link) == "16:9");
+}
+
+// The modes the frames do not tell (960x720p60, 540p90: their frames' timing is 720p60's and 540p90 crop's, and their
+// headers' length was not measured): with the VTX's status packets every frame comes in the mode they say, cell for
+// cell; without them no frame of theirs is shown as the mode the frames' timing would make it. And the narrow band's
+// 540p60, to a narrow front end: its one mode.
+static void the_modes_the_status_tells() {
+  for (const hdz::Mode *m : {&hdz::k960x720p60, &hdz::k540p90, &hdz::k540p60}) {
+    hdztx::Options o;
+    o.mode = m;
+    o.offset_hz = 1e6;
+    o.snr_db = 30;
+    o.status = hdztx::vtx_byte(*m);
+    const double secs = m == &hdz::k540p90 ? 0.4 : 0.5;
+    const Run r = decode(o, secs);
+    const int sent = int(secs * m->fps());
+    show((std::string(m->name) + ", the VTX's status packets").c_str(), r);
+    CHECK(r.frames >= sent - 8);  // (the lock, and the first status packets)
+    CHECK(r.worst >= 0.999 && r.other_mode == 0 && r.st.mode == m);
+    CHECK(r.link.have_status && r.link.status[0] == hdztx::vtx_byte(*m));
+    if (m->band == hdz::Band::Narrow) continue;
+    o.status = -1;  // no data link: the frames alone
+    const Run alone = decode(o, secs);
+    show((std::string(m->name) + ", no data link").c_str(), alone);
+    CHECK(alone.worst < 0.1 || alone.frames == 0);  // (none of them its picture: they are not laid out as the mode read)
+    CHECK(alone.frames <= 2);
+  }
+}
+
+// The band (band.h) told from the samples before any lock: the transmitter in each band at 30 and 10 dB, both bands'
+// cyclic prefixes scored; noise alone and an analog-like tone tell neither. And the probe a watch runs: the other band
+// once two stretches in a row show it.
+static void the_band_told() {
+  constexpr size_t kPairs = hdz::BandProbe::kPairs;
+  std::vector<int16_t> a(2 * kPairs);
+  const auto at = [&](size_t i) { return std::complex<float>(a[2 * i], a[2 * i + 1]); };
+  for (const hdz::Mode *m : {&hdz::k720p60, &hdz::k540p60})
+    for (double snr : {30.0, 10.0}) {
+      hdztx::Options o;
+      o.mode = m;
+      o.offset_hz = 1e6;
+      o.snr_db = snr;
+      hdztx::Transmitter tx(o);
+      tx.next(a.data(), nullptr, kPairs);
+      const double wide = hdz::prefix_score(kPairs, hdz::Band::Wide, at), narrow = hdz::prefix_score(kPairs, hdz::Band::Narrow, at);
+      if (g_verbose) std::printf("band: %s at %.0f dB, scores wide %.3f narrow %.3f\n", m->name, snr, wide, narrow);
+      CHECK(hdz::band_shown(kPairs, at) == m->band);
+      hdz::BandProbe probe;  // a watch of the other band: moved after the second stretch
+      const hdz::Band other = hdz::other(m->band);
+      CHECK(probe.check(other, a.data()) == other);
+      CHECK(probe.check(other, a.data()) == m->band);
+      CHECK(probe.check(m->band, a.data()) == m->band);  // and a watch of its own band stays
+      // the same as a watch hands it its banks (8192 pairs each, these samples over and over): a stretch, a quarter of
+      // a second let by, the second stretch
+      hdz::BandProbe watch;
+      hdz::Band watched = other;
+      size_t pushed = 0;
+      while (watched == other && pushed < 2 * kPairs + 2 * hdz::BandProbe::kEvery) {
+        watched = watch.push(watched, &a[2 * (pushed % kPairs)], nullptr, 8192);
+        pushed += 8192;
+      }
+      CHECK(watched == m->band && pushed > kPairs + hdz::BandProbe::kEvery &&
+            pushed <= 2 * kPairs + hdz::BandProbe::kEvery + 8192);
+    }
+  std::mt19937 rng(7);
+  std::normal_distribution<double> nd(0, 40);
+  for (auto &v : a) v = int16_t(std::lround(nd(rng)) * 16);
+  CHECK(!hdz::band_shown(kPairs, at));
+  for (size_t i = 0; i < kPairs; i++)  // a tone 2 MHz off, over the noise
+    a[2 * i] = int16_t(a[2 * i] + 3000 * std::cos(2 * M_PI * 2e6 / 40e6 * double(i))),
+    a[2 * i + 1] = int16_t(a[2 * i + 1] + 3000 * std::sin(2 * M_PI * 2e6 / 40e6 * double(i)));
+  CHECK(!hdz::band_shown(kPairs, at));
+}
+
+// ... and the decoder on a VTX that says so (the transmitter's data link: its status packet, whatever its frames
+// are). One that names the mode its frames are in has every frame given; one that names a mode the decoder does not
+// take has none given from the first packet on, and those are counted.
+static void a_vtx_that_says_a_mode_not_decoded() {
+  hdztx::Options o;
+  o.offset_hz = 1e6;
+  o.status = 0xAA;  // 720p60, as its frames are
+  const Run said = decode(o, 0.5);
+  show("status 720p60", said);
+  CHECK(said.link.have_status && said.link.status[0] == 0xAA && said.link.packets >= 50 && said.link.bad == 0);
+  CHECK(said.frames >= 27 && said.worst >= 0.999 && said.st.held == 0);  // 30 sent in 0.5 s
+  o.status = 0xBB;  // 1080p24
+  const Run kept = decode(o, 0.5);
+  show("status 1080p24", kept);
+  CHECK(kept.link.have_status && kept.link.status[0] == 0xBB && kept.link.bad == 0);
+  CHECK(kept.st.locked && kept.st.mode == &hdz::k720p60);  // the front end goes on as before: its frames are whole
+  CHECK(kept.frames <= 2);                                  // (those before the first packet)
+  CHECK(kept.st.held >= 25 && kept.st.frames == uint64_t(kept.frames) + kept.st.held);
+}
+
 int main(int argc, char **argv) {
   g_verbose = argc > 1 && std::strcmp(argv[1], "-v") == 0;
   the_carriers();
   the_frames_room();
   the_picture();
   the_osd_in_the_picture();
+  the_vtx_says_its_mode();
   hdz_channels_worth_trying();
   hdz_tries_from_the_band_picture();
   the_scans_try();
   the_modes_vote();
   a_reading_votes_where_its_frame_ends();
+  the_kinds_of_symbol();
   a_clean_signal();
   a_clean_540p90_signal();
   a_clean_1080p30_signal();
+  strips_add_up();
+  a_vtx_that_says_a_mode_not_decoded();
+  the_modes_the_status_tells();
+  the_band_told();
   a_vtx_that_changes_mode();
   a_burst_of_misread_headers();
   an_off_clock_and_noise();
+  a_weak_signal();
   nothing_there();
   two_antennas_combined_through_fades();
   the_better_antenna();

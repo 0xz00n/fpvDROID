@@ -2,7 +2,7 @@
 
 fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
 Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps and 1080p30 modes) with the
+the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps, narrow-band and 1080p30 modes) with the
 pilot's OSD.
 
 It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
@@ -60,28 +60,19 @@ The app remembers your channel for next time.
 ### Analog DVR
 
 With an NTSC or PAL picture locked, tap **Record** at the top right of the full-screen picture.
-**Stop recording** saves a video-only H.264 MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
+**Stop recording** saves a video-only MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
 In **Menu → Recording**, **Auto-record** starts a clip after one second of stable analog video.
 **Auto-stop** saves the clip when the picture begins fading to colour bars. Both switches default to off
 and work independently. Stopping by hand keeps Auto-record paused until a new feed is acquired.
 With both switches on, a feed that returns after Auto-stop starts a new MP4. Leave Auto-stop off to keep
 the same clip open across signal loss. The clip contains the received picture, including any camera OSD.
-Choose **4:3** or **16:9** in **View → Aspect ratio**. Recording uses that shape and lists the supported resolutions for it.
-**Bitrate** defaults to **Balanced**. The three presets follow the output resolution. **Custom bitrate...** keeps your
-entered Mb/s across resolutions. The menu shows the target for the next clip.
+Clips use hardware HEVC (H.265) when available, with hardware AVC (H.264) as fallback. They retain the
+decoder's 720 × 576 PAL or 720 × 484 NTSC picture. Encoders that require 720 × 480 NTSC use a centered crop.
+The clip takes its playback shape from **View → Aspect ratio** at the start of recording.
 
-| Resolution | Low | Balanced | Best |
-| --- | ---: | ---: | ---: |
-| Default | 4 Mb/s | 6 Mb/s | 9 Mb/s |
-| 720p | 5 Mb/s | 7.5 Mb/s | 11.25 Mb/s |
-| 1080p | 8 Mb/s | 12 Mb/s | 18 Mb/s |
-| 1440p | 16 Mb/s | 24 Mb/s | 36 Mb/s |
-
-**Default** resolution
-uses 640 × 480 (4:3) or 960 × 540 (16:9) for NTSC, and 768 × 576 or 1024 × 576 for PAL. Larger choices
-upscale to 720p, 1080p or 1440p at the selected aspect using the live preview's bicubic filter. The menu
-offers sizes supported by the phone's hardware encoder at the camera's field rate. The recorder can skip
-pictures when busy so live viewing can carry on.
+**Bitrate** controls how much data the encoder can spend on motion, noise and detail. Choose **Low**
+(4 Mb/s), **Balanced** (6 Mb/s, default), **Best** (12 Mb/s), or **Custom bitrate...** for a supported
+target in Mb/s. A busy recorder can skip pictures while the live view continues.
 
 ### Spectrum
 
@@ -90,21 +81,31 @@ pictures when busy so live viewing can carry on.
 - A spectrum analyser that sweeps 5635 to 5955 MHz (5340 to 5640 MHz for Lowband) about every two seconds.
 - The channels of the chosen band sit under the graph. Those with a signal are lit and listed, and tapping an
   analog one tunes it.
-- The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero. Walksnail Avatar
-  uses the DJI V1/V2 channels.
+- The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero (its Raceband or
+  Lowband). Walksnail Avatar uses the DJI V1/V2 channels.
 - The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
 - It marks 5 GHz Wi-Fi networks, the most common thing in the way at 5.8 GHz, and says whether each is in use
   or idle.
 
 ### HDZero
 
-- Set System on the Channel tab to HDZero to watch an HDZero VTX on that channel: Raceband R1–R8, E1, F1, F2 and
-  F4. Scan finds HDZero on those channels by itself, and its chips say "HDZ".
-- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 (its 4:3 crop), or
-  1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and says it on the status line. The VTX's
-  other modes (720p30 and 50, 540p60, 16:9 540p90) are not decoded yet: their picture comes out scrambled. The
-  flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero OSD
-  turns it off). Set View to 16:9 to see the OSD's characters in their own proportions.
+- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then offers HDZero's own two bands, as
+  its goggles do: Raceband (R1–R8, E1, F1, F2 and F4) and Lowband (L1–L8, for a VTX with its low band unlocked).
+  Scan finds HDZero on those channels by itself, and its chips say "HDZ".
+- The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 or its crop, 720 × 536
+  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and
+  says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
+  been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
+  no picture then, and the status line says which mode the VTX is in.
+- The picture is shown at the aspect ratio the VTX says its camera has, as the goggles show it: 4:3, or 16:9 for a
+  widescreen camera (1080p30 always is). The View tab's aspect ratio is for analog cameras.
+- The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero
+  OSD turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw it across their
+  whole 16:9 screen.
+- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
+  decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
+- With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
+  picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
   while the one in use is weak.
 - Gain on automatic follows the signal's level, as the HDZero decoder wants.
@@ -116,7 +117,7 @@ pictures when busy so live viewing can carry on.
 
 ![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/1ad18927-f2cb-4136-98bc-c92292cdff04)
 
-- Aspect ratio: 4:3, or 16:9 for a widescreen camera.
+- Aspect ratio: an analog camera's, 4:3 or 16:9 for a widescreen one. HDZero takes the VTX's.
 - Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
 - Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
   spacing and horizontal and vertical offset line the two pictures up with the lenses.

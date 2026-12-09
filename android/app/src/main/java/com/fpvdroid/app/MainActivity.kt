@@ -84,15 +84,16 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
     private val keepingUp = KeepingUp(engine::log)
-    /** Which refresh rate the display is asked for ([matchDisplayTo]). [word]: its name in the "refresh" debug extra. */
+    /** Which refresh rate the display is asked for ([matchDisplay]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
         FIELD("field"),   // the camera's field rate, so that frames do not beat against the refresh
         MAX("max"),       // the fastest the display has
         NONE("none"),     // none of its own: whatever the display runs at
     }
-    private var asked: Pair<RefreshAsk, String>? = null   // what the display was last asked for, and for which picture
-    private var displayStd = ""            // the camera's standard the display was last asked to fit ("" none yet)
-    /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplayTo] would ask for. */
+    private var asked: Pair<RefreshAsk, Float>? = null   // what the display was last asked for, and FIELD's rate (Hz)
+    private var displayFor: RadioStatus.Video? = null   // the last picture watched, which the display fits (null: none)
+    private var viewGiven: ViewOpts? = null              // the view the engine was last given
+    /** Debug ("refresh" extra: "field", "max" or "none"): in place of what [matchDisplay] would ask for. */
     private var refreshOverride: RefreshAsk? = null
     private var toldRefresh = 0f           // the display's refresh rate as last told to the engine ([tellRefresh])
     private var flyingHz = 0f              // ... and as it was with the menu closed, the picture alone (0: not seen yet)
@@ -139,7 +140,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             }
             ui.post { if (!isDestroyed) menu.setDvrFormats(formats) }
         }, "DVR formats").start()
-        matchDisplayTo(displayStd)   // Max screen Hz holds the display's fastest mode with or without a picture
+        matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, this)
         handleIntent(intent)
         link.start()
@@ -198,7 +199,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             refreshOverride = RefreshAsk.entries.firstOrNull { ask -> ask.word == it }
             engine.log("debug: display refresh ${refreshOverride?.word ?: "as the settings say"}")
             asked = null
-            if (::video.isInitialized) matchDisplayTo(displayStd)
+            if (::video.isInitialized) matchDisplay()
         }
         if (i.hasExtra("record")) {
             val secs = i.getFloatExtra("record", 3f).toDouble()
@@ -282,7 +283,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.setPicture(settings.comb, settings.smoothLines, !settings.vsync)
         engine.setOsd(settings.osd)
         // Max screen Hz asks the display for another refresh rate
-        if (::video.isInitialized) matchDisplayTo(displayStd)
+        if (::video.isInitialized) matchDisplay()
     }
 
     /**
@@ -297,7 +298,18 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         return engine.setOffsetTuning(settings.offsetTune) || rate || gain
     }
 
-    private fun applyView() = engine.setView(settings.view)
+    /**
+     * The engine has the view the settings make ([Settings.view]): given when it is another than the last. So this is
+     * also asked at every status ([refresh]), for what changes the view from outside the View tab: an HDZero VTX said
+     * its shape, or the channel's system changed.
+     */
+    private fun applyView() {
+        val view = settings.view
+        if (view == viewGiven) return
+        engine.setView(view)
+        if (view.aspect != viewGiven?.aspect && ::menu.isInitialized) menu.requestLayout()   // the preview takes its shape
+        viewGiven = view
+    }
 
     /** The picture fills the screen ([MenuView.pictureFull]), or sits in the menu's preview over the black backdrop. */
     private fun showPicture() {
@@ -465,7 +477,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         attemptedStandard = recordStd
         clipGeneration = pictureGeneration
         try {
-            finishClip = engine.startDvr(this, recordStd == "PAL", settings.wide, settings.dvrResolution, settings.recordingBitrate) { result ->
+            finishClip = engine.startDvr(this, recordStd == "PAL", settings.wide, settings.recordingBitrate) { result ->
                 finishClip = null
                 savingClip = false
                 engine.log(result)
@@ -611,6 +623,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = if (running) radioState() else linkState()
         updateRecording(base.recordStd)
         val st = base.copy(recordStd = recordStd, recording = finishClip != null, saving = savingClip)
+        applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
     }
@@ -679,13 +692,17 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             st.test?.let { if (it.done) { testResults.add(it.json); nextTest() } }
         }
         if (mode == Mode.WATCH && locked) {
-            matchDisplayTo(v?.std ?: "")
+            displayFor = v
+            matchDisplay()
             noVideoFound = false   // there is a picture after all: what the scan missed no longer matters
+            // an HDZero VTX says what shape its picture is: kept for its next watch too, and the view follows (refresh)
+            v?.wide?.let { if (it != settings.hdzWide) settings.hdzWide = it }
         }
 
         val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
+        val undecoded = st.undecodedMode?.let { undecodedModeAdvice(it) }
         val name = channelAt(watchHz / 1e6)?.name
         val where = (if (st.hdzero) "HDZero " else "") + (if (name != null) "$name · " else "") +
             "${(watchHz / 1e6).roundToInt()} MHz"   // finite: RadioStatus
@@ -720,6 +737,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                     it.banks, it.expected, it.seqGaps, it.restarts)
             } ?: "Starting…")
             Mode.WATCH -> when {
+                // the VTX says it is in a mode the decoder does not take: no picture will come, whatever else is so
+                undecoded != null -> base.copy(tone = Tone.WARN, headline = where, detail = undecoded,
+                    stats = "$undecoded\n$stats")
                 // again on the Signal tab (a small screen may cut the status line short), where the sample rate is
                 overloaded && st.hdzero -> base.copy(tone = Tone.WARN, headline = where, detail = HDZERO_OVERLOAD_ADVICE,
                     stats = "$HDZERO_OVERLOAD_ADVICE\n$stats")
@@ -753,25 +773,21 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /**
-     * Ask for a display mode that suits the picture. Max screen Hz: the fastest the display has, at its resolution,
-     * which shows each picture, or each strip of it, sooner. That one is held ([holdMode]) from the start, with or
-     * without a picture. Without Max screen Hz: the camera's field rate once there is a picture, so that frames do
-     * not beat against the refresh. That only works on a display with such a mode: a panel with only 60 and 120 Hz
-     * asked for 59.94 goes to 60, which neither matches nor is fast.
+     * Ask for a display mode that suits the picture ([displayFor]). Max screen Hz: the fastest the display has, at its
+     * resolution, which shows each picture, or each strip of it, sooner. That one is held ([holdMode]) from the
+     * start, with or without a picture. Without Max screen Hz: the camera's field rate once there is a picture, so
+     * that frames do not beat against the refresh. That only works on a display with such a mode: a panel with only
+     * 60 and 120 Hz asked for 59.94 goes to 60, which neither matches nor is fast.
      */
-    private fun matchDisplayTo(std: String) {
-        displayStd = std
+    private fun matchDisplay() {
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
-        // (HDZero's, from the VTX's mode: native/dsp/hdz/mode.h)
-        val field = when (std) {
-            "PAL" -> 50f; "NTSC" -> 59.94f
-            "HDZero 720p60" -> 60f; "HDZero 540p90 crop" -> 90f; "HDZero 1080p30" -> 30f
-            else -> 0f
-        }
+        // the picture's rate as the radio says it, to the hundredth as a display's modes go: an NTSC camera's 59.94
+        // fields a second, an HDZero 720p60 VTX's 59.9991 frames a second as 60
+        val field = ((displayFor?.rate ?: 0.0) * 100).roundToInt() / 100f
         if (ask == RefreshAsk.FIELD && field == 0f) return   // no picture yet whose rate to match
-        val key = ask to if (ask == RefreshAsk.FIELD) std else ""
+        val key = ask to if (ask == RefreshAsk.FIELD) field else 0f
         if (key == asked) return
         val surface = video.holder.surface ?: return
         if (!surface.isValid) return
@@ -783,7 +799,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         }
         try {
             surface.setFrameRate(hz, how)
-            engine.log("display: asked for ${if (ask == RefreshAsk.NONE) "no rate" else "$hz Hz"} (${std.ifEmpty { "no" }} picture)")
+            val picture = displayFor?.std.orEmpty().ifEmpty { "no" }
+            engine.log("display: asked for ${if (ask == RefreshAsk.NONE) "no rate" else "$hz Hz"} ($picture picture)")
         } catch (e: Exception) {
             engine.log("setFrameRate: $e")
         }
@@ -831,7 +848,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     /**
-     * The display's refresh rate as it is now (what [matchDisplayTo] asked for is not always what the display does).
+     * The display's refresh rate as it is now (what [matchDisplay] asked for is not always what the display does).
      * To the engine when it changed: the picture-delay readout needs it where the display's own timing is out of
      * date (front-buffer drawing). And to the menu, under Max screen Hz, with the rate the screen had while the menu
      * was closed: an open menu can hold it at a faster one.
@@ -876,7 +893,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 asked = null
                 surfaceOwner = surfaceToken
                 engine.setSurface(h.surface)
-                matchDisplayTo(displayStd)   // a new Surface has no rate of its own yet
+                matchDisplay()   // a new Surface has no rate of its own yet
             }
             override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, ht: Int) = engine.redraw()
             override fun surfaceDestroyed(h: SurfaceHolder) {
@@ -974,6 +991,9 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
+        /** The VTX is in an HDZero [mode] ("1080p24") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
+        fun undecodedModeAdvice(mode: String) =
+            "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 1080p30 or one of its 540p modes."
 
         /** The activity whose SurfaceView the native screen is drawing on, by its token (main thread only). */
         private var surfaceOwner: Any? = null

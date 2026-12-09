@@ -123,7 +123,7 @@ if(NOT ANDROID)
   # after
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)
   target_include_directories(kp_scan_tests PRIVATE radio)
-  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp)
+  target_link_libraries(kp_scan_tests PRIVATE fpvdroid_dsp hdz_dsp)  # (hdz_dsp: Pilot::band, band.h)
   target_compile_options(kp_scan_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME scan COMMAND kp_scan_tests)
   # the decoder's sync tracking, on a signal the test makes itself
@@ -181,6 +181,12 @@ if(NOT ANDROID)
   target_include_directories(kp_screen_tests PRIVATE render dsp)
   target_compile_options(kp_screen_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME screen COMMAND kp_screen_tests)
+  if(KP_GLES_FOUND)
+    add_executable(kp_dvr_textures_tests tests/dvr_textures_tests.cpp)
+    target_link_libraries(kp_dvr_textures_tests PRIVATE fpvdroid_render)
+    add_test(NAME dvr_textures COMMAND kp_dvr_textures_tests)
+    set_tests_properties(dvr_textures PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless" SKIP_RETURN_CODE 77)
+  endif()
 endif()
 
 # ---- Android JNI ----

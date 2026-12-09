@@ -26,6 +26,36 @@ data class Spot(val mhz: Double, val marker: Marker?, val channel: Channel?, val
 enum class ChannelSystem(val label: String) { ANALOG("Analog"), DJI("DJI"), HDZERO("HDZero") }
 
 /**
+ * HDZero's two bands, the only channels its VTX offers, as its goggles pick between them ("HDZero Band") and name
+ * them: Raceband, which is R1-R8 and four more (E1, F1, F2, F4), and the Lowband, L1-L8 (the analog Lowband's
+ * channels), which its VTX sends on once unlocked. [channels]: in the goggles' order. Which one is shown is the one
+ * [Settings.band] is in ([of]), as the span swept is for analog; [home]: the analog band picking it moves to. The
+ * radio has the same channels (kHdzChannels, native/dsp/spectrum.h).
+ */
+enum class HdzBand(val title: String, val home: Char, val channels: List<Channel>) {
+    RACEBAND("Raceband", 'R', Channels.of('R') + Channels.of('E')[0] + Channels.of('F')[0] + Channels.of('F')[1] + Channels.of('F')[3]),
+    LOWBAND("Lowband", 'L', Channels.of('L'));
+
+    /** The band to be on once this one is picked on [band]: [band] itself if it is in this one already, else [home]. */
+    fun pickedOn(band: Char) = if (of(band) == this) band else home
+
+    /** Its channels as the Spectrum tab marks them, in frequency order, over the span its home band is swept in. */
+    val plan: Plan by lazy {
+        Plan("HDZero $title", channels.sortedBy { it.mhz }.map { Marker(it.name, it.mhz.toDouble()) }, analog = false,
+            span = Plans.span(home))
+    }
+
+    companion object {
+        /** The one [band] is in: the Lowband on the low band, else Raceband. */
+        fun of(band: Char) = if (band == 'L') LOWBAND else RACEBAND
+
+        /** HDZero's own channel at [mhz], either band's, within [within] MHz (R7 at 5880 MHz, not F8), or null. */
+        fun channelAt(mhz: Double, within: Double): Channel? =
+            entries.flatMap { it.channels }.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < within }
+    }
+}
+
+/**
  * A set of channels the Spectrum tab can mark over [span] (MHz): an analog band, or a digital system's channel
  * plan. Only an analog one can be watched.
  */
@@ -67,9 +97,11 @@ object Plans {
     val LOW_SPAN = 5340 to 5640
     val MAIN_SPAN = 5635 to 5955
 
+    /** The span [band]'s channels are swept in. */
+    fun span(band: Char) = if (band == 'L') LOW_SPAN else MAIN_SPAN
+
     fun analog(band: Char) = Plan(Channels.bands.first { it.first == band }.second,
-        Channels.of(band).map { Marker(it.name, it.mhz.toDouble(), channel = it) }, analog = true,
-        span = if (band == 'L') LOW_SPAN else MAIN_SPAN)
+        Channels.of(band).map { Marker(it.name, it.mhz.toDouble(), channel = it) }, analog = true, span = span(band))
 
     private fun digital(title: String, markers: List<Marker>) = Plan(title, markers, analog = false, span = MAIN_SPAN)
 
@@ -93,14 +125,10 @@ object Plans {
     val djiModels = djiByModel.keys.toList()
     val dji = djiByModel.values.toList()
 
-    /** HDZero: Raceband and four more. (Its unlockable L1-L8 are the analog lowband's channels: the L band shows them.) */
-    val hdzero = digital("HDZero", (Channels.of('R') + Channels.of('E')[0] + Channels.of('F')[0] + Channels.of('F')[1] +
-        Channels.of('F')[3]).sortedBy { it.mhz }.map { Marker(it.name, it.mhz.toDouble()) })
-
     /** The plan the Spectrum tab shows. */
     fun of(s: Settings): Plan = when (s.spectrumSystem) {
         ChannelSystem.ANALOG -> analog(s.band)
         ChannelSystem.DJI -> dji[s.djiModel.coerceIn(dji.indices)]
-        ChannelSystem.HDZERO -> hdzero
+        ChannelSystem.HDZERO -> HdzBand.of(s.band).plan
     }
 }

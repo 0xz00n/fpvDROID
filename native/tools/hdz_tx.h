@@ -4,31 +4,41 @@
 // It is built from what kepyur's decoder (dsp/hdz) takes, not from the VTX's firmware: a signal this decoder locks to
 // and decodes, to test the radio and the app around it without an HDZero VTX. What it shares with the real thing is
 // what the decoder reads (dsp/hdz/README.md "How the front end works", dsp/hdz/tables.h):
-// - OFDM at 27 MS/s: 1024 carriers 26.4 kHz apart, a cyclic prefix of 32, carriers -444..444 in use, the centre ones
-//   (-8..3) empty.
+// - OFDM at 27 MS/s (the narrow band's 540p60: 17): 1024 carriers 26.4 kHz apart (16.6), a cyclic prefix of 32,
+//   carriers -444..444 in use, the centre ones (-8..3) empty.
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
 //   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
-//   to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54); then the picture: its cells on each symbol's data
+//   to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54), and for the modes not measured as many as their
+//   cells leave room for, in front as 540p90 crop's (header_end: 960x720p60 to 57, 540p90 to 39, 540p60 to 37: the
+//   decoder is told their picture may begin at 19, and must pass over the rest); then the picture: its cells on each
+//   symbol's data
 //   carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. Some
 //   symbols in the picture are of the header's kind and carry no cells, as the real VTX's were seen to (mode.h): in
 //   540p90 crop one in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long frame's last,
-//   in 1080p30 21 (one in 39 from symbol 40 here; the real VTX's are uneven). So a frame's picture symbols come
+//   in 1080p30 21 (one in 39 from symbol 40 here; the real VTX's are uneven); 540p90 and 540p60 here as 540p90 crop,
+//   960x720p60 as 720p60 (its odd symbol at 200). So a frame's picture symbols come
 //   short of its picture, and the rest of its cells go in the next frame's symbols before its header, as the VTX
 //   sends them: symbol 2 (720p60 and 1080p30: their symbols 0 and 1 are of the header's kind), 540p90 crop symbols 0
-//   to 2 (mode.h TAIL_END); their carriers past those cells random 16QAM. (carries_cells, below.)
+//   to 2 (mode.h TAIL_END; 540p90 and 540p60 as it); their carriers past those cells random 16QAM. (carries_cells.)
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
-// Not sent: the data link (the VTX's status and the OSD, on carriers -9..-11: random points here, which the decoder
-// finds no packets in), the 540p narrow mode, and the VTX's other picture modes (720p30 and the like).
+// - The data link (carriers -9..-11), when Options::status asks for it: the VTX's status packet over and over, whose
+//   first byte names its mode and whose byte 15 its camera's shape (StatusLink, below). Without it those carriers
+//   hold random points, which the decoder finds no packets in.
+// Not sent: the OSD's packets on the data link, and the VTX's modes the decoder does not take (720p50 and the like).
+// The modes the decoder tells by the status byte alone (dsp/hdz/mode.h: those ModeReader::tells is false for) need
+// Options::status (vtx_byte).
 #pragma once
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -39,7 +49,17 @@
 namespace kp::hdztx {
 
 using cf = std::complex<float>;
-constexpr double kFs = 40e6, kFsOfdm = 27e6;
+constexpr double kFs = 40e6;
+
+// The status byte a VTX sends in the mode (hd-zero/hdzero-vtx msp_displayport.c video_format_lut).
+inline int vtx_byte(const hdz::Mode &m) {
+  if (&m == &hdz::k720p60) return 0x99;
+  if (&m == &hdz::k540p90crop) return 0x44;
+  if (&m == &hdz::k1080p30) return 0x77;
+  if (&m == &hdz::k960x720p60) return 0x55;
+  if (&m == &hdz::k540p90) return 0xEE;
+  return 0x33;  // 540p60
+}
 
 // ---- the picture ----
 
@@ -95,18 +115,18 @@ namespace detail {
 inline void put(uint8_t *bits, int at, int width, uint32_t v) {
   for (int i = 0; i < width; i++) bits[at + i] = (v >> (width - 1 - i)) & 1;
 }
-// A luma block's 88 stream bits: code 40 (LUMA_TAB {8, 0}: an 8-bit mean, ripples 0 bits wide), nothing in the
-// groups, the mean's sign and size. Its value in the picture: 128 +- size x 2/3 (DC_STEP x 8 x 128 / 24576 x 1/8).
-// (1080p30's blocks of 76 and 32 bits are these bits' first 76 and 32: the rest are 0.)
-inline void luma_bits(float y, uint8_t bits[88]) {
-  std::fill(bits, bits + 88, 0);
+// A luma block's stream bits (92 of them, the most a mode's block has): code 40 (LUMA_TAB {8, 0}: an 8-bit mean,
+// ripples 0 bits wide), nothing in the groups, the mean's sign and size. Its value in the picture: 128 +- size x 2/3
+// (DC_STEP x 8 x 128 / 24576 x 1/8). (A mode's blocks take as many of them as its cells hold: the rest are 0.)
+inline void luma_bits(float y, uint8_t bits[92]) {
+  std::fill(bits, bits + 92, 0);
   put(bits, 0, 6, 40);
   bits[21] = y < 128;
   put(bits, 25, 8, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(y - 128) * 1.5), 0, 255)));
 }
-// A chroma block's 36: code 22 (LUMA_TAB {6, 0}), the mean's sign and size, each step 256 x 127 / 1920 / 8.
-inline void chroma_bits(float c, uint8_t bits[36]) {
-  std::fill(bits, bits + 36, 0);
+// A chroma block's 40: code 22 (LUMA_TAB {6, 0}), the mean's sign and size, each step 256 x 127 / 1920 / 8.
+inline void chroma_bits(float c, uint8_t bits[40]) {
+  std::fill(bits, bits + 40, 0);
   put(bits, 0, 5, 22);
   bits[10] = c < 0;
   put(bits, 14, 6, static_cast<uint32_t>(std::clamp<long>(std::lround(std::fabs(c) / (256.0 * 127 / 1920 / 8)), 0, 63)));
@@ -114,11 +134,11 @@ inline void chroma_bits(float c, uint8_t bits[36]) {
 }  // namespace detail
 
 // The picture as its frame's stream of cells (m.stream(), 4 bits each), as the decoder's block parse reads them:
-// units of m.unit() cells, two luma blocks of m.luma then the colour's two halves of m.chroma (720p60: 62, 22, 9),
-// each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
+// units of m.unit.cells() cells, two luma blocks of m.unit.luma then the colour's two halves of m.unit.chroma (720p60:
+// 62, 22, 9), each block's cells its sign bits then its inner/outer bits, two a cell (blocks.h unit_bits).
 inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &cells) {
   cells.assign(m.stream(), 0);
-  uint8_t lb[88], cb[36];
+  uint8_t lb[92], cb[40];
   // block of n cells from its bits: cell c = sign bits 2c, 2c + 1 and inner/outer bits 2n + 2c, 2n + 2c + 1
   const auto put_block = [](const uint8_t *bits, int n, uint8_t *to) {
     for (int c = 0; c < n; c++)
@@ -126,14 +146,14 @@ inline void encode(const Picture &p, const hdz::Mode &m, std::vector<uint8_t> &c
   };
   for (int r = 0; r < m.rows; r++)
     for (int u = 0; u < m.units; u++) {
-      uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit()];
+      uint8_t *unit = &cells[(size_t(r) * m.units + u) * m.unit.cells()];
       for (int j = 0; j < 2; j++) {
         detail::luma_bits(p.y[r][2 * u + j], lb);
-        put_block(lb, m.luma, unit + m.luma * j);
+        put_block(lb, m.unit.luma, unit + m.unit.luma * j);
       }
       for (int h = 0; h < 2; h++) {
         detail::chroma_bits(h ? p.cr[r][u] : p.cb[r][u], cb);
-        put_block(cb, m.chroma, unit + 2 * m.luma + m.chroma * h);
+        put_block(cb, m.unit.chroma, unit + 2 * m.unit.luma + m.unit.chroma * h);
       }
     }
 }
@@ -193,25 +213,79 @@ inline int pilot_phase(uint64_t sym) { return int((4 - sym % 4) % 4); }
 // Symbols in frame number `frame`: every long_every-th is one longer.
 inline int frame_length(const hdz::Mode &m, int frame) { return m.frame + (frame % m.long_every == m.long_every - 1); }
 
-// A frame's first symbol of its own picture: the header and the symbols of its kind after it end here.
-inline int header_end(const hdz::Mode &m) { return &m == &hdz::k720p60 ? 19 : m.picture_from; }
+// A frame's first symbol of its own picture: the header and the symbols of its kind after it end here. (The modes
+// not measured: as many as leave their last cells to the next frame's first symbols, as the measured modes' are.)
+inline int header_end(const hdz::Mode &m) {
+  if (&m == &hdz::k720p60) return 19;
+  if (&m == &hdz::k960x720p60) return 58;
+  if (&m == &hdz::k540p90) return 40;
+  if (&m == &hdz::k540p60) return 38;
+  return m.picture_from;
+}
 
 // Whether a frame's symbol fsym carries cells of the picture stream; the others are of the header's kind. sym: the
 // symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
 inline bool carries_cells(const hdz::Mode &m, int fsym, uint64_t sym) {
-  const bool crop90 = &m == &hdz::k540p90crop;
-  if (fsym <= hdz::TAIL_END) return crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
-  if (fsym < header_end(m) || fsym >= m.frame) return false;          // the header; a long frame's last symbol
+  const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p90 || &m == &hdz::k540p60;
+  if (fsym <= hdz::TAIL_END) return as_crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
+  if (fsym < header_end(m) || fsym >= m.frame) return false;             // the header; a long frame's last symbol
   // the picture, less its odd symbols
-  if (crop90) return sym % 62 != 0;
+  if (as_crop90) return sym % 62 != 0;
   if (&m == &hdz::k1080p30) return fsym < 40 || (fsym - 40) % 39 != 0;
-  return fsym != 23;
+  return fsym != (&m == &hdz::k960x720p60 ? 200 : 23);
 }
+
+// ---- the data link ----
+
+// The VTX's status packet sent over and over, as the data link's cells: what dsp/hdz/datalink.cpp reads, backwards.
+// The packet (56 80, type ff, length 15, the 15 bytes, two checksums) and filler go 15 bytes to a block of 128 bits:
+// the block's first byte marks it as in use and holds the sync word of its place in the cycle of 8 (the idle block's,
+// tables.h DL_IDLE, with its two top bits set), and the 15 bytes' bits follow, permuted (DL_PERM) and XORed with the
+// idle block's. Every bit goes through the convolutional code (K = 7, two outputs a bit), and its two outputs are the
+// signs of a cell's two axes.
+class StatusLink {
+public:
+  // status: the packet's first byte, the VTX's mode as the goggles read it (dsp/hdz/mode.h kStatusModes); ratio: its
+  // byte 15, the camera's shape (0xAA 4:3, 0x55 16:9); its other bytes are zero (no flight controller's name)
+  StatusLink(uint8_t status, uint8_t ratio) {
+    uint8_t packet[2 * 15] = {0x56, 0x80, 0xFF, 15, status};  // two blocks' bytes: zeros after it, which a reader skips
+    packet[15] = ratio;
+    uint8_t &sum = packet[19], &crc = packet[20];
+    for (int i = 0; i < 19; i++) {
+      sum ^= packet[i], crc ^= packet[i];
+      for (int k = 0; k < 8; k++) crc = uint8_t(crc & 0x80 ? crc << 1 ^ 0xD5 : crc << 1);  // (the firmware's crc8)
+    }
+    for (int place = 0; place < 8; place++) {  // the packet's first half in the even places, its second in the odd
+      const uint8_t *bytes = &packet[15 * (place % 2)], *idle = hdz::DL_IDLE[place];
+      uint8_t *b = &_bits[128 * place], payload[120];
+      for (int i = 0; i < 120; i++) payload[hdz::DL_PERM[i]] = bytes[i / 8] >> (7 - i % 8) & 1;
+      for (int i = 0; i < 8; i++) b[i] = (idle[0] | 0xC0) >> (7 - i) & 1;
+      for (int i = 0; i < 120; i++) b[8 + i] = payload[i] ^ (idle[1 + i / 8] >> (7 - i % 8) & 1);
+    }
+  }
+  // The next cell (three a symbol: carriers -9, -10, -11), of the 16QAM points' mean power.
+  cf next() {
+    _coder = (_coder << 1 | _bits[_at]) & 0x7f;  // bit i: the input i cells ago
+    _at = (_at + 1) % sizeof _bits;
+    const auto out = [&](unsigned taps) { return std::popcount(_coder & taps) & 1 ? 0.707f : -0.707f; };
+    return {out(0b1001111), out(0b1101101)};
+  }
+
+private:
+  uint8_t _bits[8 * 128];  // the cycle's 8 blocks
+  size_t _at = 0;
+  unsigned _coder = 0;
+};
 
 // ---- the transmitter ----
 
 struct Options {
   const hdz::Mode *mode = &hdz::k720p60;  // its video mode (dsp/hdz/mode.h)
+  // The mode it says it is in: the first byte of the status packet on its data link (dsp/hdz/mode.h kStatusModes),
+  // which need not be `mode`'s: the decoder keeps back the frames of a VTX that says a mode it does not take. -1: no
+  // data link.
+  int status = -1;
+  int ratio = 0xAA;  // the camera's shape its status packet gives (Osd::status[11]: 0xAA 4:3, 0x55 16:9)
   double offset_hz = 0;  // its centre (the channel), from the samples' centre
   double level = 150;    // the signal's rms in 12-bit ADC units (the radio's gain aims at 150: rules of HdzGain)
   double snr_db = 30;    // its power density over the noise's: what the decoder reads as an antenna's signal over noise
@@ -230,12 +304,14 @@ struct Options {
 class Transmitter {
 public:
   static constexpr int N = hdz::N, CP = hdz::CP, T = hdz::T;
-  static constexpr int kPhases = 512, kTaps = 32;  // the 27 -> 40 MS/s interpolator: phases, taps per phase
+  static constexpr int kPhases = 512, kTaps = 32;  // the 27 (17) -> 40 MS/s interpolator: phases, taps per phase
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
-    // windowed sinc, cut off at 13.5 MHz (27 MS/s's Nyquist): flat to the outermost carrier (11.7 MHz), 60 dB down
-    // from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65)
+    if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
+    // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
+    // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
+    // proportion
     const auto bessel0 = [](double x) {
       double s = 1, t = 1;
       for (int k = 1; k < 30; k++) t *= (x / (2 * k)) * (x / (2 * k)), s += t;
@@ -253,9 +329,9 @@ public:
       }
       for (int t = 0; t < kTaps; t++) _h[size_t(ph) * kTaps + t] /= float(sum);
     }
-    const double band = 889 * kFsOfdm / N;  // Hz the carriers take
+    const double fs_ofdm = hdz::msps(_o.mode->band) * 1e6, band = 889 * fs_ofdm / N;  // Hz the carriers take
     _sigma = _o.level * std::sqrt(kFs / band / std::pow(10, _o.snr_db / 10) / 2);  // per component
-    _step = kFsOfdm / kFs * (1 - _o.clock_ppm * 1e-6);
+    _step = fs_ofdm / kFs * (1 - _o.clock_ppm * 1e-6);
   }
 
   // The next `pairs` samples of antenna A, and of B when b is not null: int16 I, Q, the 12-bit value x 16, as a
@@ -305,7 +381,7 @@ public:
 private:
   // One 40 MS/s sample of the signal at the transmitter's centre, before the channel.
   cf clean_sample() {
-    const double p = double(_k_clean++) * _step;  // its place in the 27 MS/s stream
+    const double p = double(_k_clean++) * _step;  // its place in the 27 (17) MS/s stream
     int64_t base = int64_t(std::floor(p));
     int ph = int(std::lround((p - double(base)) * kPhases));
     const int64_t first = base - (kTaps / 2 - 1);
@@ -354,6 +430,8 @@ private:
         const unsigned c = _ncell < _cells.size() ? _cells[_ncell++] : bits16(_rng);  // past the stream's end: any
         v[j] = qam(c ^ L.gx[ph][j]);
       }
+    if (_link)
+      for (int k = -9; k >= -11; k--) v[k + 513] = _link->next();
     // the symbol in time: carrier K at FFT index K (an inverse FFT by the forward one, conjugated)
     cf x[N];
     int used = 0;
@@ -371,6 +449,7 @@ private:
 
   Options _o;
   std::mt19937_64 _rng;
+  std::optional<StatusLink> _link;  // the data link, if it sends one
   std::vector<float> _h;  // interpolator taps, (kPhases + 1) x kTaps
   double _sigma = 0, _step = 0;
   // the 27 MS/s stream from sample _in0 on: silence before its first sample, as far back as the interpolator's taps

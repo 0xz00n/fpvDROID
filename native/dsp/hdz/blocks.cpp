@@ -48,9 +48,11 @@ inline uint64_t gather8(const uint8_t *cells) {
 
 // The stream bits of a block of N cells (luma 22, chroma 9; 1080p30: 19 and 8), as unit_bits orders them: the sign
 // bits cell by cell, then the inner/outer bits the same way. Eight cells at a time; the last eight overlap the ones
-// before.
-template <int N>
+// before. NB: how many the parse reads, zeros past the cells' 4 N (mode.h Unit: 960x720p60's blocks of 20 and 8
+// cells are read as 88 and 36 bits, as 720p60's of 22 and 9: kepyur's bd401c4).
+template <int N, int NB = 4 * N>
 inline Bits block_bits(const uint8_t *cells) {
+  static_assert(NB >= 4 * N && NB < 128, "positions stay under 128");
   static_assert(N >= 8 && N <= 32, "a block's sign bits fit one word");
   uint64_t s = 0, m = 0;
   for (int c = 0; c + 8 <= N; c += 8) {
@@ -63,7 +65,7 @@ inline Bits block_bits(const uint8_t *cells) {
     const uint64_t g = gather8(cells + N - 8);
     s = s << r | (g & mask), m = m << r | (g >> 16 & mask);
   }
-  return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N), 4 * N};
+  return {(static_cast<unsigned __int128>(s) << 2 * N | m) << (128 - 4 * N), NB};
 }
 
 // thumb._groups for one block: cnt sign bits then cnt magnitudes of width v, value sign * magnitude * step, a
@@ -166,9 +168,9 @@ namespace {
 // smooth. Edges and branches stay either way (they are in the lower coefficients).
 constexpr int32_t HIGH_STEP = 2867;
 
-// The coefficients a block of NB bits can carry (x.n == NB: 88 luma and 36 chroma, 1080p30's 76 and 32), zigzag
-// order: 32 (luma) and 16 (chroma), 0 where not sent or not read. A value that would run past the block's end is 0,
-// as group has it.
+// The coefficients a block of NB bits can carry (x.n == NB: 88 luma and 36 chroma, 1080p30's 76 and 32, 540p90's 92
+// and 40), zigzag order: 32 (luma) and 16 (chroma), 0 where not sent or not read. A value that would run past the
+// block's end is 0, as group has it.
 template <int NB>
 void luma(const Bits &x, int32_t out[32]) {
   std::memset(out, 0, 32 * sizeof(int32_t));
@@ -231,24 +233,20 @@ void decode_frame(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_
 
 namespace {
 
-// Whether the mode's units are of this kind: luma blocks of LC cells, chroma halves of CC (mode.luma, mode.chroma).
-template <int LC, int CC>
-constexpr bool has_units(const Mode &m) { return m.luma == LC && m.chroma == CC; }
-
-// The widest picture of the modes with such units.
-template <int LC, int CC>
+// The widest picture of the modes with units of kind K.
+template <Unit K>
 constexpr int widest() {
   int w = 0;
   for (const Mode *m : kModes)
-    if (has_units<LC, CC>(*m)) w = std::max(w, m->w);
+    if (m->unit == K) w = std::max(w, m->w);
   return w;
 }
 
-// decode_rows for one kind of unit. The blocks' lengths are constants, and so is how far apart a row's lines are
-// kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
-template <int LC, int CC>
+// decode_rows for one kind of unit (mode.h Unit). The blocks' lengths are constants, and so is how far apart a row's
+// lines are kept (W): with the lines a mode's width apart, a variable, 720p60 took a tenth longer.
+template <Unit K>
 void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof) {
-  constexpr int U = 2 * (LC + CC), W = widest<LC, CC>();
+  constexpr int LC = K.luma, CC = K.chroma, LB = K.luma_bits, CB = K.chroma_bits, U = K.cells(), W = widest<K>();
   n_cells = std::min(n_cells, mode.stream());
   const int units = mode.units, w = mode.w;
   uint8_t pad[U];
@@ -268,9 +266,9 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
       }
       // a unit: two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr 53-61)
       for (int j = 0; j < 2; j++) {
-        luma<4 * LC>(block_bits<LC>(unit + LC * j), coef);
+        luma<LB>(block_bits<LC, LB>(unit + LC * j), coef);
         idct<8, 32, 7, 6>(coef, 128.0f / 24576, &Y[0][u * 16 + 8 * j], W);
-        chroma<4 * CC>(block_bits<CC>(unit + 2 * LC + CC * j), coef);
+        chroma<CB>(block_bits<CC, CB>(unit + 2 * LC + CC * j), coef);
         idct<16, 16, 5, 4>(coef, 127.0f / 1920, j ? &Cr[0][u * 16] : &Cb[0][u * 16], W);
       }
     }
@@ -290,17 +288,20 @@ void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rg
   }
 }
 
-// The two kinds of unit there are: 62 cells (720p60, 540p90 crop) and 54 (1080p30)
 static_assert(std::all_of(std::begin(kModes), std::end(kModes),
-                          [](const Mode *m) { return has_units<22, 9>(*m) || has_units<19, 8>(*m); }),
+                          [](const Mode *m) {
+                            return m->unit == kUnit62 || m->unit == kUnit54 || m->unit == kUnit56 || m->unit == kUnit66;
+                          }),
               "decode_rows has every mode's kind of unit");
 
 }  // namespace
 
 void decode_rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1,
                  Profile *prof) {
-  if (has_units<22, 9>(mode)) rows_of<22, 9>(mode, cells, n_cells, rgbx, row0, row1, prof);
-  else rows_of<19, 8>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  if (mode.unit == kUnit62) rows_of<kUnit62>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else if (mode.unit == kUnit54) rows_of<kUnit54>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else if (mode.unit == kUnit56) rows_of<kUnit56>(mode, cells, n_cells, rgbx, row0, row1, prof);
+  else rows_of<kUnit66>(mode, cells, n_cells, rgbx, row0, row1, prof);
 }
 
 }  // namespace hdz

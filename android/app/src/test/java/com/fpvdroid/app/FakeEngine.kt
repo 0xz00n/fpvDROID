@@ -27,17 +27,14 @@ class FakeEngine : Engine {
     var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
-    var clipResolution = DvrResolution.DEFAULT
     var clipWide = false
     var clipBitrate = 0
-    override fun dvrFormats() = DvrResolution.entries.flatMap { size ->
-        listOf(size.output(true, false), size.output(false, false), size.output(true, true), size.output(false, true))
-    }.associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000)) }
-    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, resolution: DvrResolution, bitrate: DvrBitrate,
+    override fun dvrFormats() = (DvrFormat.sizes(false) + DvrFormat.sizes(true))
+        .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
+    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
                           done: (String) -> Unit): () -> Unit {
-        clipResolution = resolution
         clipWide = wide
-        clipBitrate = bitrate.target(resolution)
+        clipBitrate = bitrate.target()
         clipStopped = false
         clipDone = done
         return { clipStopped = true }
@@ -47,6 +44,9 @@ class FakeEngine : Engine {
     }
 
     data class Pilot(val mhz: Double, val name: String, val snr: Double, val std: String = "NTSC", val hdz: Boolean = false)
+
+    /** A picture's standard as the status says it: its name ("std") and its fields or frames a second ("rate"). */
+    data class Std(val name: String, val rate: Double)
 
     private val log = ArrayList<Call>()
 
@@ -74,8 +74,15 @@ class FakeEngine : Engine {
     var mode = "idle"
     var watchHz = 0.0
     var watchHdz = false   // the watch is HDZero
-    /** What an HDZero watch says it is ("std"): its VTX's mode. */
-    var hdzStd = "HDZero 720p60"
+    /** What an HDZero watch says it is: its VTX's mode. */
+    var hdzStd = Std("HDZero 720p60", 59.9991)
+    /**
+     * HDZero: the mode the VTX says it is in ("1080p24"), where that is one the decoder does not take (its frames are
+     * held back: no picture, whatever [locked] says); null: none such.
+     */
+    var hdzUndecoded: String? = null
+    /** HDZero: the shape the VTX says its picture is ("16:9", "4:3"), in the status while a picture comes; null: not said. */
+    var hdzAspect: String? = null
     /** HDZero's OSD drawn into the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
@@ -90,7 +97,7 @@ class FakeEngine : Engine {
     var rxState: String? = null
     var rxError = ""
     var locked = false
-    var videoStd = "NTSC"
+    var videoStd = Std("NTSC", 59.94)
     var dropped = 0L
     /** Lost in the queues after the DSP thread ("decode_dropped"), either system's. */
     var decodeDropped = 0L
@@ -373,11 +380,21 @@ class FakeEngine : Engine {
         o.put("centre_hz", 0)
         if (mode == "watch" && locked) o.put("snr_db", 27.0)
         if (mode == "scan") { o.put("scan_step", 3); o.put("scan_steps", 29) }
+        val undecoded = hdzUndecoded.takeIf { watchHdz }
+        val pic = locked && undecoded == null
         o.put("video", JSONObject().apply {
-            put("locked", locked); put("lock", if (locked) 0.95 else 0.0)
-            put("std", if (!locked) "" else if (watchHdz) hdzStd else videoStd)
-            put("fps", if (locked) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
-            put("colour", locked)
+            put("locked", pic); put("lock", if (pic) 0.95 else 0.0)
+            // (a mode not decoded has no rate: no picture of it is shown)
+            val std = if (undecoded != null) Std("HDZero $undecoded", 0.0) else if (!locked) Std("", 0.0)
+                else if (watchHdz) hdzStd else videoStd
+            put("std", std.name); put("rate", std.rate)
+            put("fps", if (pic) 59.94 else 0.0); put("acquisitions", 0); put("losses", 0); put("rephases", 0)
+            put("colour", pic)
+            if (pic && watchHdz) hdzAspect?.let { put("aspect", it) }
+        })
+        // (of an HDZero watch's own keys, what the app reads)
+        if (mode == "watch" && watchHdz) o.put("hdz", JSONObject().apply {
+            put("mode", undecoded ?: hdzStd.name.removePrefix("HDZero ")); put("decoded", undecoded == null)
         })
         o.put("antennas", JSONObject().apply {
             put("diversity", diversity); put("active", activeAntenna); put("switches", 0)
