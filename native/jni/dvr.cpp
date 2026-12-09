@@ -2,7 +2,6 @@
 // touches EGL; it has its own context, texture and codec Surface, independent of Screen's render thread.
 #include "dvr.h"
 #include "dvr_queue.h"
-#include "video_renderer.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -23,12 +22,10 @@ struct Session {
   ANativeWindow *window = nullptr;
   PFNEGLPRESENTATIONTIMEANDROIDPROC timestamp = nullptr;
   GLuint texture = 0, framebuffer = 0;
-  kp::VideoRenderer upscaler;
-  bool bicubic = false;
   EGLint out_w = 0, out_h = 0;
   int64_t first_ns = -1, pts_ns = -1000;
 
-  bool open(JNIEnv *env, jobject target, bool upscale) {
+  bool open(JNIEnv *env, jobject target) {
     window = ANativeWindow_fromSurface(env, target);
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!window || d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
@@ -46,10 +43,7 @@ struct Session {
     timestamp = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(eglGetProcAddress("eglPresentationTimeANDROID"));
     if (!timestamp || !eglQuerySurface(d, surface, EGL_WIDTH, &out_w) ||
         !eglQuerySurface(d, surface, EGL_HEIGHT, &out_h)) return false;
-    // Allocate only the selected path in this worker's private EGL context. The preview and the DVR
-    // share shader source, while each owns the texture and program it uses to draw a frame.
-    bicubic = upscale;
-    if (bicubic) return upscaler.init() && glGetError() == GL_NO_ERROR;
+    if (out_w != 720 || (out_h != height && !(height == 484 && out_h == 480))) return false;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 720, height);
@@ -60,15 +54,11 @@ struct Session {
   }
 
   bool submit(const kp::DvrQueue::Picture &p) {
-    if (bicubic) {
-      upscaler.upload(p.rgbx.data(), 720, height);
-      upscaler.draw_upscaled(0, out_w, out_h);
-    } else {
-      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 720, height, GL_RGBA, GL_UNSIGNED_BYTE, p.rgbx.data());
-      // Default only needs a bilinear blit to square pixels. Reverse the destination rows so the
-      // decoder's first row appears at the top, just as it does in the shader path.
-      glBlitFramebuffer(0, 0, 720, height, 0, out_h, out_w, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-    }
+    // Keep the horizontal samples. The centered NTSC crop removes two rows from either edge
+    // for the standard 480-line raster. Flip vertically as decoder row zero is the top.
+    const int crop = (height - out_h) / 2;
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 720, height, GL_RGBA, GL_UNSIGNED_BYTE, p.rgbx->data());
+    glBlitFramebuffer(0, crop, 720, height - crop, 0, out_h, out_w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     if (first_ns < 0) first_ns = p.captured_ns;
     pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns - first_ns);
     return glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
@@ -87,7 +77,7 @@ struct Session {
 };
 
 // Only attaching/detaching takes this mutex on a control thread. The decoder's try-lock can never hold
-// up live video. Detach waits out the last strip copy before the activity can dispose of this session.
+// up live video. Detach waits out the last buffer exchange before the activity can dispose of this session.
 std::mutex gate;
 std::atomic<Session *> active{nullptr};
 Session *session(jlong handle) { return reinterpret_cast<Session *>(handle); }
@@ -116,9 +106,8 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, 
   std::lock_guard l(gate);
   if (active.load() == session(handle)) active.store(nullptr);
 }
-JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface,
-                                                                     jboolean bicubic) {
-  return session(h)->open(env, surface, bicubic == JNI_TRUE);
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface) {
+  return session(h)->open(env, surface);
 }
 JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_draw(JNIEnv *, jobject, jlong h) {
   auto &s = *session(h);

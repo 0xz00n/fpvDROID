@@ -477,7 +477,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         attemptedStandard = recordStd
         clipGeneration = pictureGeneration
         try {
-            finishClip = engine.startDvr(this, recordStd == "PAL", settings.wide, settings.dvrResolution, settings.recordingBitrate) { result ->
+            finishClip = engine.startDvr(this, recordStd == "PAL", settings.wide, settings.recordingBitrate) { result ->
                 finishClip = null
                 savingClip = false
                 engine.log(result)

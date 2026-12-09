@@ -7,9 +7,12 @@
 // Single-threaded: feed() and every callback run on the caller's thread.
 #pragma once
 #include <atomic>
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <cstring>
 #include <vector>
 
 #include "video_std.h"
@@ -26,18 +29,40 @@ struct LineTimes {
   double t_first = 0, t_last = 0;
 };
 
+using FrameBuffer = std::shared_ptr<std::vector<uint8_t>>;
+
+struct FrameBuffers {
+  FrameBuffer current, previous;
+  void exchange(FrameBuffer &spare) {
+    previous = current;  // strip preview may still need its bottom rows during the next field
+    current.swap(spare);
+  }
+};
+
 // The picture, 4 bytes per pixel (R, G, B, 0xff), with its lines [y0, y1) new since the frame before. Valid only
 // during the callback.
 // Normally every frame is a finished picture with all of its lines new: [0, height). With low latency
 // (PictureOpts::strips) a field goes out as several frames instead, each as soon as its lines are drawn: in order
 // down the picture without gaps or overlaps, from line 0 to the bottom. The one that reaches the bottom finishes
-// the picture (finished()); until then the lines from y1 down are still the picture before's.
+// the picture (finished()). After an ownership exchange the old rows can live in previous (copy_rows).
 struct Frame {
-  const uint8_t *data;  // the whole picture, line 0 first
+  const uint8_t *data;  // row zero first, rows through y1 are current
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
   bool hdzero = false;  // the two decoders share a sink; only analog pictures go to the Android DVR
+  // A sink that takes a finished picture may exchange its storage for an equally sized spare as its last
+  // operation. A decoder that publishes borrowed storage only (HDZero) leaves this null.
+  FrameBuffers *storage = nullptr;
+  const uint8_t *previous = nullptr;
+  // Rebuild a full preview buffer after a display-buffer swap. Dirty rows come from data as usual.
+  // With a recycled decoder buffer the untouched tail still lives in the previous completed picture.
+  void copy_rows(uint8_t *dst, int lo, int hi) const {
+    const size_t stride = static_cast<size_t>(width) * 4;
+    const int split = previous ? std::clamp(y1, lo, hi) : hi;
+    if (split > lo) std::memcpy(dst + lo * stride, data + lo * stride, (split - lo) * stride);
+    if (hi > split) std::memcpy(dst + split * stride, previous + split * stride, (hi - split) * stride);
+  }
   bool finished() const { return y1 >= height; }
 };
 using FrameSink = std::function<void(const Frame &)>;

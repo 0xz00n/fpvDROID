@@ -27,17 +27,14 @@ class FakeEngine : Engine {
     var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
-    var clipResolution = DvrResolution.DEFAULT
     var clipWide = false
     var clipBitrate = 0
-    override fun dvrFormats() = DvrResolution.entries.flatMap { size ->
-        listOf(size.output(true, false), size.output(false, false), size.output(true, true), size.output(false, true))
-    }.associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000)) }
-    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, resolution: DvrResolution, bitrate: DvrBitrate,
+    override fun dvrFormats() = (DvrFormat.sizes(false) + DvrFormat.sizes(true))
+        .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
+    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
                           done: (String) -> Unit): () -> Unit {
-        clipResolution = resolution
         clipWide = wide
-        clipBitrate = bitrate.target(resolution)
+        clipBitrate = bitrate.target()
         clipStopped = false
         clipDone = done
         return { clipStopped = true }

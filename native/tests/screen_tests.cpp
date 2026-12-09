@@ -112,45 +112,52 @@ static void the_window_for_the_app_and_the_log() {
   CHECK(none.find("\"refresh_hz\":0.0,\"front\":false}") != std::string::npos);
 }
 
-// A stalled recorder holds its oldest slot while the decoder keeps posting strips. No suffix of a
-// dropped picture may go to the encoder even if the reader frees a slot halfway down that picture.
+// The worker must receive the exact allocation the decoder drew into. Exercise the same swap
+// on a full queue and across a strip boundary, with a reader holding its original picture.
 static void dvr_stalled_and_partial_fields() {
   DvrQueue q(1, 2);
-  std::vector<uint8_t> px(8, 0);
-  Frame f{px.data(), 1, 2, 0, 2, {1, 2}};
+  FrameBuffers buffers{std::make_shared<std::vector<uint8_t>>(8, 0), {}};
+  auto &frame = buffers.current;
+  Frame f{frame->data(), 1, 2, 1, 2, {1, 2}, false, &buffers};
+  q.offer(f);  // clip opened in the middle of a field
+  CHECK(!q.front());
+  f.y0 = 0;
+  auto *first = frame->data();
   for (int i = 1; i <= 3; ++i) {
-    px[0] = uint8_t(i);
+    f.data = frame->data();
+    (*frame)[0] = uint8_t(i);
     q.offer(f);
+    CHECK(frame->data() != f.data);
   }
   const auto *held = q.front();
-  CHECK(held && held->rgbx[0] == 1 && held->captured_ns == 2000000000);
-  f.y1 = 1;
-  q.offer(f);  // full; this field must be skipped
-  q.release();
-  f.y0 = 1; f.y1 = 2;
+  CHECK(held && held->rgbx->data() == first && (*held->rgbx)[0] == 1 && held->captured_ns == 2000000000);
+  f.data = frame->data();
   q.offer(f);
-  CHECK(q.dropped == 1);
-  for (int i = 2; i <= 3; ++i) {
-    CHECK(q.front() && q.front()->rgbx[0] == i);
+  CHECK(q.dropped == 1 && f.data == frame->data());
+  for (int i = 1; i <= 3; ++i) {
+    CHECK(q.front() && (*q.front()->rgbx)[0] == i);
     q.release();
   }
   CHECK(!q.front());
-  f.y0 = 0; f.y1 = 1;
-  q.offer(f);  // a stream gap hides the end of this field
-  px[0] = 7;
+  // Strip preview may ask for a full snapshot while only its top row is new.
+  auto previous = std::make_shared<std::vector<uint8_t>>(8, 9);
+  f.y1 = 1; f.previous = previous->data(); f.storage = nullptr;
+  (*frame)[0] = 7; (*frame)[4] = 0;
+  uint8_t snapshot[8]{};
+  f.copy_rows(snapshot, 0, 2);
+  CHECK(snapshot[0] == 7 && snapshot[4] == 9);
   q.offer(f);
-  CHECK(!q.front() && q.dropped == 2);
-  px[0] = 99; px[4] = 9;
-  f.y0 = 1; f.y1 = 2; f.times.t_last = 5;
+  CHECK(!q.front());
+  f.y0 = 1; f.y1 = 2; f.storage = &buffers;
   q.offer(f);
-  CHECK(q.front() && q.front()->rgbx[0] == 7 && q.front()->rgbx[4] == 9 && q.front()->captured_ns == 5000000000);
+  CHECK(q.front() && q.front()->rgbx->data() == f.data);
   q.release();
-  f.hdzero = true; f.height = 3; f.y0 = 0;
+  f.hdzero = true; f.height = 3;
   q.offer(f);
-  CHECK(!q.front() && !q.changed);
+  CHECK(!q.changed);
   f.hdzero = false;
   q.offer(f);
-  CHECK(!q.front() && q.changed);
+  CHECK(q.changed);
 }
 
 int main() {

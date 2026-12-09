@@ -186,7 +186,8 @@ private:
   size_t acq_n = 0;
   bool acquiring = true;
   UpsideDown flip;  // fpvDROID: while the lock is poor, is the signal plainly the other way up? (acquire.h)
-  std::vector<uint8_t> fieldA, fieldB, frame;
+  std::vector<uint8_t> fieldA, fieldB;
+  FrameBuffers picture_buffers;
   Deinterlacer deint;
   bool haveA = false, haveB = false;
   int cur_field = -1;
@@ -370,7 +371,8 @@ private:
     hold.set_std(T);
     fieldA.assign(static_cast<size_t>(o.width) * s.window.lines * 4, 0);
     fieldB = fieldA;
-    frame.assign(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
+    picture_buffers.previous.reset();
+    picture_buffers.current = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(o.width) * s.window.frame_lines() * 4, 0);
     row_t.assign(s.window.lines, 0);
     part_y = 0;
     filters_change([&] { filt.set_std(s); });
@@ -597,8 +599,8 @@ private:
     if (y1 <= part_y) return;
     const bool upper = cur_field == 1;
     const uint8_t *f = (upper ? fieldB : fieldA).data();
-    if (pic.smooth_lines) deint.smooth(f, upper, W, A, frame.data(), part_y, y1);
-    else double_lines(f, W, A, frame.data(), part_y, y1);
+    if (pic.smooth_lines) deint.smooth(f, upper, W, A, picture_buffers.current->data(), part_y, y1);
+    else double_lines(f, W, A, picture_buffers.current->data(), part_y, y1);
     const int y0 = part_y;
     part_y = y1;
     emit_frame(y0, y1, times_of(y0, y1));
@@ -625,14 +627,23 @@ private:
   void field_done() { put_part(std_->window.frame_lines()); }
   // A frame woven from two fields (not DecoderOpts::fields)
   void emit(const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
-    weave(a.data(), b.data(), o.width, std_->window.lines, frame.data());
+    weave(a.data(), b.data(), o.width, std_->window.lines, picture_buffers.current->data());
     emit_frame(0, std_->window.frame_lines(), {});
   }
   // The frame to the sink, its lines [y0, y1) new
   void emit_frame(int y0, int y1, const LineTimes &t) {
     const int H = std_->window.frame_lines();
     if (y1 >= H) frames_out++;
-    if (sink) sink(Frame{frame.data(), o.width, H, y0, y1, t});
+    if (!sink) return;
+    if (y1 < H) {
+      sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, false, nullptr,
+                 picture_buffers.previous ? picture_buffers.previous->data() : nullptr});
+      return;
+    }
+    // All rows have been written from fieldA/fieldB. The completed storage may now travel to
+    // the encoder. Keep it readable until the next field finishes for strip-mode preview.
+    picture_buffers.previous.reset();
+    sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, false, &picture_buffers});
   }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the

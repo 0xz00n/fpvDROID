@@ -187,11 +187,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
-    private lateinit var resolutionBox: FrameLayout
     private var dvrFormats: Map<DvrFormat, List<DvrEncoder>>? = null
     private lateinit var bitrateButton: PillButton
-    private var resolutionStandard: String? = null
-    private var resolutionWide = false
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -411,7 +408,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
-        if (to == Tab.RECORDING) syncResolution()
+        if (to == Tab.RECORDING) syncBitrate()
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -592,39 +589,29 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         addView(SettingRow(context, "Auto-stop", "Save the clip when the picture fades to colour bars",
             Toggle(context, s.autoStop) { s.autoStop = it }))
         addView(divider(context))
-        resolutionBox = FrameLayout(context)
-        addView(resolutionBox)
-        addView(divider(context))
         bitrateButton = PillButton(context, s.dvrQuality.title).apply {
             setOnClickListener { chooseQuality() }
         }
-        addView(SettingRow(context, "Bitrate", "Target data rate for the next clip", bitrateButton))
+        addView(SettingRow(context, "Bitrate", "Native analog video. Set playback shape in View → Aspect ratio.", bitrateButton))
     }
 
     private fun saveQuality(quality: DvrQuality, custom: Int = s.dvrBitrate) {
         if (quality == DvrQuality.CUSTOM) s.dvrBitrate = custom
         s.dvrQuality = quality
-        resolutionStandard = null
-        syncResolution()
-    }
-
-    private fun effectiveResolution(): DvrResolution {
-        val sizes = dvrFormats?.let { DvrResolution.supported(it, recordingPal(), s.wide, s.recordingBitrate) }.orEmpty()
-        return s.dvrResolution.takeIf { it in sizes } ?: sizes.firstOrNull() ?: s.dvrResolution
+        syncBitrate()
     }
 
     private fun chooseQuality() {
-        val size = effectiveResolution()
         val formats = dvrFormats
         val choices = DvrQuality.entries.filter { quality ->
             quality == DvrQuality.CUSTOM || formats == null ||
-                size in DvrResolution.supported(formats, recordingPal(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate).target())
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
-                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target(size))} Mb/s"
+                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target())} Mb/s"
         }.toTypedArray()
-        AlertDialog.Builder(context).setTitle("Recording bitrate · ${size.title}")
+        AlertDialog.Builder(context).setTitle("Recording bitrate")
             .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
                 dialog.dismiss()
                 val quality = choices[index]
@@ -653,8 +640,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             when {
                 rate == null -> input.error = "Enter a positive bitrate in Mb/s"
                 formats == null -> input.error = "Checking the hardware encoder"
-                effectiveResolution() !in DvrResolution.supported(formats, pal, s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
-                    input.error = "Unsupported bitrate for the selected resolution and video standard"
+                !DvrEncoders.supports(formats, pal, rate) ->
+                    input.error = "Unsupported bitrate for this video standard"
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
                     dialog.dismiss()
@@ -667,54 +654,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
         dvrFormats = formats
-        resolutionStandard = null
-        if (tab == Tab.RECORDING) syncResolution()
     }
 
-    /** Rebuild the selector only when its options change. Frequent status updates must leave an active
-     * touch or accessibility focus alone. A selection applies to the next clip, including an auto-start. */
-    private fun syncResolution() {
-        val wide = s.wide
-        if (resolutionStandard == state.recordStd && resolutionWide == wide) return
-        resolutionStandard = state.recordStd
-        resolutionWide = wide
-        val pal = recordingPal()
-        val formats = dvrFormats
-        val sizes = formats?.let { DvrResolution.supported(it, pal, wide, s.recordingBitrate) }.orEmpty()
-        bitrateButton.text = s.dvrQuality.title
-        resolutionBox.removeAllViews()
-        val aspectHint = "Set 4:3 or 16:9 in View → Aspect ratio."
-        if (sizes.isEmpty()) {
-            val detail = when {
-                formats == null -> "Checking hardware encoder"
-                pal == null && formats.isNotEmpty() -> "Tune an analog channel to see available sizes"
-                else -> "No compatible hardware encoder for this format"
-            }
-            resolutionBox.addView(SettingRow(context, "Resolution", "$detail. $aspectHint", View(context)))
-            return
-        }
-        val selected = sizes.indexOf(s.dvrResolution).coerceAtLeast(0)
-        fun showRate(size: DvrResolution) {
-            bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target(size))} Mb/s"
-        }
-        showRate(sizes[selected])
-        fun detail(size: DvrResolution): String {
-            if (pal == null && size == DvrResolution.DEFAULT) {
-                val ntsc = size.output(false, wide)
-                val palSize = size.output(true, wide)
-                return "NTSC ${ntsc.width} × ${ntsc.height} · PAL ${palSize.width} × ${palSize.height}. $aspectHint"
-            }
-            val output = size.output(pal == true, wide)
-            return "Next clip: ${output.width} × ${output.height}. $aspectHint"
-        }
-        lateinit var row: SettingRow
-        val picker = Segmented(context, sizes.map { it.title }, selected) { i ->
-            s.dvrResolution = sizes[i]
-            showRate(sizes[i])
-            row.detailView.text = detail(sizes[i])
-        }
-        row = SettingRow(context, "Resolution", detail(sizes[selected]), picker)
-        resolutionBox.addView(row)
+    private fun syncBitrate() {
+        bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target())} Mb/s"
     }
 
     /**
@@ -993,7 +936,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The rail (the dot and the headline over the preview) and the card's pages. */
     private fun renderBody(st: MenuState) {
-        if (tab == Tab.RECORDING) syncResolution()
         (dot.background as GradientDrawable).setColor(when (st.tone) {
             Tone.LIVE -> Skin.ACCENT
             Tone.BUSY -> Color.WHITE

@@ -153,7 +153,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         save.performClick()
         assertFalse(dialog.isShowing)
         assertEquals(8_750_000, savedSettings().dvrBitrate)
-        assertEquals(8_750_000, DvrResolution.DEFAULT.output(false, false).avc(8_750_000)
+        assertEquals(8_750_000, DvrFormat.sizes(false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
         tapOn(pill("Record"))
@@ -168,60 +168,29 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
-    fun resolutionNotePointsToViewAndTracksItsAspectSetting() {
-        running()
-        fake.locked = true
-        advance(300)
-        showTab("Recording")
-        val sizes = setOf(DvrFormat(640, 480, 60), DvrFormat(1440, 1080, 60),
-            DvrFormat(960, 540, 60), DvrFormat(1280, 720, 60))
-        menu.setDvrFormats(sizes.associateWith { listOf(DvrEncoder("test", 1..12_000_000)) })
-        click(control("Resolution"))
-        fun note() = shownRow("Resolution").detailView.text.toString()
-        assertTrue(note().contains("1440 × 1080"))
-        assertTrue(note().contains("View → Aspect ratio"))
-        showTab("View")
-        click(control("Aspect ratio"))
-        showTab("Recording")
-        assertTrue(note().contains("960 × 540"))
-        click(control("Resolution"))
-        assertTrue(note().contains("1280 × 720"))
-        closeTheMenu()
-        tapOn(pill("Record"))
-        assertTrue(fake.clipWide)
-        assertEquals(DvrResolution.P720, fake.clipResolution)
+    fun nativeRasterAndCodecFallbackRespectTheRequestedRate() {
+        val (ntsc, cropped) = DvrFormat.sizes(false)
+        val pal = DvrFormat.sizes(true).single()
+        val avc = DvrEncoder("avc", 1..20_000_000, "video/avc")
+        val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
+        val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
+        assertEquals(listOf(DvrCandidate(ntsc, hevc), DvrCandidate(cropped, hevc), DvrCandidate(ntsc, avc)),
+            DvrEncoders.candidates(formats, false, DEFAULT_DVR_BITRATE))
+        assertEquals(listOf(DvrCandidate(ntsc, avc)), DvrEncoders.candidates(formats, false, 12_000_000))
+        assertTrue(DvrEncoders.supports(formats, null, 12_000_000))
+        assertFalse(DvrEncoders.supports(formats, null, 21_000_000))
+
+        for (size in listOf(ntsc, cropped, pal)) for (wide in listOf(false, true)) {
+            val format = size.mediaFormat(hevc.mime)
+            size.setPixelAspect(format, wide)
+            val w = format.getInteger(android.media.MediaFormat.KEY_PIXEL_ASPECT_RATIO_WIDTH)
+            val h = format.getInteger(android.media.MediaFormat.KEY_PIXEL_ASPECT_RATIO_HEIGHT)
+            assertEquals(size.height * h * (if (wide) 16 else 4), size.width * w * (if (wide) 9 else 3))
+        }
     }
 
     @Test
-    fun resolutionPickerUsesHardwareSupportAndSavesTheNextClipsSize() {
-        running()
-        fake.locked = true
-        advance(300)
-        showTab("Recording")
-        // The device can encode 720p with either standard, but 1080p only at the PAL rate.
-        val supported = setOf(DvrFormat(640, 480, 60), DvrFormat(768, 576, 50), DvrFormat(960, 720, 60),
-            DvrFormat(960, 720, 50), DvrFormat(1440, 1080, 50))
-        val formats = supported.associateWith { listOf(DvrEncoder("test", 1..12_000_000)) }
-        menu.setDvrFormats(formats)
-        val picker = control("Resolution") as Segmented
-        click(picker)
-        assertEquals(DvrResolution.P720, savedSettings().dvrResolution)
-        click(picker)
-        assertEquals(DvrResolution.DEFAULT, savedSettings().dvrResolution)
-        click(picker)
-        closeTheMenu()
-        tapOn(pill("Record"))
-        assertEquals(DvrResolution.P720, fake.clipResolution)
-        assertEquals(7_500_000, fake.clipBitrate)
-        val balanced = savedSettings().recordingBitrate
-        assertEquals(listOf(DvrResolution.DEFAULT, DvrResolution.P720), DvrResolution.supported(formats, null, false, balanced))
-        assertEquals(DvrResolution.P1080, DvrResolution.supported(formats, true, false, balanced).last())
-        assertEquals(DvrFormat(1920, 1440, 60), DvrResolution.P1440.output(false, false))
-        assertEquals(DvrFormat(2560, 1440, 50), DvrResolution.P1440.output(true, true))
-    }
-
-    @Test
-    fun bitrateProfilesFollowResolutionAndPreserveLegacyCustomRates() {
+    fun bitrateProfilesPreserveLegacyCustomRates() {
         assertEquals(DvrQuality.BALANCED, savedSettings().dvrQuality)
         savedSettings().dvrBitrate = 8_500_000  // only this key exists on an upgrade from the custom-only DVR
         assertEquals(DvrQuality.CUSTOM, savedSettings().dvrQuality)
@@ -232,16 +201,13 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         click(control("Bitrate"))
         val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val options = chooser.listView.adapter
-        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 6 Mb/s", "Best · 9 Mb/s", "Custom bitrate..."),
+        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 6 Mb/s", "Best · 12 Mb/s", "Custom bitrate..."),
             (0 until options.count).map { options.getItem(it).toString() })
         chooser.listView.performItemClick(null, 0, 0)
-        click(control("Resolution"))
-        assertTrue((control("Bitrate") as PillButton).text.contains("5 Mb/s"))
+        assertTrue((control("Bitrate") as PillButton).text.contains("4 Mb/s"))
         closeTheMenu()
         tapOn(pill("Record"))
-        assertEquals(5_000_000, fake.clipBitrate)
-        assertEquals(listOf(9_000_000, 11_250_000, 18_000_000, 36_000_000),
-            DvrResolution.entries.map(DvrBitrate(DvrQuality.BEST, 0)::target))
+        assertEquals(4_000_000, fake.clipBitrate)
     }
 
     @Test

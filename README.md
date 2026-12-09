@@ -61,28 +61,19 @@ The app remembers your channel for next time.
 ### Analog DVR
 
 With an NTSC or PAL picture locked, tap **Record** at the top right of the full-screen picture.
-**Stop recording** saves a video-only H.264 MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
+**Stop recording** saves a video-only MP4 in **Movies/fpvDROID**, visible in the phone's gallery.
 In **Menu → Recording**, **Auto-record** starts a clip after one second of stable analog video.
 **Auto-stop** saves the clip when the picture begins fading to colour bars. Both switches default to off
 and work independently. Stopping by hand keeps Auto-record paused until a new feed is acquired.
 With both switches on, a feed that returns after Auto-stop starts a new MP4. Leave Auto-stop off to keep
 the same clip open across signal loss. The clip contains the received picture, including any camera OSD.
-Choose **4:3** or **16:9** in **View → Aspect ratio**. Recording uses that shape and lists the supported resolutions for it.
-**Bitrate** defaults to **Balanced**. The three presets follow the output resolution. **Custom bitrate...** keeps your
-entered Mb/s across resolutions. The menu shows the target for the next clip.
+Clips use hardware HEVC (H.265) when available, with hardware AVC (H.264) as fallback. They retain the
+decoder's 720 × 576 PAL or 720 × 484 NTSC picture. Encoders that require 720 × 480 NTSC use a centered crop.
+The clip takes its playback shape from **View → Aspect ratio** at the start of recording.
 
-| Resolution | Low | Balanced | Best |
-| --- | ---: | ---: | ---: |
-| Default | 4 Mb/s | 6 Mb/s | 9 Mb/s |
-| 720p | 5 Mb/s | 7.5 Mb/s | 11.25 Mb/s |
-| 1080p | 8 Mb/s | 12 Mb/s | 18 Mb/s |
-| 1440p | 16 Mb/s | 24 Mb/s | 36 Mb/s |
-
-**Default** resolution
-uses 640 × 480 (4:3) or 960 × 540 (16:9) for NTSC, and 768 × 576 or 1024 × 576 for PAL. Larger choices
-upscale to 720p, 1080p or 1440p at the selected aspect using the live preview's bicubic filter. The menu
-offers sizes supported by the phone's hardware encoder at the camera's field rate. The recorder can skip
-pictures when busy so live viewing can carry on.
+**Bitrate** controls how much data the encoder can spend on motion, noise and detail. Choose **Low**
+(4 Mb/s), **Balanced** (6 Mb/s, default), **Best** (12 Mb/s), or **Custom bitrate...** for a supported
+target in Mb/s. A busy recorder can skip pictures while the live view continues.
 
 ### Spectrum
 

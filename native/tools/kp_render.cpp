@@ -3,7 +3,7 @@
 //
 //   kp_render OUT.ppm [--in FRAME.rgbx --size 720x484] [--view 2400x1080] [--aspect 4:3|16:9]
 //             [--fit fit|stretch|crop] [--scale 1.0] [--stereo [--eye 0.0] [--offset 0.0,0.0]] [--gain 1]
-//             [--nofeed] [--label R8] [--inset 0..1 --box X,Y,W,H --radius R] [--dvr]
+//             [--nofeed] [--label R8] [--inset 0..1 --box X,Y,W,H --radius R]
 //
 // --stereo: the picture twice, side by side (goggles), each moved toward the middle by --eye (a fraction of the
 // view's width; away from it below 0), both moved right and up by --offset (fractions of its width and height).
@@ -13,7 +13,6 @@
 // --gain below 1 cross-fades a frame into it.
 // --inset 1 with --box: the picture in the menu's preview at X,Y (W x H pixels, corners of radius R); between 0
 // and 1, on its way there.
-// --dvr draws the HD recorder's full-frame output at --view WxH, with the same input as the preview.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -46,14 +45,13 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "usage: kp_render OUT.ppm [--in F.rgbx --size WxH] [--view WxH] [--aspect 4:3] "
                          "[--fit fit|stretch|crop] [--scale S] [--stereo [--eye E] [--offset X,Y]] [--gain G] "
                          "[--nofeed] [--label L] "
-                         "[--inset T --box X,Y,W,H --radius R] [--dvr]\n");
+                         "[--inset T --box X,Y,W,H --radius R]\n");
     return 2;
   }
   const std::string out = argv[1];
   std::string in;
   int fw = kp::DecoderOpts{}.width, fh = kp::kNtsc.window.frame_lines(), vw = 2400, vh = 1080;  // an NTSC frame
   bool feed = true;
-  bool dvr = false;
   kp::ViewOpts o;
   kp::Scene sc;
   for (int i = 2; i < argc; i++) {
@@ -75,7 +73,6 @@ int main(int argc, char **argv) {
     }
     else if (k == "--gain") sc.gain = static_cast<float>(std::atof(v()));
     else if (k == "--nofeed") feed = false;
-    else if (k == "--dvr") dvr = true;
     else if (k == "--label") sc.label = v();
     else if (k == "--inset") sc.inset = static_cast<float>(std::atof(v()));
     else if (k == "--radius") sc.preview.radius = static_cast<float>(std::atof(v()));
@@ -90,7 +87,6 @@ int main(int argc, char **argv) {
     }
   }
   std::vector<uint8_t> frame;
-  if (dvr && !feed) return std::fprintf(stderr, "--dvr requires a frame\n"), 2;
   if (in.empty()) {
     kp::test_card(frame, fw, fh);
   } else {
@@ -138,8 +134,7 @@ int main(int argc, char **argv) {
   kp::VideoRenderer r;
   if (!r.init()) return std::fprintf(stderr, "renderer init failed\n"), 1;
   if (feed) r.upload(frame.data(), fw, fh);
-  if (dvr) r.draw_upscaled(fbo, vw, vh);
-  else r.draw(fbo, vw, vh, o, sc);
+  r.draw(fbo, vw, vh, o, sc);
   if (const GLenum e = glGetError(); e != GL_NO_ERROR) std::fprintf(stderr, "GL error 0x%x\n", e);
 
   std::vector<uint8_t> px(static_cast<size_t>(vw) * vh * 4);

@@ -104,7 +104,7 @@ public:
       }
       // the new lines; where the render thread took the buffer that had the rest (take_picture), all of them
       const int y0 = _pending_behind ? 0 : f.y0, y1 = _pending_behind ? f.height : f.y1;
-      std::memcpy(_pending.data() + y0 * rowb, f.data + y0 * rowb, (y1 - y0) * rowb);
+      f.copy_rows(_pending.data(), y0, y1);
       _pending_behind = false;
       _dirty_lo = std::min(_dirty_lo, f.y0);
       _dirty_hi = std::max(_dirty_hi, f.y1);
