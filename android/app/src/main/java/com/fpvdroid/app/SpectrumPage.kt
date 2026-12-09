@@ -21,9 +21,8 @@ internal class SpectrumPage(
 ) {
     private val ctx = page.context
     private val system: Segmented
-    private val band: Segmented
+    private val bands: BandPickers
     private val dji: Segmented
-    private val hdzBand: Segmented
     private val graph = SpectrumView(ctx).apply { onPick = { pick(it) } }
     private val sweepButton = PillButton(ctx, "Sweep").apply { setOnClickListener { on.onSweep(true) } }
     private val sweepText = label(ctx, "", 12.5f, Skin.TEXT_2)
@@ -39,25 +38,18 @@ internal class SpectrumPage(
             replan { s.spectrumSystem = ChannelSystem.entries[i] }
             sync()
         }.apply { label = "Channels" }
-        head.addView(system, LinearLayout.LayoutParams(dpi(216f), dpi(34f)))
+        head.addView(system, BandPickers.systemParams(head, ChannelSystem.entries.size))
         head.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         // the same band as the Channel tab's: which channels are marked, and (the low band or not) which span is swept
-        band = Segmented(ctx, Channels.bands.map { it.first.toString() }, Channels.indexOf(s.band)) { i ->
-            replan { s.band = Channels.bands[i].first }
+        bands = BandPickers(head, s) { band ->
+            replan { s.band = band }
             syncChannel()
-        }.apply { label = "Band" }
-        head.addView(band, LinearLayout.LayoutParams(dpi(228f), dpi(34f)))
+        }
         dji = Segmented(ctx, Plans.djiModels, s.djiModel) { i ->
             replan { s.djiModel = i }
             sync()
         }.apply { label = "DJI" }
-        head.addView(dji, LinearLayout.LayoutParams(dpi(186f), dpi(34f)))
-        // HDZero's band, as its goggles name it: the one the band is in, as on the Channel tab (HdzBand)
-        hdzBand = Segmented(ctx, HdzBand.entries.map { it.title }, HdzBand.of(s.band).ordinal) { i ->
-            replan { s.band = HdzBand.entries[i].pickedOn(s.band) }
-            syncChannel()
-        }.apply { label = "HDZero band" }
-        head.addView(hdzBand, LinearLayout.LayoutParams(dpi(196f), dpi(34f)))
+        head.addView(dji, LinearLayout.LayoutParams(dpi(186f), dpi(BandPickers.ROW_DP)))
         page.addView(head)
         // the graph takes whatever height the card has left (the page fills the card: MenuView.scrolling)
         page.addView(graph, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dpi(10f) })
@@ -79,12 +71,9 @@ internal class SpectrumPage(
     fun sync() {
         val plan = Plans.of(s)
         system.select(s.spectrumSystem.ordinal)
-        band.select(Channels.indexOf(s.band))
+        bands.sync(s.spectrumSystem)
         dji.select(s.djiModel)
-        hdzBand.select(HdzBand.of(s.band).ordinal)
-        band.visibility = if (s.spectrumSystem == ChannelSystem.ANALOG) View.VISIBLE else View.GONE
         dji.visibility = if (s.spectrumSystem == ChannelSystem.DJI) View.VISIBLE else View.GONE
-        hdzBand.visibility = if (s.spectrumSystem == ChannelSystem.HDZERO) View.VISIBLE else View.GONE
         graph.plan = plan
         graph.band = s.band
         graph.chosenMhz = if (plan.analog) s.channelMhz.toDouble() else 0.0
