@@ -171,10 +171,10 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     fun rejectedHevcEglSurfaceClosesBeforeAvcFeedsOnItsOwnThread() {
         val output = DvrFormat.sizes(true).single()
         val candidates = listOf("video/hevc", "video/avc").map { mime ->
-            DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime))
+            DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime), DEFAULT_DVR_BITRATE)
         }
         val events = java.util.Collections.synchronizedList(mutableListOf<String>())
-        val input = startDvrCandidate(candidates, DEFAULT_DVR_BITRATE) { candidate ->
+        val input = startDvrCandidate(candidates) { candidate ->
             val mime = candidate.encoder.mime
             var owner: Thread? = null
             startDvrInput({
@@ -199,11 +199,16 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         val avc = DvrEncoder("avc", 1..20_000_000, "video/avc")
         val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
         val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
-        assertEquals(listOf(DvrCandidate(ntsc, hevc), DvrCandidate(cropped, hevc), DvrCandidate(ntsc, avc)),
-            DvrEncoders.candidates(formats, false, DEFAULT_DVR_BITRATE))
-        assertEquals(listOf(DvrCandidate(ntsc, avc)), DvrEncoders.candidates(formats, false, 12_000_000))
-        assertTrue(DvrEncoders.supports(formats, null, 12_000_000))
-        assertFalse(DvrEncoders.supports(formats, null, 21_000_000))
+        val balanced = DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE)
+        assertEquals(listOf(DvrCandidate(ntsc, hevc, 5_000_000), DvrCandidate(cropped, hevc, 5_000_000),
+            DvrCandidate(ntsc, avc, 6_000_000)), DvrEncoders.candidates(formats, false, balanced))
+        val best = balanced.copy(quality = DvrQuality.BEST)
+        assertEquals(10_000_000, DvrEncoders.candidates(formats, false, best).first().bitrate)
+        val custom = DvrBitrate(DvrQuality.CUSTOM, 12_000_000)
+        assertEquals(listOf(DvrCandidate(ntsc, avc, custom.custom)), DvrEncoders.candidates(formats, false, custom))
+        assertTrue(DvrEncoders.supports(formats, null, custom))
+        assertFalse(DvrEncoders.supports(formats, null, custom.copy(custom = 21_000_000)))
+        assertEquals(6_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
 
         for (size in listOf(ntsc, cropped, pal)) for (wide in listOf(false, true)) {
             val format = size.mediaFormat(hevc.mime)
@@ -226,7 +231,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         click(control("Bitrate"))
         val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val options = chooser.listView.adapter
-        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 6 Mb/s", "Best · 12 Mb/s", "Custom bitrate..."),
+        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 5 Mb/s", "Best · 14 Mb/s", "Custom bitrate..."),
             (0 until options.count).map { options.getItem(it).toString() })
         chooser.listView.performItemClick(null, 0, 0)
         assertTrue((control("Bitrate") as PillButton).text.contains("4 Mb/s"))

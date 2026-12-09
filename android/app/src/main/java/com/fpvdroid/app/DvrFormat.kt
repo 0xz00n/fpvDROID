@@ -11,15 +11,41 @@ enum class DvrQuality(val title: String) {
     SPACE_SAVING("Low"), BALANCED("Balanced"), BEST("Best"), CUSTOM("Custom bitrate")
 }
 
-/** The next clip takes a snapshot of the target bitrate in bits per second. */
+/** The clip snapshots the user's choice. Resolve a preset only after the raster and codec
+ * are known: an AVC retry can need a different target from the rejected HEVC candidate. */
 data class DvrBitrate(val quality: DvrQuality, val custom: Int) {
-    fun target(): Int = when (quality) {
-        DvrQuality.SPACE_SAVING -> 4_000_000
-        DvrQuality.BALANCED -> DEFAULT_DVR_BITRATE
-        DvrQuality.BEST -> 12_000_000
-        DvrQuality.CUSTOM -> custom
+    internal fun target(output: DvrFormat, encoder: DvrEncoder): Int? {
+        if (quality == DvrQuality.CUSTOM) return custom.takeIf { it in encoder.bitrates }
+        val row = recordingRates[output] ?: return null
+        val rates = when (encoder.mime) {
+            MediaFormat.MIMETYPE_VIDEO_HEVC -> row.hevc
+            MediaFormat.MIMETYPE_VIDEO_AVC -> row.avc
+            else -> return null
+        }
+        val mbps = when (quality) {
+            DvrQuality.SPACE_SAVING -> rates.low
+            DvrQuality.BALANCED -> rates.balanced
+            DvrQuality.BEST -> rates.best
+            DvrQuality.CUSTOM -> error("Custom bitrate handled above")
+        }
+        return (mbps * 1_000_000).coerceIn(encoder.bitrates)
     }
 }
+
+private data class Rates(val low: Int, val balanced: Int, val best: Int)
+private data class CodecRates(val hevc: Rates, val avc: Rates)
+
+// Whole Mb/s. Reproduce with scripts/dvr-bitrates.mjs against the pinned AndroidX data
+// in docs/development.md. The HDZero rows describe decoded rasters for future DVR support.
+private val recordingRates = mapOf(
+    DvrFormat(720, 576, 50) to CodecRates(Rates(4, 5, 14), Rates(4, 6, 15)),
+    DvrFormat(720, 484, 60) to CodecRates(Rates(4, 5, 14), Rates(4, 6, 15)),
+    DvrFormat(720, 480, 60) to CodecRates(Rates(4, 5, 14), Rates(4, 6, 15)),
+    DvrFormat(960, 720, 60) to CodecRates(Rates(5, 6, 19), Rates(6, 8, 22)),
+    DvrFormat(720, 536, 60) to CodecRates(Rates(4, 5, 15), Rates(5, 6, 16)),
+    DvrFormat(720, 536, 90) to CodecRates(Rates(5, 6, 18), Rates(6, 7, 20)),
+    DvrFormat(1440, 1080, 30) to CodecRates(Rates(5, 7, 20), Rates(6, 8, 24)),
+)
 
 internal fun bitrateMbps(bits: Int): String = BigDecimal.valueOf(bits.toLong(), 6).stripTrailingZeros().toPlainString()
 
@@ -59,21 +85,23 @@ data class DvrFormat(val width: Int, val height: Int, val fps: Int) {
 }
 
 data class DvrEncoder(val name: String, val bitrates: IntRange, val mime: String)
-internal data class DvrCandidate(val output: DvrFormat, val encoder: DvrEncoder)
+internal data class DvrCandidate(val output: DvrFormat, val encoder: DvrEncoder, val bitrate: Int)
 
 internal object DvrEncoders {
     private val types = listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
 
     /** Try the exact raster then the NTSC crop within each codec family. Codec startup also walks
      * this list, since a vendor can advertise a format and still reject configure() or start(). */
-    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean, bitrate: Int): List<DvrCandidate> =
+    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean, policy: DvrBitrate): List<DvrCandidate> =
         types.flatMap { mime -> DvrFormat.sizes(pal).flatMap { size ->
-            formats[size].orEmpty().filter { it.mime == mime && bitrate in it.bitrates }.map { DvrCandidate(size, it) }
+            formats[size].orEmpty().filter { it.mime == mime }.mapNotNull { encoder ->
+                policy.target(size, encoder)?.let { DvrCandidate(size, encoder, it) }
+            }
         } }
 
-    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean?, bitrate: Int) =
-        (pal == true || candidates(formats, false, bitrate).isNotEmpty()) &&
-        (pal == false || candidates(formats, true, bitrate).isNotEmpty())
+    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean?, policy: DvrBitrate) =
+        (pal == true || candidates(formats, false, policy).isNotEmpty()) &&
+        (pal == false || candidates(formats, true, policy).isNotEmpty())
 
     val byFormat: Map<DvrFormat, List<DvrEncoder>> by lazy {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {

@@ -34,7 +34,7 @@ class FakeEngine : Engine {
     override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
                           done: (String) -> Unit): () -> Unit {
         clipWide = wide
-        clipBitrate = bitrate.target()
+        clipBitrate = DvrEncoders.candidates(dvrFormats(), pal, bitrate).first().bitrate
         clipStopped = false
         clipDone = done
         return { clipStopped = true }

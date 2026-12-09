@@ -605,11 +605,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         val formats = dvrFormats
         val choices = DvrQuality.entries.filter { quality ->
             quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate).target())
+                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
-                "${quality.title} · ${bitrateMbps(DvrBitrate(quality, s.dvrBitrate).target())} Mb/s"
+                bitrateLabel(DvrBitrate(quality, s.dvrBitrate))
         }.toTypedArray()
         AlertDialog.Builder(context).setTitle("Recording bitrate")
             .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
@@ -640,7 +640,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             when {
                 rate == null -> input.error = "Enter a positive bitrate in Mb/s"
                 formats == null -> input.error = "Checking the hardware encoder"
-                !DvrEncoders.supports(formats, pal, rate) ->
+                !DvrEncoders.supports(formats, pal, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
                     input.error = "Unsupported bitrate for this video standard"
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
@@ -654,10 +654,22 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
         dvrFormats = formats
+        syncBitrate()
+    }
+
+    // Show the first encoder's target for the current feed. Before lock we can select a
+    // quality, but the PAL/NTSC raster (and therefore the suggested rate) is still unknown.
+    private fun bitrateLabel(policy: DvrBitrate): String {
+        val rate = if (policy.quality == DvrQuality.CUSTOM) policy.custom else {
+            val pal = recordingPal() ?: return policy.quality.title
+            val formats = dvrFormats ?: return policy.quality.title
+            DvrEncoders.candidates(formats, pal, policy).firstOrNull()?.bitrate ?: return policy.quality.title
+        }
+        return "${policy.quality.title} · ${bitrateMbps(rate)} Mb/s"
     }
 
     private fun syncBitrate() {
-        bitrateButton.text = "${s.dvrQuality.title} · ${bitrateMbps(s.recordingBitrate.target())} Mb/s"
+        bitrateButton.text = bitrateLabel(s.recordingBitrate)
     }
 
     /**
@@ -917,7 +929,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     // ------------------------------------------------------------------------------------------ state
     fun render(new: MenuState) {
+        val standardChanged = new.recordStd != state.recordStd
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
+        if (standardChanged && tab == Tab.RECORDING) syncBitrate()
         statusLine.render(state, isOpen)
         recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
         val caption = when {
