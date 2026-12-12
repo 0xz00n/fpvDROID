@@ -198,6 +198,21 @@ bool CoreKeeper::look() {
 #endif
 }
 
+void calm_thread(const char *what) {
+  const int tid = static_cast<int>(gettid());
+  const int rc = setpriority(PRIO_PROCESS, tid, 10);
+#if defined(__linux__)
+  char name[16];  // the kernel keeps 15 characters
+  std::snprintf(name, sizeof name, "%s", what);
+  pthread_setname_np(pthread_self(), name);
+#endif
+  KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, rc == 0 ? "ok" : "refused");
+#if defined(__linux__)
+  const CoreKeeper once(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
+  (void)once;
+#endif
+}
+
 #if defined(__linux__)
 int fastest_core(bool *alone) {
   int best = -1, as_fast = 0;

@@ -20,6 +20,13 @@ namespace kp {
 // the radio's threads apart.
 void boost_thread(const char *what);
 
+// The other way, for work that must keep out of those threads' way (the DVR's threads): the calling thread at nice
+// 10 and asked once onto the slow cores (cores_named), the same name rule. Threads it starts afterwards inherit
+// both (MediaCodec's and MediaMuxer's own). A plain setpriority, not Android's background group, whose small share
+// of the CPU could starve the encoder's feed. Best effort: logs what the OS allowed; on a chip without slow cores,
+// or when the OS later moves the app between its groups of cores, the thread is wherever the OS puts it.
+void calm_thread(const char *what);
+
 // A number the kernel keeps for a core, from /sys/devices/system/cpu/cpu<cpu>/<leaf>: its capacity (cpu_capacity),
 // or a clock in kHz (cpufreq/cpuinfo_max_freq, the top; cpufreq/scaling_max_freq, the top allowed now;
 // cpufreq/scaling_cur_freq). -1: not readable (no such core or file, or not Linux).

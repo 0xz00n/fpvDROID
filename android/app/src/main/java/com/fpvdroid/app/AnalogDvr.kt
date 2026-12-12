@@ -28,6 +28,8 @@ internal object DvrInput {
     /** After a [draw] of 0: asleep until there may be something to draw, or [detach] (at most 0.1 s). */
     external fun await(handle: Long)
     external fun closeSurface(handle: Long)
+    /** The calling thread out of the way of the radio's: nice 10, on the slow cores (kp::calm_thread). */
+    external fun calmThread(what: String)
 }
 
 /** EGL is thread-affine. The worker that validates the candidate keeps its context and feeds the
@@ -86,6 +88,8 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         check(handle != 0L) { "DVR input is unavailable" }
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
+            // First, so that the codec's and the muxer's threads, which this one starts, inherit its cores.
+            DvrInput.calmThread("DVR output")
             val result = try {
                 saveClip()
             } catch (e: Exception) {
@@ -146,7 +150,11 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = codec.createInputSurface()
                 codec.start()
-                val input = startDvrInput({ DvrInput.openSurface(handle, surface, output.height) },
+                // (ART gives a Java thread its own priority at its start, whatever its starter's: calm it again)
+                val input = startDvrInput({
+                    DvrInput.calmThread("DVR input")
+                    DvrInput.openSurface(handle, surface, output.height)
+                },
                     { feed(codec) }, { DvrInput.closeSurface(handle) })
                 Started(codec, surface, output, input)
             } catch (e: Exception) {

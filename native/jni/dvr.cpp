@@ -4,6 +4,7 @@
 #include "dvr_queue.h"
 #include "dvr_textures.h"
 #include "log.h"
+#include "thread_placement.h"
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
@@ -226,6 +227,11 @@ JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_draw(JNIEnv *, jobject, jl
   return session(h)->draw(finishing);
 }
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_await(JNIEnv *, jobject, jlong h) { session(h)->await(); }
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_calmThread(JNIEnv *env, jobject, jstring what) {
+  const char *name = env->GetStringUTFChars(what, nullptr);
+  kp::calm_thread(name ? name : "dvr");
+  if (name) env->ReleaseStringUTFChars(what, name);
+}
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_closeSurface(JNIEnv *, jobject, jlong h) {
   session(h)->close_surface();
 }
