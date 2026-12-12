@@ -2,21 +2,18 @@ package com.fpvdroid.app
 
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
-import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
-import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -187,8 +184,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
-    private var dvrFormats: Map<DvrFormat, List<DvrEncoder>>? = null
-    private lateinit var bitrateButton: PillButton
+    private lateinit var recordingPage: RecordingPage
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -232,7 +228,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.RECORDING -> buildRecordingPage()
+            Tab.RECORDING -> page().also { recordingPage = RecordingPage(it, s) { state.recordStd } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -408,7 +404,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
-        if (to == Tab.RECORDING) syncBitrate()
+        if (to == Tab.RECORDING) recordingPage.sync()
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -582,94 +578,9 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         return p
     }
 
-    private fun buildRecordingPage(): View = page().apply {
-        addView(SettingRow(context, "Auto-record", "Start after a second of locked analog video",
-            Toggle(context, s.autoRecord) { s.autoRecord = it }))
-        addView(divider(context))
-        addView(SettingRow(context, "Auto-stop", "Save the clip when the picture fades to colour bars",
-            Toggle(context, s.autoStop) { s.autoStop = it }))
-        addView(divider(context))
-        bitrateButton = PillButton(context, s.dvrQuality.title).apply {
-            setOnClickListener { chooseQuality() }
-        }
-        addView(SettingRow(context, "Bitrate", "Native analog video. Set playback shape in View → Aspect ratio.", bitrateButton))
-    }
-
-    private fun saveQuality(quality: DvrQuality, custom: Int = s.dvrBitrate) {
-        if (quality == DvrQuality.CUSTOM) s.dvrBitrate = custom
-        s.dvrQuality = quality
-        syncBitrate()
-    }
-
-    private fun chooseQuality() {
-        val formats = dvrFormats
-        val choices = DvrQuality.entries.filter { quality ->
-            quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate))
-        }
-        val labels = choices.map { quality ->
-            if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
-                bitrateLabel(DvrBitrate(quality, s.dvrBitrate))
-        }.toTypedArray()
-        AlertDialog.Builder(context).setTitle("Recording bitrate")
-            .setSingleChoiceItems(labels, choices.indexOf(s.dvrQuality)) { dialog, index ->
-                dialog.dismiss()
-                val quality = choices[index]
-                if (quality == DvrQuality.CUSTOM) editBitrate() else saveQuality(quality)
-            }.setNegativeButton("Cancel", null).show()
-    }
-
-    private fun editBitrate() {
-        val input = EditText(context).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-            setSingleLine()
-            setText(bitrateMbps(s.dvrBitrate))
-            selectAll()
-            contentDescription = "Bitrate in Mb/s"
-        }
-        val dialog = AlertDialog.Builder(context).setTitle("Recording bitrate (Mb/s)").setView(input)
-            .setNegativeButton("Cancel", null)
-            .setNeutralButton("Use Balanced") { _, _ -> saveQuality(DvrQuality.BALANCED) }
-            .setPositiveButton("Save", null).show()
-        // The platform's default Save handler dismisses even on an invalid entry. Keep the editor open
-        // so the user can correct the number without losing it or changing the previous preference.
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            val rate = parseBitrateMbps(input.text.toString())
-            val formats = dvrFormats
-            val pal = recordingPal()
-            when {
-                rate == null -> input.error = "Enter a positive bitrate in Mb/s"
-                formats == null -> input.error = "Checking the hardware encoder"
-                !DvrEncoders.supports(formats, pal, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
-                    input.error = "Unsupported bitrate for this video standard"
-                else -> {
-                    saveQuality(DvrQuality.CUSTOM, rate)
-                    dialog.dismiss()
-                }
-            }
-        }
-    }
-
-    private fun recordingPal() = when (state.recordStd) { "PAL" -> true; "NTSC" -> false; else -> null }
-
+    /** The hardware encoders the DVR can use, by picture format (DvrEncoders.byFormat), once the app has asked. */
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
-        dvrFormats = formats
-        syncBitrate()
-    }
-
-    // Show the first encoder's target for the current feed. Before lock we can select a
-    // quality, but the PAL/NTSC raster (and therefore the suggested rate) is still unknown.
-    private fun bitrateLabel(policy: DvrBitrate): String {
-        val rate = if (policy.quality == DvrQuality.CUSTOM) policy.custom else {
-            val pal = recordingPal() ?: return policy.quality.title
-            val formats = dvrFormats ?: return policy.quality.title
-            DvrEncoders.candidates(formats, pal, policy).firstOrNull()?.bitrate ?: return policy.quality.title
-        }
-        return "${policy.quality.title} · ${bitrateMbps(rate)} Mb/s"
-    }
-
-    private fun syncBitrate() {
-        bitrateButton.text = bitrateLabel(s.recordingBitrate)
+        recordingPage.formats = formats
     }
 
     /**
@@ -931,7 +842,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun render(new: MenuState) {
         val standardChanged = new.recordStd != state.recordStd
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
-        if (standardChanged && tab == Tab.RECORDING) syncBitrate()
+        if (standardChanged && tab == Tab.RECORDING) recordingPage.sync()
         statusLine.render(state, isOpen)
         recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
         val caption = when {
