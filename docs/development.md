@@ -126,9 +126,12 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   lines, [HDZero](#hdzero)). Where the phone's graphics
   allow it, each strip is drawn straight into the buffer the display is showing, past the compositor: on a Pixel
   8 Pro at 120 Hz the top line is then drawn 5 ms after the adapter took it, where the compositor shows it after
-  34 ms (the app's own readout), for a quarter of a core more. On other phones the strips go to the compositor
-  once a refresh. The Signal tab's numbers include the picture's delay, from the adapter taking its top and
-  bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
+  34 ms (the app's own readout), for a quarter of a core more. Each strip's swap still hands that buffer to the
+  compositor, so that it and the display know it changed: with the compositor taking it at every refresh instead
+  (EGL's auto refresh, up to v0.1.1), Android passes such frames on as unchanged, and a Pixel 10 Pro XL showed a
+  still picture until the screen was tapped. Where a phone's swaps do not reach the compositor (EGL allows that),
+  the log says so and auto refresh is used. On other phones the strips go to the compositor once a refresh. The
+  Signal tab's numbers include the picture's delay, from the adapter taking its top and bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
   default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)). **HDZero hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
   two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).

@@ -18,10 +18,14 @@ public:
 
   // The display says when each present went up (next_frame_id, shown_at).
   bool frame_times() const { return _frame_times; }
-  // No presents are queued on this surface from here on (front-buffer drawing): nothing to give times of.
+  // Front-buffer drawing from here on: what is drawn is on the screen before any present of it goes up, so there is
+  // nothing to give times of.
   void stop_frame_times() { _frame_times = false; }
   // The number of the next present (eglSwapBuffers), for shown_at; 0: none.
   uint64_t next_frame_id() const;
+  // The number the window's next queued frame gets, with or without frame times; 0: not known. A swap that reaches
+  // the compositor moves it on (FrontBuffer checks its swaps by it).
+  uint64_t frame_number() const;
   // When present `id` went up on the display: ns on the steady clock, or one of LatencyMeter's codes (latency.h).
   int64_t shown_at(uint64_t id) const;
 
