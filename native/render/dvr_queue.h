@@ -17,8 +17,6 @@ class DvrQueue {
 public:
   struct Picture {
     FrameBuffer rgbx;
-    uint64_t preview_id = 0;
-    std::chrono::steady_clock::time_point offered;
     int64_t captured_ns = 0;  // steady clock, last row of the field; independent of when the encoder runs
   };
 
@@ -54,7 +52,7 @@ public:
   // Screen has already taken the current rows. The decoder writes every row of a completed
   // field into its own vector, so that entire allocation can move to the worker in O(1).
   // A full queue leaves the decoder's vector in place. Neither thread waits for the other.
-  void offer(const Frame &f, uint64_t preview_id = 0) {
+  void offer(const Frame &f) {
     if (changed.load(std::memory_order_relaxed)) return;
     if (f.width != _width || f.height != _height) {  // another standard's picture, or HDZero's: the clip ends
       changed.store(true, std::memory_order_release);
@@ -72,8 +70,6 @@ public:
       return;
     }
     f.storage->exchange(p.rgbx);
-    p.preview_id = preview_id;
-    p.offered = std::chrono::steady_clock::now();
     p.captured_ns = f.times.t_last > 0 ? int64_t(f.times.t_last * 1e9) :
         std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     _write.store(next(w), std::memory_order_release);
@@ -86,7 +82,6 @@ public:
     const unsigned r = _read.load(std::memory_order_relaxed);
     return r == _write.load(std::memory_order_acquire) ? nullptr : &_slots[r];
   }
-  bool has_backlog() const { return next(_read.load(std::memory_order_relaxed)) != _write.load(std::memory_order_acquire); }
   void release() { _read.store(next(_read.load(std::memory_order_relaxed)), std::memory_order_release); }
   std::atomic<unsigned> dropped{0};
   std::atomic<bool> changed{false};

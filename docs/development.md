@@ -221,24 +221,21 @@ encoders that ask for them) leaves out the outermost two rows at each edge, the 
 
 The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
 completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
-the old picture readable for a strip-mode preview that needs its untouched rows. The encoder worker
-reuses the raw camera rows from the preview after its live swap. Shared GLES textures and fences keep
-an in-flight picture immutable. If the next field already overwrote some top rows, only those rows
-are uploaded from the decoder allocation. A missed presentation, unavailable share group or busy slot
-uses a full upload on the encoder worker. The clip-end log counts each path and reports MiB uploaded
-against the volume of the decoded pictures. A full queue drops a recording picture immediately.
+the old picture readable for a strip-mode preview that needs its untouched rows. The encoder's input worker,
+in an EGL context of its own, uploads each picture from that allocation, draws it resized into the encoder's surface and
+gives the allocation back: the screen's thread does nothing for a clip. The clip-end log counts the pictures and
+the MiB uploaded. A full queue drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
 pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
 leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.
 
 The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
 MediaStore file and the codec take a while to start, and pictures before then would only fill the queue and be
-counted as drops. The input worker sleeps until the decoder offers a picture, the preview has copied one, or the
-clip is stopped (a semaphore: the decode thread's post never waits); at the latest when its picture has waited a
-field for the preview's copy, else a tenth of a second. Both workers run at nice 10 on the phone's slow cores
-(`kp::calm_thread`), out of the way of the decode, DSP and screen threads; MediaCodec's and MediaMuxer's threads,
-started by the output worker, inherit its cores. Not yet measured on a phone: what a recording costs the screen
-thread (the preview's copy, a share group with the encoder's context) and the little cores.
+counted as drops. The input worker sleeps until the decoder offers a picture or the clip is stopped (a semaphore:
+the decode thread's post never waits), at the latest a tenth of a second. Both workers run at nice 10 on the
+phone's slow cores (`kp::calm_thread`), out of the way of the decode, DSP and screen threads; MediaCodec's and
+MediaMuxer's threads, started by the output worker, inherit its cores. Not yet measured on a phone: what the
+upload, a 1.3 or 1.6 MiB picture 60 or 50 times a second, costs a slow core.
 
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
@@ -847,8 +844,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
   synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
-  the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the textures its encoder shares with the
-  screen (`dvr_preview.h`, `dvr_textures.h`) and the resize of its pictures to square pixels (`dvr_resample.h`).
+  the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the resize of its pictures to square
+  pixels (`dvr_resample.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
   The DVR's input to its encoder is `dvr.cpp` ([Android analog DVR](#android-analog-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live

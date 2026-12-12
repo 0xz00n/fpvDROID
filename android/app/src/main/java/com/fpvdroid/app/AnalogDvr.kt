@@ -24,7 +24,7 @@ internal object DvrInput {
     external fun dispose(handle: Long): Int
     external fun openSurface(handle: Long, surface: Surface, width: Int, height: Int): Boolean
     /** 1 submitted, 0 empty, -1 graphics error, -2 the queue emptied after the video standard changed. */
-    external fun draw(handle: Long, finishing: Boolean): Int
+    external fun draw(handle: Long): Int
     /** After a [draw] of 0: asleep until there may be something to draw, or [detach] (at most 0.1 s). */
     external fun await(handle: Long)
     external fun closeSurface(handle: Long)
@@ -184,7 +184,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         try {
             while (!abortInput) {
                 val finishing = stopAt != 0L
-                when (DvrInput.draw(handle, finishing)) {
+                when (DvrInput.draw(handle)) {
                     1 -> continue
                     -1 -> error("Cannot submit picture to encoder")
                     -2 -> break
