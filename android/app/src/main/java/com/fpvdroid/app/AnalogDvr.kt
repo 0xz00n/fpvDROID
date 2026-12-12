@@ -16,7 +16,8 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import kotlin.concurrent.thread
 
-/** JNI owns the picture pool for one clip. Only the input worker uses the last three surface operations. */
+/** JNI owns the picture pool for one clip. Only the input worker uses the last three surface operations. The
+ * decoder's pictures go to the clip from the first [openSurface] that succeeds until [detach]. */
 internal object DvrInput {
     external fun begin(height: Int): Long
     external fun detach(handle: Long)

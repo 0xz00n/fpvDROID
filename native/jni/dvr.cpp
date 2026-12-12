@@ -34,6 +34,7 @@ struct Session {
   GLuint texture = 0, framebuffer = 0;
   kp::DvrTextures snapshots;
   uint64_t group = 0;
+  bool detached = false;  // under gate: stopped; a surface that opens after this takes no pictures
   unsigned reused = 0, patched = 0, uploaded = 0;
   uint64_t upload_rows = 0;
   EGLint out_w = 0, out_h = 0;
@@ -163,6 +164,8 @@ struct Session {
 
 // Only attaching/detaching takes this mutex on a control thread. The decoder's try-lock can never hold
 // up live video. Detach waits out the last buffer exchange before the activity can dispose of this session.
+// A session is attached when its encoder's surface has opened, not at begin(): opening the MediaStore file and
+// starting the codec take a while, and pictures offered before then would only fill the queue and count as drops.
 std::mutex gate;
 std::atomic<Session *> active{nullptr};
 Session *session(jlong handle) { return reinterpret_cast<Session *>(handle); }
@@ -193,19 +196,20 @@ extern "C" {
 JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_DvrInput_begin(JNIEnv *, jobject, jint height) {
   if (height != 484 && height != 576) return 0;
   try {
-    auto s = std::make_unique<Session>(height);
-    std::lock_guard l(gate);
-    if (active.load()) return 0;
-    active.store(s.get());
-    return reinterpret_cast<jlong>(s.release());
+    return reinterpret_cast<jlong>(new Session(height));
   } catch (const std::bad_alloc &) { return 0; }
 }
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, jlong handle) {
   std::lock_guard l(gate);
+  session(handle)->detached = true;
   if (active.load() == session(handle)) active.store(nullptr);
 }
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface, jint height) {
-  return session(h)->open(env, surface, height);
+  Session *s = session(h);
+  if (!s->open(env, surface, height)) return false;
+  std::lock_guard l(gate);
+  if (!s->detached && !active.load()) active.store(s);
+  return true;
 }
 JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_draw(JNIEnv *, jobject, jlong h, jboolean finishing) {
   return session(h)->draw(finishing);
