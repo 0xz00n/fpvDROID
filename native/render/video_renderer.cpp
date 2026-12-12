@@ -292,7 +292,10 @@ void VideoRenderer::paint(unsigned target, int view_w, int view_h, const ViewOpt
   glUseProgram(_prog);
   glActiveTexture(GL_TEXTURE0);
   glBindVertexArray(_vao);
-  glEnable(GL_BLEND);
+  // A band (draw_band) is of the picture alone, whose alpha is 1: drawn without blending, the same pixels, but what
+  // is under them is not read. With front-buffer drawing that is the buffer the display shows, and on a Galaxy Tab
+  // S9+ (Adreno 740) blending over it laid a layer of static over the picture (issue #65).
+  if (!part) glEnable(GL_BLEND);
   glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
   glEnable(GL_SCISSOR_TEST);
   // in the preview: the picture as the screen would show it at its own size, one of it

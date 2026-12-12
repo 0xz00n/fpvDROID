@@ -141,14 +141,15 @@ inline float median3(float a, float b, float s) {
 // The sync path's low-pass into lp, behind the two before (through the notch chain, or without it in a loop of its
 // own), then the median of each three of those, a loop of straight arrays that the compilers make vectors of. (On a
 // phone's cores that is quicker than the median in the low-pass's loop.)
-void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw) {
+void PictureFilters::run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings) {
   float lp[kPiece + 2];
   lp[0] = _sync.b, lp[1] = _sync.a;
   if (raw) {
     Biquad ls = _sync.lp;
     for (size_t k = 0; k < cnt; k++) lp[k + 2] = ls.run(d[k]);
     _sync.lp = ls;
-    R.put_raw(d, cnt);
+    if (rings) R.put_raw(d, cnt);
+    else R.w += cnt;
   } else {
     notch(R, d, cnt, lp + 2);
   }

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed launcher icon: the tablet and FPV in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.65"
+        android:strokeLineJoin="miter"
+        android:pathData="M29.43,36.52 L78.57,36.52 C79.61,36.52 80.46,37.37 80.46,38.41 L80.46,69.59 C80.46,70.63 79.61,71.48 78.57,71.48 L29.43,71.48 C28.39,71.48 27.54,70.63 27.54,69.59 L27.54,38.41 C27.54,37.37 28.39,36.52 29.43,36.52 Z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.42"
+        android:strokeLineJoin="miter"
+        android:pathData="M31.32,40.3 L76.68,40.3 L76.68,67.7 L31.32,67.7 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M38.37,43.72 L47.5,43.72 L46.8,47.68 L41.63,47.68 L40.76,52.67 L44.5,52.67 L43.8,56.64 L40.06,56.64 L38.71,64.28 L34.74,64.28 Z M45.23,64.28 L48.85,43.72 L54.78,43.72 C58.05,43.72 60.19,46.57 59.57,50.09 C58.95,53.61 55.8,56.47 52.53,56.47 L50.57,56.47 L49.19,64.28 Z M52.12,47.68 L54.08,47.68 C55.16,47.68 55.84,48.76 55.61,50.09 C55.37,51.42 54.31,52.5 53.23,52.5 L51.27,52.5 Z M60.54,43.72 L64.61,43.72 L65.06,54.19 L69.2,43.72 L73.26,43.72 L65.12,64.28 L61.43,64.28 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,37.94 C54.39,37.94 54.71,38.25 54.71,38.64 C54.71,39.04 54.39,39.35 54,39.35 C53.61,39.35 53.29,39.04 53.29,38.64 C53.29,38.25 53.61,37.94 54,37.94 Z" />
+</vector>

@@ -21,7 +21,7 @@ endif()
 # HDZero: kepyur's decoder (dsp/hdz/README.md), unchanged. -ffast-math lets complex multiplies inline (no NaN-checking
 # __mulsc3) and float sums vectorise
 set(HDZ_DSP_SOURCES dsp/hdz/tables.cpp dsp/hdz/blocks.cpp dsp/hdz/resample.cpp dsp/hdz/fft.cpp dsp/hdz/frontend.cpp
-    dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
+    dsp/hdz/channel.cpp dsp/hdz/datalink.cpp dsp/hdz/hdz.cpp dsp/hdz/select.cpp)
 add_library(hdz_dsp STATIC ${HDZ_DSP_SOURCES})
 target_include_directories(hdz_dsp PUBLIC dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math -Wall -Wextra)
@@ -108,9 +108,18 @@ if(NOT ANDROID)
   endif()
 endif()
 
-# ---- unit tests (desktop only): ctest --test-dir <build dir> ----
+# ---- unit tests (desktop only): ctest --test-dir <build dir> -j <how many at once> ----
 if(NOT ANDROID)
   enable_testing()
+  # A test program whose cases have names (tests/cases.h) gets a ctest entry a case, NAME.CASE, the program run with
+  # that case alone: ctest -j then runs its cases side by side. ctest asks the program for the names when it runs
+  # (cmake/case_tests.cmake), as CMake's gtest_discover_tests does.
+  set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/cmake/case_tests.cmake)
+  function(kp_case_tests name target)
+    set(entries ${CMAKE_CURRENT_BINARY_DIR}/${name}_cases.cmake)
+    file(GENERATE OUTPUT ${entries} CONTENT "kp_case_entries(${name} \"$<TARGET_FILE:${target}>\")\n")
+    set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES ${entries})
+  endfunction()
   # the radio's rules that need no adapter: the sources themselves, so this builds with FPVDROID_RADIO off too
   add_executable(kp_radio_tests tests/radio_tests.cpp radio/blind_spot_repair.cpp radio/combine.cpp
                  radio/fallback_policy.cpp radio/frame_gate.cpp radio/gain_control.cpp radio/recording.cpp
@@ -135,7 +144,7 @@ if(NOT ANDROID)
   add_executable(kp_weak_signal_tests tests/weak_signal_tests.cpp)
   target_link_libraries(kp_weak_signal_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_weak_signal_tests PRIVATE -O2 -Wall -Wextra)
-  add_test(NAME weak_signal COMMAND kp_weak_signal_tests)
+  kp_case_tests(weak_signal kp_weak_signal_tests)
   # the adapter's DC filter undone, on a carrier the test makes itself and puts through a model of the chip
   add_executable(kp_dc_tests tests/dc_restore_tests.cpp)
   target_link_libraries(kp_dc_tests PRIVATE fpvdroid_dsp)
@@ -147,6 +156,14 @@ if(NOT ANDROID)
   target_link_libraries(kp_spectrum_tests PRIVATE fpvdroid_dsp)
   target_compile_options(kp_spectrum_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME spectrum COMMAND kp_spectrum_tests)
+  # the front end's demod() half and its channel filter, on carriers the test makes itself: what the discriminator
+  # reads at 20 and at 40 MS/s, and a stream cut into calls of any length. Built whenever the decoder tests are, so
+  # that a build that names its targets (scripts/build-desktop.sh) has it for ctest to run
+  add_executable(kp_demod_tests tests/demod_tests.cpp)
+  target_link_libraries(kp_demod_tests PRIVATE fpvdroid_dsp)
+  target_compile_options(kp_demod_tests PRIVATE -O2 -Wall -Wextra)
+  add_dependencies(kp_decoder_tests kp_demod_tests)
+  add_test(NAME demod COMMAND kp_demod_tests)
   # the Spectrum tab telling DJI, HDZero and other digital signals apart, from sweep steps of synthetic IQ
   add_executable(kp_digital_tests tests/digital_tests.cpp radio/sweep.cpp)
   target_include_directories(kp_digital_tests PRIVATE radio tools)
@@ -165,7 +182,14 @@ if(NOT ANDROID)
   target_include_directories(kp_hdz_tests PRIVATE tools radio)
   target_link_libraries(kp_hdz_tests PRIVATE fpvdroid_dsp hdz_dsp)
   target_compile_options(kp_hdz_tests PRIVATE -O2 -Wall -Wextra)
-  add_test(NAME hdz COMMAND kp_hdz_tests)
+  kp_case_tests(hdz kp_hdz_tests)
+  # ... and the rules its front end goes by, each by itself on numbers: a symbol's kind (dsp/hdz/symbol_kind.h), the
+  # mode the frames and the VTX's status say (dsp/hdz/mode.h)
+  add_executable(kp_hdz_rules_tests tests/hdz_rules_tests.cpp)
+  target_include_directories(kp_hdz_rules_tests PRIVATE tools)
+  target_link_libraries(kp_hdz_rules_tests PRIVATE hdz_dsp)
+  target_compile_options(kp_hdz_rules_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME hdz_rules COMMAND kp_hdz_rules_tests)
   if(FPVDROID_RADIO)
     # ... and one HDZero watch's decoder as the radio runs it (radio/hdz_watch.h): the adapter's banks in, pictures
     # out of its threads. With the radio: it reads the adapter's words (wifi-sdr)
@@ -175,7 +199,32 @@ if(NOT ANDROID)
     target_link_libraries(kp_hdz_watch_tests PRIVATE fpvdroid_dsp hdz_dsp wsdrcore Threads::Threads)
     target_compile_options(kp_hdz_watch_tests PRIVATE -O2 -Wall -Wextra)
     add_test(NAME hdz_watch COMMAND kp_hdz_watch_tests)
+    # One entry, its watches one after another (each has the radio's threads, at the adapter's pace), and so the
+    # longest by half: about 30 s. ctest -j begins with it, in a build folder where it has not timed the tests yet too
+    # (there it begins them in this file's order, and all of them would wait on this one for 10 s more)
+    set_tests_properties(hdz_watch PROPERTIES COST 30)
   endif()
+  # where the radio's threads run: the cores a thread can be kept on, by name (radio/thread_placement.h)
+  add_executable(kp_placement_tests tests/placement_tests.cpp radio/thread_placement.cpp)
+  target_include_directories(kp_placement_tests PRIVATE radio)
+  target_link_libraries(kp_placement_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_placement_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME placement COMMAND kp_placement_tests)
+  if(FPVDROID_RADIO)
+    # the framing of the adapter's stream (wifi-sdr's BankAssembler, stream88xx.h), fed the transfers a phone's
+    # stream was made of: what costs a bank, what still ends the run, and that no wrong bank comes out
+    add_executable(kp_stream_tests tests/stream_tests.cpp)
+    target_link_libraries(kp_stream_tests PRIVATE wsdrcore)
+    target_compile_options(kp_stream_tests PRIVATE -O2 -Wall -Wextra)
+    add_test(NAME stream COMMAND kp_stream_tests)
+  endif()
+  # the lost-blocks rule of the fallback from 40 to 20 MS/s that lets one spell pass (radio/fallback_policy.h), on
+  # the losses of the phones' own watches, and FallbackPolicy itself on the same polls
+  add_executable(kp_fallback_tests tests/fallback_tests.cpp radio/fallback_policy.cpp)
+  target_include_directories(kp_fallback_tests PRIVATE radio)
+  target_link_libraries(kp_fallback_tests PRIVATE fpvdroid_dsp Threads::Threads)
+  target_compile_options(kp_fallback_tests PRIVATE -O2 -Wall -Wextra)
+  add_test(NAME fallback COMMAND kp_fallback_tests)
   # the screen's picture delay (render/latency.h: no GL in it)
   add_executable(kp_screen_tests tests/screen_tests.cpp render/latency.cpp)
   target_include_directories(kp_screen_tests PRIVATE render dsp)

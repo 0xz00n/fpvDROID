@@ -189,12 +189,14 @@ private:
   bool _decimate;
   static constexpr int kHb = 23;   // halfband taps
   static constexpr int kTab = 4096;  // mixer table / chunk length
+  static constexpr int kHbGroups = 4;  // the halfband takes so many groups of four outputs a pass (demod)
   float _h[kHb];
   std::vector<float> _tr, _ti;     // step^i, i < kTab
   cf _stepN{1, 0}, _rot{1, 0}, _dc{}, _prev{1, 0};
-  std::vector<float> _wr, _wi;     // mixed samples with kHb-1 of history in front (and one more, see demod)
-  // At 40 MS/s: the halfband's input at the even places of its windows (_er, _ei) and the odd (_cr, _ci), and its
-  // output with room in front for the channel filter's history (_yr, _yi)
+  std::vector<float> _wr, _wi;     // at 20 MS/s: mixed samples, with room in front for the channel filter's history
+  // At 40 MS/s: the mixed samples at the even places of the halfband's windows (_er, _ei) and half of those at the
+  // odd (_cr, _ci), each with kHb / 2 places of history in front, and the halfband's output with room in front for
+  // the channel filter's history (_yr, _yi)
   std::vector<float> _er, _ei, _cr, _ci;
   std::vector<float> _yr, _yi;
   int _phase = 0;                  // start of the next halfband window in the next chunk (0 or 1)

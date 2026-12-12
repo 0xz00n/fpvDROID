@@ -19,12 +19,14 @@ class Resampler {
   // offset_hz: where the carrier sits in the input; the output has it at 0 Hz, at the band's rate (msps(band)).
   explicit Resampler(double offset_hz, Band band = Band::Wide);
   size_t capacity(size_t pairs) const { return pairs * up_ / DOWN + 2; }  // the most process writes for `pairs`
-  // Take the input's offset out before the mixer: the mean of each whole BLOCK of inputs, as a running mean of the
-  // last 64, comes off the blocks after it. For two antennas (the 8812BU's path B has ~21 LSB, 12 dB over one
-  // carrier: on a channel tuned without a shift it fills the signal's empty centre). Call before the first process.
-  void remove_dc() { dc_ = true; }
-  // Shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold capacity(pairs) values.
-  // State carries across calls: any chunking gives the same output. Returns the number of values written.
+  // Take the input's own offset out, shift by -offset_hz, scale by 1 / 32768, resample. `out` must hold
+  // capacity(pairs) values. State carries across calls: any chunking gives the same output. Returns the number of
+  // values written.
+  // The offset is the adapter's (its LO leak: about 10 LSB on path A and 6 on path B in the phone's recordings), at
+  // the samples' centre: on the signal's data carriers on six of the eight R channels, in its empty centre, where the
+  // front end reads the noise, on the other two (fpvDROID's: docs/development.md, HDZero, "The adapter's offset").
+  // What comes off is the mean of each whole BLOCK of inputs, as a running mean of the last 64, off the blocks after
+  // it.
   size_t process(const int16_t *iq, size_t pairs, std::complex<float> *out);
 
   static constexpr int DOWN = 40, TAPS = 24;  // the input's rate, MS/s; taps per polyphase branch
@@ -40,10 +42,9 @@ class Resampler {
   std::vector<float> osc_r_, osc_i_;         // mixer: exp(2 pi i cycles_per_sample n) for the inputs of this BLOCK
   double cycles_per_sample_;
   uint64_t n_ = 0;                           // input samples so far
-  bool dc_ = false;
-  int32_t sum_i_ = 0, sum_q_ = 0;            // remove_dc: this BLOCK's inputs so far (4096 x 32768 fits)
+  int32_t sum_i_ = 0, sum_q_ = 0;            // the input's offset: this BLOCK's inputs so far (4096 x 32768 fits)
   double mean_i_ = 0, mean_q_ = 0;           // what comes off now
-  int dc_blocks_ = 0;
+  int dc_blocks_ = 0;                        // the BLOCKs in it, up to 64
 };
 
 // Two-antenna input (the 8812BU's path A and path B): B delayed to line up with A.

@@ -579,6 +579,79 @@ static void smooth_lines_stay_between_their_neighbours() {
   }
 }
 
+// Smooth lines against the same frame worked out one pixel at a time, as deinterlace.h has it: for each pixel of a
+// line made up, the direction of the five (those that stay inside the row) whose two brightnesses (R + 2 G + B)
+// are nearest, straight down at an advantage, the first of them in a tie; per byte the mean of the two pixels
+// that way, kept between the pixels straight above and below. Byte for byte the same: for noise (every direction
+// taken), a soft slope (straight down throughout), a slope with noise and edges in it (both in one row), for rows
+// shorter and longer than the Deinterlacer's passes of 16 and of 4 pixels, both fields, and a frame put together in
+// strips.
+static void smooth_lines_pixel_by_pixel() {
+  const auto reference = [](const std::vector<uint8_t> &f, bool upper, int W, int A) {
+    std::vector<uint8_t> out(static_cast<size_t>(W) * 4 * 2 * A);
+    const auto px = [&](int r, int x) { return f.data() + (static_cast<size_t>(r) * W + x) * 4; };
+    const auto lum = [&](int r, int x) { return px(r, x)[0] + 2 * px(r, x)[1] + px(r, x)[2]; };
+    for (int y = 0; y < 2 * A; y++) {
+      uint8_t *o = out.data() + static_cast<size_t>(y) * W * 4;
+      const int r = y >> 1;
+      if ((y & 1) == (upper ? 0 : 1)) {  // one of the field's own rows
+        std::copy(px(r, 0), px(r, 0) + W * 4, o);
+        continue;
+      }
+      const int rp = upper ? r : std::max(r - 1, 0), rq = upper ? std::min(r + 1, A - 1) : r;
+      for (int x = 0; x < W; x++) {
+        int best = 0, cost = 1 << 30;
+        for (int d = -2; d <= 2; d++) {
+          if (x + d < 0 || x + d >= W || x - d < 0 || x - d >= W) continue;
+          const int c = std::abs(lum(rp, x + d) - lum(rq, x - d)) + (d ? 24 + 8 * std::abs(d) : 0);
+          if (c < cost) cost = c, best = d;
+        }
+        for (int c = 0; c < 4; c++) {
+          const int above = px(rp, x)[c], below = px(rq, x)[c];
+          const int mean = (px(rp, x + best)[c] + px(rq, x - best)[c] + 1) / 2;
+          o[x * 4 + c] = static_cast<uint8_t>(std::clamp(mean, std::min(above, below), std::max(above, below)));
+        }
+      }
+    }
+    return out;
+  };
+  Noise nz{0x2545f4914f6cdd1dull};
+  Deinterlacer deint;
+  int frames = 0, off = 0, strips_off = 0;
+  for (const int W : {1, 2, 3, 4, 5, 6, 7, 9, 17, 18, 19, 21, 22, 23, 37, 64, 720}) {
+    for (const int A : {1, 2, 7}) {
+      for (int kind = 0; kind < 4; kind++) {
+        std::vector<uint8_t> field(static_cast<size_t>(W) * 4 * A);
+        for (int r = 0; r < A; r++) {
+          for (int x = 0; x < W; x++) {
+            uint8_t *p = field.data() + (static_cast<size_t>(r) * W + x) * 4;
+            const bool noisy = kind == 0 || (kind == 2 && x % 48 >= 24) || (kind == 3 && nz.uniform() < 0.03);
+            const bool edge = kind >= 2 && (x + 2 * r) % 40 < 3;
+            for (int c = 0; c < 4; c++) {
+              const double slope = 40 + 150.0 * x / W + 6 * r + 10 * c;
+              p[c] = static_cast<uint8_t>(noisy ? nz.uniform() * 256 : edge ? 250 - 60 * c : slope);
+            }
+          }
+        }
+        for (const bool upper : {true, false}) {
+          const std::vector<uint8_t> want = reference(field, upper, W, A);
+          std::vector<uint8_t> whole(want.size(), 0x55), parts(want.size(), 0xaa);
+          deint.smooth(field.data(), upper, W, A, whole.data(), 0, 2 * A);
+          for (int y = 0; y < 2 * A; y += 3) deint.smooth(field.data(), upper, W, A, parts.data(), y, y + 3);
+          frames++;
+          off += whole != want;
+          strips_off += parts != want;
+        }
+      }
+    }
+  }
+  CHECK(frames == 17 * 3 * 4 * 2 && off == 0);
+  CHECK(strips_off == 0);
+  if (shown(off == 0 && strips_off == 0))
+    std::fprintf(stderr, "  smooth lines: %d frames, %d differ from the pixel-by-pixel frame, %d in strips\n", frames, off,
+                 strips_off);
+}
+
 // ---------------------------------------------------------------------------------------- the comb filter
 
 // The clean signal in colour, every line alike: a burst on the back porch, and across the picture what paint(us)
@@ -858,6 +931,7 @@ int main() {
   a_new_rhythm_is_believed();
   levels_and_flywheel_together_and_apart();
   smooth_lines_stay_between_their_neighbours();
+  smooth_lines_pixel_by_pixel();
   stripes_at_the_subcarrier_stay_brightness();
   flat_colours_come_out_as_sent();
   a_third_of_the_burst_keeps_the_colour();

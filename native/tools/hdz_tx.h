@@ -8,20 +8,22 @@
 //   carriers -444..444 in use, the centre ones (-8..3) empty.
 // - 24 continual pilots (tables.h PILOTS, with their signs), and scattered pilots on every 8th carrier (4 mod 8),
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
-// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 QPSK-like ones
-//   (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3 (720p60,
-//   to symbol 18), 19 (1080p30, to 34) or 39 (540p90 crop, to 54), and for the modes not measured as many as their
-//   cells leave room for, in front as 540p90 crop's (header_end: 960x720p60 to 57, 540p90 to 39, 540p60 to 37: the
-//   decoder is told their picture may begin at 19, and must pass over the rest); then the picture: its cells on each
-//   symbol's data
-//   carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels 1 and 2. Some
-//   symbols in the picture are of the header's kind and carry no cells, as the real VTX's were seen to (mode.h): in
-//   540p90 crop one in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long frame's last,
-//   in 1080p30 21 (one in 39 from symbol 40 here; the real VTX's are uneven); 540p90 and 540p60 here as 540p90 crop,
-//   960x720p60 as 720p60 (its odd symbol at 200). So a frame's picture symbols come
-//   short of its picture, and the rest of its cells go in the next frame's symbols before its header, as the VTX
-//   sends them: symbol 2 (720p60 and 1080p30: their symbols 0 and 1 are of the header's kind), 540p90 crop symbols 0
-//   to 2 (mode.h TAIL_END; 540p90 and 540p60 as it); their carriers past those cells random 16QAM. (carries_cells.)
+// - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
+//   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
+//   (720p60, to symbol 18), 19 (1080p30, to 34), 39 (540p90 crop, to 54), 22 or 23 (540p90 and 540p60, to 37 or 38:
+//   540p90's to 37 in the first four frames after a long one, 540p60's in two frames of 60, each after a long one),
+//   and for 960x720p60, not measured, as many as its cells leave room for, in front as 540p90 crop's (header_end: to
+//   57; the decoder is told its picture may begin at 19, and must pass over the rest); then the picture: its cells on
+//   each symbol's data carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels
+//   1 and 2. Some symbols in the picture are of the header's kind and carry no cells, as the real VTX's were seen to
+//   (mode.h): in 540p90 crop one in 62, in 720p60 one a frame (symbol 23 here; the VTX's falls anywhere) and a long
+//   frame's last, in 1080p30 21 (one in 39 from symbol 40 here; the real VTX's are uneven), in 540p90 as many as leave
+//   241 symbols of cells in the frame, 4 or 5 (55 apart from the picture's fourth symbol here; the real VTX's 37 to 66
+//   apart, a long frame's last symbol carrying cells); 540p60 here as 540p90 crop, 960x720p60 as 720p60 (its odd
+//   symbol at 200). So a frame's picture symbols come short of its picture, and the rest of its cells go in the next
+//   frame's symbols before its header, as the VTX sends them: symbol 2 (720p60, 1080p30 and 540p90: their symbols 0
+//   and 1 are of the header's kind), 540p90 crop symbols 0 to 2 (mode.h TAIL_END; 540p60 as it); their carriers past
+//   those cells random 16QAM. (carries_cells.)
 // - The picture's blocks (dsp/hdz/blocks.cpp): only each block's mean is sent (and the first three ripples at their
 //   least, which a block cannot leave out: about one level), so the picture is made of flat 8 x 8 blocks of brightness
 //   and 16 x 8 blocks of colour.
@@ -199,6 +201,13 @@ inline cf qam(unsigned bits) {
   const float im = (bits & 8 ? 0.894f : 0.447f) * (bits & 2 ? 1.f : -1.f);
   return {re, im};
 }
+// A point of a symbol of the header's kind, two bits: one of four on the axes, 1.3 the 16QAM's mean power (as a real
+// VTX's are: measured on the phone's recordings in 720p60, 540p90 crop and 1080p30, 1.26 to 1.35, their cells at 0
+// and 90 degrees where the 16QAM's lie around 45: dsp/hdz/symbol_kind.h picture_cells)
+inline cf axis_point(unsigned bits) {
+  constexpr float A = 1.14f;  // sqrt(1.3)
+  return bits & 1 ? cf(bits & 2 ? A : -A, 0) : cf(0, bits & 2 ? A : -A);
+}
 
 // ---- the frame ----
 
@@ -213,23 +222,44 @@ inline int pilot_phase(uint64_t sym) { return int((4 - sym % 4) % 4); }
 // Symbols in frame number `frame`: every long_every-th is one longer.
 inline int frame_length(const hdz::Mode &m, int frame) { return m.frame + (frame % m.long_every == m.long_every - 1); }
 
-// A frame's first symbol of its own picture: the header and the symbols of its kind after it end here. (The modes
-// not measured: as many as leave their last cells to the next frame's first symbols, as the measured modes' are.)
-inline int header_end(const hdz::Mode &m) {
+// Where a transmitter is `t` seconds after its first sample (its clock_ppm 0): the frame's number, and how many
+// symbols into that frame it is (a symbol's number and how much of it is sent). For a fade over given symbols of
+// given frames.
+struct Place {
+  int frame;
+  double symbol;
+};
+inline Place place_at(const hdz::Mode &m, double t) {
+  const double sym = t / m.symbol_s(), in_cycle = std::fmod(sym, m.cycle());  // symbols sent, and of this cycle
+  const int cycles = int((sym - in_cycle) / m.cycle());  // whole cycles of long_every frames: each one's last is long
+  const int f = std::min(int(in_cycle / m.frame), m.long_every - 1);
+  return {cycles * m.long_every + f, in_cycle - double(f) * m.frame};
+}
+
+// Frame number `frame`'s first symbol of its own picture: the header and the symbols of its kind after it end here.
+// (960x720p60, not measured: as many as leave its last cells to the next frame's first symbols, as the measured
+// modes' are.)
+inline int header_end(const hdz::Mode &m, int frame) {
   if (&m == &hdz::k720p60) return 19;
   if (&m == &hdz::k960x720p60) return 58;
-  if (&m == &hdz::k540p90) return 40;
-  if (&m == &hdz::k540p60) return 38;
+  if (&m == &hdz::k540p90) return frame % m.long_every < 4 ? 38 : 39;  // (frame long_every - 1 is the long one)
+  if (&m == &hdz::k540p60) return frame % 30 == 12 ? 38 : 39;  // (frames 12 and 42 of 60 come after a long one)
   return m.picture_from;
 }
 
-// Whether a frame's symbol fsym carries cells of the picture stream; the others are of the header's kind. sym: the
-// symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
-inline bool carries_cells(const hdz::Mode &m, int fsym, uint64_t sym) {
-  const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p90 || &m == &hdz::k540p60;
+// Whether frame number `frame`'s symbol fsym carries cells of the picture stream; the others are of the header's
+// kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
+inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym) {
+  const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p60;
   if (fsym <= hdz::TAIL_END) return as_crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
-  if (fsym < header_end(m) || fsym >= m.frame) return false;             // the header; a long frame's last symbol
+  const int from = header_end(m, frame);
+  if (fsym < from) return false;  // the header
   // the picture, less its odd symbols
+  if (&m == &hdz::k540p90) {  // as many as leave the frame 241 symbols of cells, a long frame's last symbol among those
+    const int odd = frame_length(m, frame) - from - 241, k = fsym - from - 3;
+    return !(k >= 0 && k % 55 == 0 && k / 55 < odd);
+  }
+  if (fsym >= m.frame) return false;  // a long frame's last symbol
   if (as_crop90) return sym % 62 != 0;
   if (&m == &hdz::k1080p30) return fsym < 40 || (fsym - 40) % 39 != 0;
   return fsym != (&m == &hdz::k960x720p60 ? 200 : 23);
@@ -297,6 +327,14 @@ struct Options {
   int b_lead = 6;
   // Each antenna's amplitude against time (s, from the first sample), for fades; empty: 1.
   std::function<double(double)> fade_a, fade_b;
+  // The adapter's own offset on each antenna's samples (its LO leak, at the samples' centre, past its DC canceller):
+  // I and Q, in 12-bit ADC units. The 8812BU's path A has about (-9, +4), its path B (+4.5, +3) in the phone's
+  // recordings (docs/development.md, HDZero, "The adapter's offset").
+  std::complex<double> leak_a = 0, leak_b = 0;
+  // The adapter's DC canceller on each antenna, as the 8812BU has it (a notch at the samples' 0 Hz, its signal 3 dB
+  // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
+  // (Hz); 0: none.
+  double dc_notch_hz = 0;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
   uint64_t seed = 1;
 };
@@ -346,6 +384,15 @@ public:
     // B is the signal b_lead samples on: at the mixer's phase that far on too
     const cf turn_b = std::polar(float(_o.b_gain), float(_o.b_phase + w * _o.b_lead));
     float ga = 1, gb = 1;
+    const double notch = 2 * M_PI * _o.dc_notch_hz / kFs;  // the DC canceller's step towards each sample
+    // An antenna's sample s with its noise, through the DC canceller (dc_notch_hz: what it has followed of the samples,
+    // dc, comes off them), with the adapter's leak on it, quantized into iq
+    const auto put = [&](cf s, std::complex<double> &dc, std::complex<double> leak, int16_t *iq) {
+      const double ni = nd(_rng), nq = nd(_rng);
+      std::complex<double> x(s.real() + ni, s.imag() + nq);
+      if (notch > 0) dc += notch * (x - dc), x -= dc;
+      iq[0] = quant(x.real() + leak.real()), iq[1] = quant(x.imag() + leak.imag());
+    };
     for (size_t i = 0; i < pairs; i++) {
       while (_clean.size() < size_t(_o.b_lead) + 1) _clean.push_back(clean_sample());
       if (_k % 4096 == 0) _osc = std::polar(1.0, w * double(_k));  // the oscillator re-seeded from its exact phase
@@ -355,14 +402,8 @@ public:
         gb = _o.fade_b ? float(_o.fade_b(t + _o.b_lead / kFs)) : 1.f;
       }
       const cf osc(float(_osc.real()), float(_osc.imag()));
-      const cf sa = _clean[0] * osc * ga;
-      a[2 * i] = quant(sa.real() + nd(_rng));
-      a[2 * i + 1] = quant(sa.imag() + nd(_rng));
-      if (b) {
-        const cf sb = _clean[size_t(_o.b_lead)] * osc * turn_b * gb;
-        b[2 * i] = quant(sb.real() + nd(_rng));
-        b[2 * i + 1] = quant(sb.imag() + nd(_rng));
-      }
+      put(_clean[0] * osc * ga, _dc_a, _o.leak_a, a + 2 * i);
+      if (b) put(_clean[size_t(_o.b_lead)] * osc * turn_b * gb, _dc_b, _o.leak_b, b + 2 * i);
       _clean.erase(_clean.begin());
       _osc *= step;
       _k++;
@@ -404,8 +445,8 @@ private:
     // One stream of cells, a picture after the other. A picture's begins with its frame's own picture symbols, so
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
-    if (_fsym == header_end(m)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _fsym, _sym);
+    if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
+    const bool cells = carries_cells(m, _frame, _fsym, _sym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};
@@ -419,9 +460,9 @@ private:
     for (int i = 0; i < 24; i++) v[hdz::PILOTS[i] + 513] = float(hdz::PILOT_SIGNS[i]);
     for (int j = 0; j < N; j++) {
       if (!L.band[j] || L.pilot[j] || scattered[j] || L.hole[j]) continue;
-      // a symbol of the header's kind: QPSK on the 16QAM's corners, which the decoder tells from the picture's points
-      // by their size
-      if (!cells && L.data[j]) v[j] = qam(bits16(_rng) | 12);
+      // a symbol of the header's kind: its points on the axes, which the decoder tells from the picture's 16QAM by
+      // how they lie and by their size
+      if (!cells && L.data[j]) v[j] = axis_point(bits16(_rng));
       else v[j] = qam(bits16(_rng));
     }
     if (cells)
@@ -459,6 +500,7 @@ private:
   std::vector<cf> _clean;  // 40 MS/s samples of the signal made ahead (path B's lead)
   uint64_t _k = 0, _k_clean = 0;  // output samples given; clean samples made
   std::complex<double> _osc{1, 0};  // the mixer at sample _k
+  std::complex<double> _dc_a = 0, _dc_b = 0;  // what each antenna's DC canceller has followed (dc_notch_hz)
   uint64_t _sym = 0;     // symbols made
   int _frame = 0, _fsym = 0;  // the frame under way, and its symbols made
   // The picture stream being sent and how much of it is: a frame's, from its first picture symbol to the next

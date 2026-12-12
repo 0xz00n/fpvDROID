@@ -7,7 +7,9 @@
 // (the share of cells on the inner points, median): the picture symbols' 0.258 clean, 0.288 at 12 dB, 0.327 at 8 dB,
 // the others' 0.003, 0.054, 0.141, so they rise twice as fast. Held against a line fixed at 0.1 a header passed for
 // picture from 14 dB down, so no frame began though the lock held to 6 dB, and from 10 dB so did a symbol of the
-// header's kind inside the picture, which moves the rest of the frame's cells by a symbol. (kepyur's fix, 66ecb98.)
+// header's kind inside the picture, which moves the rest of the frame's cells by a symbol. (kepyur's fix, 66ecb98:
+// the line follows the noise.) How the cells lie (Shares::axes) tells the kinds where no line does, and comes first
+// wherever it is sure: for the symbol's kind (picture) and, inside a frame, for its cells (picture_cells).
 #pragma once
 #include <algorithm>
 #include <cstddef>
@@ -17,11 +19,34 @@
 
 namespace hdz {
 
-// The kind of each symbol of a run of them (since a lock, an unlock or a gap: reset()), from two measures of it: its
-// power over the band as it came (came()) and, once the front end has equalized it half its channel window later,
-// the share of its cells on the inner points.
+// The kind of each symbol of a run of them (since a lock, an unlock or a gap: reset()), from measures of it: its power
+// over the band as it came (came()) and, once the front end has equalized it half its channel window later, the share
+// of its cells on the inner points and how they lie (Shares).
 class SymbolKinds {
  public:
+  // What the equalizer measures of a symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol)
+  struct Shares {
+    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale ...
+    float own;    // ... and by the symbol's own power, which a fast fall of the signal does not push up
+    float axes;   // how they lie: 2 x the share within 22.5 degrees of an axis, less 1 (below)
+  };
+  // How they lie, `axes`: of the cells every phase carries, 2 x the share whose z^4 has a real part over 0 (within 22.5
+  // degrees of an axis), less 1. The header's kind are four points on the axes (MEASURED on the phone's recordings in
+  // 720p60, 540p90 crop and 1080p30: their cells at 0 and 90 degrees, 1.3 the picture's power; not on the 16QAM's
+  // corners, as kepyur had it): +1. Every 16QAM point lies 18.4 to 45 degrees off the axes: -1, and with noise about
+  // -0.6 at -14 dB EVM (the points at 26.6 degrees are 4 from the border). Neither the scale nor a cell far off the
+  // others moves it (each cell counts 1: a sum of z^4 instead was swayed by the adapter's DC on one carrier where the
+  // front end does not take it out), and it does not follow the noise as the share does, so the kinds stay apart
+  // where the share's line cannot part them. MEASURED on clean stretches of rec-134602 (540p90 crop), rec-213551
+  // (720p60) and rec-221735 (1080p30) as truth, white noise added to -17.6 .. -12.3 dB EVM (720p60 -16 .. -7), three
+  // seeds each, the symbols inside the pictures: picture symbols median -0.6 to -0.7, 99 % under -0.07, 5 of 1.36
+  // million over 0.2; the header's kind median +0.96 to +0.98, 99 % over 0.25, 60 of 30 353 under 0.2 and none under
+  // -0.15.
+  //
+  // What it cannot tell: deep in a fade the equalizer's phase can be off by tens of degrees, and z^4 turns four times
+  // as far: a 16QAM symbol turned by 45 degrees reads as the header's kind, one of the header's kind turned by 30 as
+  // 16QAM, and either in a fade's dip near 0. So each rule goes by it only where it is sure.
+
   // look: how many symbols have come after one when it is asked about (FrontEnd look_)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
   void reset() {
@@ -31,41 +56,105 @@ class SymbolKinds {
   // Symbol `sym` as it came: its power over the band, both antennas'.
   void came(uint64_t sym, float power) { came_[sym % came_.size()] = {sym, power}; }
 
-  // Whether symbol s is a picture symbol: its share over the line, which follows the noise. The line is put halfway
+  // Whether symbol s is a picture symbol: the frames' headers are found by it (a run of the header's kind), their
+  // mode is read by it and their picture's start told (FrontEnd::frame_symbol). By how its cells lie where that is
+  // sure, whatever its share: 16QAM's cells (axes < AXES_QAM) are a picture symbol's, points on the axes (axes >
+  // AXES_KIND) the header's kind's. Else by its share over the line, which follows the noise. The line is put halfway
   // between the two kinds, by the picture symbols' share a: (a + 2 (a - CLEAN)) / 2, a being the median of the last
-  // WIN symbols' shares, whatever they were taken for, worked out every EVERY symbols. Every symbol, in order.
-  bool picture(uint64_t s, float share) {
-    share_[s % WIN] = share;
+  // WIN symbols' shares, whatever they were taken for (so the line is where it would be whatever is decided here),
+  // worked out every EVERY symbols. Every symbol, in order.
+  //
+  // The share alone took headers for picture and picture for headers where the lie is plain. MEASURED on the phone's
+  // recordings (8 s each: rec-134602, rec-134613 and rec-134831 540p90 crop in flight, rec-213551 720p60, rec-221735
+  // and rec-214144 1080p30; as recorded and with noise added at 20, 14, 10 and 8 dB; the frames' true starts found
+  // from the whole header's pattern): of the header's 13 symbols the line took 3.4 to 16 % for picture symbols as
+  // recorded, and one such loses the header: in a fast fall the running scale lags and every point shrinks into the
+  // inner square; in rec-221735's first 1.4 s the header's kind have 0.10 to 0.15 of their cells there with the line
+  // at 0.128 and the picture symbols' shares as ever (their EVM -16 dB), their cells on the axes all the same (0.98);
+  // and noise. By the lie first 0.5 to 3.8 %. And at a fade's end, the scale too small, picture symbols' shares fall
+  // under the line and 13 of them in a row begin a frame where none is: their cells still lie as 16QAM's.
+  //
+  // AXES_KIND is lower than the cells' AXES_ON: nothing of 16QAM lies over it but a symbol a fade has turned (above),
+  // and a header takes 13 symbols in a row, a mode's reading 5 of 8, where one symbol's cells taken or left out move
+  // the rest of a frame. No check on the share for a turned symbol either (as picture_cells has): with one, the
+  // headers of rec-221735, their shares over the line, were lost again. MEASURED on those recordings: frames given at
+  // true starts 8772 by the line, 9672 with AXES_ON's 0.45, 10 079 with 0.2 (10 143 with 0.1, but from 0.1 to 0.2
+  // the stretches above have 54 picture symbols to 15 of the header's kind); with the cells' check 9367.
+  bool picture(uint64_t s, const Shares &c) {
+    share_[s % WIN] = c.inner;
     if (s % EVERY == 0) {
       float w[WIN];
       std::copy(std::begin(share_), std::end(share_), w);
       std::nth_element(w, w + WIN / 2, w + WIN);
       mid_ = w[WIN / 2];
     }
-    return share >= std::clamp(1.5f * mid_ - CLEAN, MIN, MAX);
+    return c.axes < AXES_QAM || (c.axes <= AXES_KIND && c.inner >= line());
   }
-  // Whether symbol s, not one by picture(), is a picture symbol all the same: one whose cells a fade has pushed
+  // Whether symbol s, its share under the line, is a picture symbol all the same: one whose cells a fade has pushed
   // outwards. Between the fixed line (MIN) and the one that follows the noise is either such a symbol (the scale lags
   // the signal: the equalizer's power is a running mean of 64 symbols; on the phone's recordings of a VTX in flight
   // these cut the frames' streams short and slipped the cells after them) or one of the header's kind that noise has
-  // moved inwards (1080p30 has ~21 inside a frame's picture). The header's kind are louder (QPSK on the 16QAM's
-  // corners: 1.6 the picture's mean power, 2 dB), so: a picture symbol unless it is LOUD x the symbols around it, two
-  // each side as they came (MEASURED on the phone's recordings: the header's kind inside the picture 1.1 to 1.3,
-  // picture symbols 0.9 to 1.0; a fade changes too slowly to matter over two symbols). Only for a symbol with picture
-  // symbols around it: next to a header's run the symbols around are of the header's kind too.
+  // moved inwards (1080p30 has ~21 inside a frame's picture). The header's kind are louder (four points on the axes:
+  // 1.3 the picture's mean power, 1.1 dB), so: a picture symbol unless it is LOUD x the symbols around it, two each
+  // side as they came (MEASURED on the phone's recordings: the header's kind inside the picture 1.1 to 1.3, picture
+  // symbols 0.9 to 1.0; a fade changes too slowly to matter over two symbols). Only for a symbol with picture symbols
+  // around it: next to a header's run the symbols around are of the header's kind too. (picture_cells asks this.)
   bool faded_picture(uint64_t s, float share) const {
-    if (share < MIN || s < 2) return false;
+    const float loud = loudness(s);
+    return share >= MIN && loud >= 0 && loud < LOUD;  // (loudness not known: not one)
+  }
+  // Whether symbol s, inside a frame (from the first symbol its picture's cells are taken from), brings picture cells:
+  // first by how its cells lie (`axes`, above), then by the share's line as picture() left it for this symbol (asked
+  // after it) and, where `inside` the picture, faded_picture(). One symbol taken or left out wrongly moves the rest
+  // of its frame's cells by a symbol, so more is asked here than of the symbol's kind, and the symbols around it,
+  // picture symbols here, have their say.
+  //
+  // The share's line and the loudness cannot part the kinds here: a header's-kind symbol in a fade's dip (the running
+  // scale lagging a fast fall, its points shrunk into the inner square) or one noise pushed over the line was taken
+  // for picture (in 1080p30 they are only 1.02 to 1.09 x as loud as their neighbours there, under LOUD), and a picture
+  // symbol under the line, as loud as the header's kind, was left out. How the cells lie can, but for a symbol a fade
+  // has turned. So it decides where it is sure and the other two measures do not speak against it: 16QAM's cells
+  // (axes < AXES_QAM) are the picture's; points on the axes (axes > AXES_ON) are the header's kind unless the share
+  // is over the line by NEAR or more and the symbol is not loud (a turned 16QAM symbol, whose share stays the
+  // 16QAM's) - the share by the running scale or by the symbol's own power (`own`), whichever is less, as a fast fall
+  // pushes the first up; and where it is not sure, a symbol LOUDER than its neighbours whose share is not FAR over
+  // the line is of the header's kind. Else the line and faded_picture(). MEASURED on the stretches above: the
+  // header's kind inside the pictures taken for picture symbols went from 135 to 10 and the picture symbols missed
+  // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
+  // 2.7 % to none (docs/development.md, HDZero, "Stream slips").
+  bool picture_cells(uint64_t s, const Shares &c, bool inside) const {
+    if (c.axes < AXES_QAM) return true;
+    const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
+    if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
+    if (loud >= LOUDER && over < FAR) return false;
+    return c.inner >= line() || (inside && faded_picture(s, c.inner));
+  }
+  // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
+  // each side); < 0: not known (one of the five did not come in this run, or those had no power)
+  float loudness(uint64_t s) const {
+    if (s < 2) return -1;
     float around[4];
     int n = 0;
     for (const uint64_t k : {s - 2, s - 1, s + 1, s + 2}) around[n++] = power(k);
     std::sort(around, around + 4);
-    const float me = power(s);
-    if (me < 0 || around[0] < 0) return false;  // (one of the five did not come)
-    return me < LOUD * 0.5f * (around[1] + around[2]);
+    const float me = power(s), mid = 0.5f * (around[1] + around[2]);
+    return me < 0 || around[0] < 0 || !(mid > 0) ? -1 : me / mid;
   }
+  // The line picture() puts the share against (as the last symbol given to it left it)
+  float line() const { return std::clamp(1.5f * mid_ - CLEAN, MIN, MAX); }
   // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
   // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
   static constexpr bool noise_alone(float share) { return share > NOISE; }
+  // Whether a symbol's cells lie as neither kind's: not off the axes as 16QAM's (axes < AXES_QAM), not on them as the
+  // header's kind's (axes > AXES_ON). So lies noise, and so lies every symbol when the front end's window is off the
+  // symbols (two symbols' samples in one FFT; FrontEnd::track asks the cyclic prefix after a run of them). MEASURED on
+  // the synthetic 720p60 with the window 256, 512, 544 and 800 samples off: axes -0.06 to 0.00 (median), 98 to 99.9 %
+  // of the symbols within 0.2 of 0, where their share of inner points does not tell (0.41 at 256 samples, under
+  // noise_alone's line, and at a break it lags by the equalizer's running scale). On the phone's recordings whose
+  // signal holds (seven, 0.4 million symbols, two of them 1080p30 with its header's symbols of neither kind) never 8
+  // in a row. The lines are the cells' (picture_cells): a symbol between AXES_KIND and AXES_ON, which picture() takes
+  // for the header's kind, is of neither here, as it was when those measurements were made.
+  static constexpr bool neither(const Shares &c) { return c.axes >= AXES_QAM && c.axes <= AXES_ON; }
 
   // The window the median is of. Longer than kepyur's 64: 540p90 crop's header has 52 symbols of its kind in a row,
   // and the median must be a picture symbol's.
@@ -73,6 +162,12 @@ class SymbolKinds {
 
  private:
   static constexpr float CLEAN = 0.258f, MIN = 0.1f, MAX = 0.3f, NOISE = 0.42f, LOUD = 1.08f;
+  // `axes` sure of 16QAM's cells (picture, picture_cells), and of points on the axes for the symbol's kind (picture)
+  static constexpr float AXES_QAM = -0.15f, AXES_KIND = 0.2f;
+  // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
+  // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
+  // over the line the share of such a loud symbol may be
+  static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, LOUDER = 1.15f, FAR = 0.1f;
   static constexpr int EVERY = 8;
   static constexpr uint64_t NONE = ~uint64_t(0);
   struct Came {

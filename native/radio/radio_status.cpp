@@ -48,7 +48,8 @@ std::string Radio::status_json() {
     << ",\"dropped\":" << _dropped.load() << ",\"decode_dropped\":" << decode_dropped
     << ",\"stream_dropped\":" << rs.mid_drops << ",\"late_busy\":" << late_busy
     << ",\"restarts\":" << rs.restarts << ",\"unwedged\":" << rs.unwedged
-    << ",\"gain_retries\":" << rs.gain_retries << ",\"dsp_load\":" << num(_load)
+    << ",\"gain_retries\":" << rs.gain_retries << ",\"cores_back\":" << _cores_back.load()
+    << ",\"dsp_load\":" << num(_load)
     << ",\"kind\":\"" << kind_name(_watch_kind) << "\""
     << ",\"watch_msps\":" << (_mode == Mode::Watch ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0)
     << ",\"fallback\":" << (_fb.active() ? "true" : "false") << ",\"dead\":" << (_dead ? "true" : "false")
@@ -113,10 +114,13 @@ static std::string stream_log(const wsdr::RxStatus &rs) {
 
 // Under _m, every few seconds of a watch.
 void Radio::log_watch(const wsdr::RxStatus &rs) {
+  const std::string stream =
+      stream_log(rs) + _stream_account.line({rs.banks, rs.polls, rs.submit_ns, rs.pass_ns}) + ", cores put back " +
+      std::to_string(_cores_back.load());
   if (_watch_kind == Kind::Hdz) {
     KP_LOGI("status: HDZero %.1f MHz, gain %.0f dB, load resample %.0f%%, dropped usb %llu stream %llu, %s, %s",
             _watch_hz / 1e6, _gain.asked_db(), _load * 100, (unsigned long long)_dropped.load(),
-            (unsigned long long)rs.mid_drops, stream_log(rs).c_str(),
+            (unsigned long long)rs.mid_drops, stream.c_str(),
             (_hdz ? _hdz->status() : HdzWatch::Status()).log().c_str());
     return;
   }
@@ -127,7 +131,7 @@ void Radio::log_watch(const wsdr::RxStatus &rs) {
           _watch_hz / 1e6, _gain.asked_db(), _gain.size(),
           _load * 100, _dload * 100, (unsigned long long)rs.mid_drops,
           (unsigned long long)_dropped.load(), (unsigned long long)_decq.dropped(),
-          stream_log(rs).c_str(), _vstats.std_name,
+          stream.c_str(), _vstats.std_name,
           _vstats.colour ? "colour" : "grey", _vstats.holding ? " held" : "", _vstats.lock_recent, _fps,
           (unsigned long long)_vstats.acquisitions, (unsigned long long)_vstats.losses,
           (unsigned long long)_vstats.rephases, (unsigned long long)_vstats.level_jumps,

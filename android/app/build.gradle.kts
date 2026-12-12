@@ -22,7 +22,7 @@ android {
         targetSdk = 35
         // a push to main that changes the version gets a draft release from CI (.github/workflows/android.yml), which
         // reads the version back from the APK
-        versionName = "0.1.0"
+        versionName = "0.1.1"
         // 1.2.3 -> 10203: each version's code is above the last one's, as Android needs to update the app in place.
         // A version of any other shape fails the build here (CI takes whatever the APK says).
         versionCode = Regex("""(\d+)\.(\d\d?)\.(\d\d?)""").matchEntire(versionName!!)?.destructured

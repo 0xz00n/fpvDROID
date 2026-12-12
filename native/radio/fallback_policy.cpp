@@ -50,6 +50,7 @@ void FallbackPolicy::watch_started(int64_t now_ms, bool may_fall_back) {
   _first_ms = -1;
   _restarts.clear();
   _marks.clear();
+  _spells.reset();
 }
 
 void FallbackPolicy::watch_ended() {
@@ -59,6 +60,7 @@ void FallbackPolicy::watch_ended() {
   _first_ms = -1;
   _restarts.clear();
   _marks.clear();
+  _spells.reset();
 }
 
 // Evidence towards a fallback is only taken at 40 MS/s, after the grace, in a watch that may fall back, and while
@@ -71,6 +73,7 @@ void FallbackPolicy::fall_back(Fallback to) {
   if (_fb != Fallback::Held) _fb = to;  // a held fallback stays held, whatever else is seen
   _restarts.clear();
   _marks.clear();  // the 20 MS/s stream is measured from its own first block
+  _spells.reset();
   _first_ms = -1;
 }
 
@@ -104,14 +107,19 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   }
   _marks.push_back({now_ms, lost_total, lost_busy});
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
+  // the rule that lets one spell pass, on the same polls: only heard in the log line below
+  const bool kept_up = fs == 40e6 && _may_fall_back && !_disabled &&
+                       _spells.poll(now_ms, lost_total, now_ms - _t0_ms >= kGraceMs);
   if (!counts(now_ms, fs)) return false;
   // from the first poll after the grace: what the grace itself lost is not held against the stream
   const auto from = std::find_if(_marks.begin(), _marks.end(),
                                  [&](const Mark &m) { return m.ms - _t0_ms >= kGraceMs; });
   const uint64_t lost = lost_total - from->lost;
   if (lost < static_cast<uint64_t>(kDrops)) return false;
-  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: watching at 20 MS/s from now on",
-          static_cast<unsigned long long>(lost), (now_ms - from->ms) / 1000.0);
+  KP_LOGW("radio: 40 MS/s lost %llu blocks in %.1f s: watching at 20 MS/s from now on (%s)",
+          static_cast<unsigned long long>(lost), (now_ms - from->ms) / 1000.0,
+          kept_up ? "kept up: a spell after another, or a heavy one"
+                  : "one spell, which LostBlocksRule would let pass");
   fall_back(Fallback::Evidence);
   return true;
 }

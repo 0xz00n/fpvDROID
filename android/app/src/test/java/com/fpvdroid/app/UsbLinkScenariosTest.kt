@@ -32,6 +32,17 @@ class UsbLinkScenariosTest : AppHarness() {
         return d
     }
 
+    /** The same with the menu closed, as in flight. */
+    private fun flying(): android.hardware.usb.UsbDevice {
+        val d = running()
+        click(preview())
+        advance(500)
+        assertFalse(menu.isOpen)
+        return d
+    }
+
+    private fun logged() = fake.calls("log").map { it.args[0] as String }
+
     // ------------------------------------------------------------------------------------------ 4. open fails
     @Test
     fun openFailureWaitsRetriesAfter2_5Then5SecondsAndTunesOnceItWorks() {
@@ -131,9 +142,12 @@ class UsbLinkScenariosTest : AppHarness() {
     }
 
     /** The radio wedges with the next open held: one status poll later the worker sits inside that open. */
-    private fun wedgeIntoHeldOpen() {
+    private fun wedgeIntoHeldOpen() = faultIntoHeldOpen { fake.wedged = true }
+
+    /** The same for any [fault] that is cured by opening the adapter again at once. */
+    private fun faultIntoHeldOpen(fault: () -> Unit) {
         fake.hold()
-        fake.wedged = true
+        fault()
         looper.idleFor(Duration.ofMillis(300))   // a status poll (no settle: the worker is about to be held)
         waitUntil("the worker inside the reopen") { fake.insideOpen == 1 }
     }
@@ -169,11 +183,158 @@ class UsbLinkScenariosTest : AppHarness() {
     }
 
     @Test
-    fun lostReceiverIsClosedReopenedAndTunedAgain() {
-        running()
+    fun lostAdapterStillPluggedInIsReopenedAtOnceQuietlyAndTunedAgain() {
+        flying()
+        fake.rxState = "lost"
+        fake.rxError = "adapter lost: framing: bank 5834 part 4"
+        val at = SystemClock.elapsedRealtime()
+        // as after a wedge: no wait, the picture kept (asked for before the radio is closed), the menu left closed
+        advanceUntil("the reopen", 1000) { fake.count("open") == 2 }
+        assertTrue("reopened after ${SystemClock.elapsedRealtime() - at} ms", SystemClock.elapsedRealtime() - at <= 600)
+        assertEquals(listOf("open", "holdPicture", "close", "open"),
+            fake.radioCalls().map { it.name }.filter { it == "open" || it == "close" || it == "holdPicture" })
+        assertEquals(FakeEngine.Call("holdPicture", listOf(UsbLink.HOLD_PICTURE_MS)), fake.last("holdPicture"))
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(List(2) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
+        assertFalse(menu.isOpen)
+        assertEquals("not handled as a failure", 0, logged().count { it.contains("(failure ") })
+        assertTrue(logged().toString(), logged().any {
+            it.contains("stopped answering while still plugged in (1 in 2 min): opening the adapter again at once; " +
+                "adapter lost: framing")
+        })
+
+        // while such a reopen is under way the status line says why, over the picture
+        advance(5000)
+        faultIntoHeldOpen { fake.rxState = "lost" }
+        assertEquals(State.REOPENING, link.state)
+        assertEquals("The adapter stopped answering.", link.message)
+        assertEquals("The adapter stopped answering.", detail)
+        assertFalse(menu.isOpen)
+        releaseUntilRunning()
+        assertEquals("", link.message)
+    }
+
+    @Test
+    fun lostAdapterNoLongerListedIsAFailureAndTheRetryOpensItOnceItIsBack() {
+        val d = flying()
+        unplug(d, broadcast = false)   // off the bus as Android lists it; its detach broadcast has not come yet
         fake.rxState = "lost"
         fake.rxError = "bulk transfer: no device"
-        assertReopensAndTunesAgain(maxDetectMs = 500, says = "The adapter stopped answering.", cause = "bulk transfer: no device")
+        advanceUntil("the app to close the lost radio", 500) { fake.count("close") == 1 }
+        val closedAt = SystemClock.elapsedRealtime()
+        assertEquals(State.WAITING, link.state)
+        assertEquals("The adapter stopped answering.", link.message)
+        assertEquals("bulk transfer: no device", link.cause)
+        assertEquals("no picture is kept for an adapter that is gone", 0, fake.count("holdPicture"))
+        assertTrue("the menu says why the picture went", menu.isOpen)
+        // a plug that lost contact for a moment: back on the bus by the retry, which opens it and tunes again
+        plug(adapter(), broadcast = false)
+        advanceUntil("the retry", 3000) { fake.count("open") == 2 }
+        val waited = SystemClock.elapsedRealtime() - closedAt
+        assertTrue("retried after $waited ms, expected about 2500", waited in 2400..2600)
+        assertEquals(State.RUNNING, link.state)
+        assertEquals("", link.cause)
+        assertEquals(List(2) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
+    }
+
+    @Test
+    fun lostAdapterThatStaysGoneEndsAsNoAdapter() {
+        val d = flying()
+        unplug(d, broadcast = false)
+        fake.rxState = "lost"
+        advanceUntil("the app to close the lost radio", 500) { fake.count("close") == 1 }
+        assertEquals(State.WAITING, link.state)
+        advance(3000)   // the retry finds nothing to open
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertEquals(1, fake.count("open"))
+        assertTrue(menu.isOpen)
+    }
+
+    /**
+     * A reopen at once whose open fails is trouble after all: the menu comes up, the picture kept for it is let
+     * go, and the retries take over. The menu, having opened by itself, steps aside again when the radio is back.
+     */
+    private fun assertFailedReopenBringsTheMenuUp(fault: () -> Unit) {
+        flying()
+        fake.openResults += "rtw_read: adapter not responding"
+        fault()
+        advanceUntil("the failed reopen", 1000) { link.state == State.WAITING }
+        assertEquals("The radio didn't start.", link.message)
+        assertEquals("rtw_read: adapter not responding", link.cause)
+        assertTrue("the menu says why the picture is not coming back", menu.isOpen)
+        assertEquals(listOf<Any?>(UsbLink.HOLD_PICTURE_MS, 0), fake.calls("holdPicture").map { it.args[0] })
+        advanceUntil("the retry", 3000) { link.state == State.RUNNING }
+        assertEquals(3, fake.count("open"))
+        advance(500)
+        assertFalse(menu.isOpen)
+        assertEquals(List(2) { FakeEngine.Call("watch", listOf(f2, true)) }, fake.calls("watch"))
+    }
+
+    @Test
+    fun wedgeReopenThatFailsBringsTheMenuUpAndLetsThePictureGo() = assertFailedReopenBringsTheMenuUp { fake.wedged = true }
+
+    @Test
+    fun lossReopenThatFailsBringsTheMenuUpAndLetsThePictureGo() = assertFailedReopenBringsTheMenuUp { fake.rxState = "lost" }
+
+    @Test
+    fun unplugWhileReopeningBringsTheMenuUpAndLetsThePictureGo() {
+        val d = flying()
+        wedgeIntoHeldOpen()
+        assertEquals(State.REOPENING, link.state)
+        assertFalse(menu.isOpen)
+        unplug(d)
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertTrue("the menu says the adapter is gone", menu.isOpen)
+        assertEquals(listOf<Any?>(UsbLink.HOLD_PICTURE_MS, 0), fake.calls("holdPicture").map { it.args[0] })
+        fake.release()   // the open in flight lands, and stands down
+        waitUntil("the close queued behind it") { fake.count("close") == 2 }
+        settle()
+        advance(4000)
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertEquals(1, fake.count("watch"))
+    }
+
+    @Test
+    fun adapterThatKeepsDroppingOutIsNotReopenedAtOnceForEver() {
+        flying()
+        // within two minutes it is opened again at once a few times, quietly, each after a healthy spell
+        repeat(UsbLink.LOSS_REOPENS) { i ->
+            fake.rxState = "lost"
+            advanceUntil("reopen ${i + 1}", 1000) { fake.count("open") == i + 2 && link.state == State.RUNNING }
+            advance(UsbLink.HEALTHY_MS + 1000)
+        }
+        assertFalse(menu.isOpen)
+        assertEquals(0, logged().count { it.contains("(failure ") })
+        // the next time it is a failure: the menu, the advice for a bad plug, and the slow retry
+        fake.rxState = "lost"
+        advanceUntil("the app to close the radio", 500) { link.state == State.WAITING }
+        val failedAt = SystemClock.elapsedRealtime()
+        assertEquals("The adapter stopped answering. ${UsbLink.REPLUG}", link.message)
+        assertTrue(menu.isOpen)
+        assertEquals("no picture kept that time", UsbLink.LOSS_REOPENS, fake.count("holdPicture"))
+        // its line in the log counts it as one of a radio that keeps failing, with no failure before it: the line
+        // ahead of it says why
+        val said = logged()
+        val capAt = said.indexOfFirst {
+            it.startsWith("link: the adapter stopped answering while still plugged in, after ${UsbLink.LOSS_REOPENS} " +
+                "reopens at once in 2 min: now handled as a failure")
+        }
+        val failureAt = said.indexOfFirst { it.contains("(failure ") }
+        assertTrue(said.toString(), capAt in 0 until failureAt)
+        assertTrue(said[failureAt], said[failureAt].endsWith("(failure ${UsbLink.PERSISTENT_FAILURES})"))
+        assertEquals(UsbLink.LOSS_REOPENS, said.count { it.contains("opening the adapter again at once") })
+        advanceUntil("the retry", UsbLink.SLOW_RETRY_MS + 1000) { link.state == State.RUNNING }
+        val waited = SystemClock.elapsedRealtime() - failedAt
+        assertTrue("retried after $waited ms, expected about ${UsbLink.SLOW_RETRY_MS}", waited >= UsbLink.SLOW_RETRY_MS - 100)
+        advance(500)
+        assertFalse("the menu, which opened by itself, steps aside again", menu.isOpen)
+        // two minutes on, a drop-out is once more a gap that fixes itself
+        advance(UsbLink.WEDGE_WINDOW_MS, step = 250)
+        val opens = fake.count("open")
+        fake.rxState = "lost"
+        advanceUntil("the reopen at once", 1000) { fake.count("open") == opens + 1 && link.state == State.RUNNING }
+        assertEquals(UsbLink.LOSS_REOPENS + 1, fake.count("holdPicture"))
+        assertFalse(menu.isOpen)
     }
 
     @Test
@@ -380,7 +541,139 @@ class UsbLinkScenariosTest : AppHarness() {
         assertNotEquals(State.SWITCHING, link.state)
     }
 
+    @Test
+    fun adapterPluggedInAgainWhileTheAppWasAwayIsStillAskedForUsb3TheThirdTime() {
+        saveChannel(5760, 'F')
+        var d = adapter()
+        plug(d, broadcast = false)
+        fake.switchResults += "requested"
+        launch()
+        // each round: asked for USB 3, back as a USB 3 device and watching; then 30 s in the background, where the
+        // adapter is let go and no broadcast is heard, and there it is unplugged and plugged in again (at USB 2)
+        for (round in 1..3) {
+            assertEquals("plug-in $round", State.SWITCHING, link.state)
+            unplug(d)
+            settle()
+            d = adapter()
+            plug(d)
+            assertEquals("plug-in $round", State.RUNNING, link.state)
+            controller.pause().stop()
+            advance(MainActivity.BACKGROUND_CLOSE_MS + 500)
+            assertFalse(link.started)
+            unplug(d, broadcast = false)
+            d = adapter()
+            plug(d, broadcast = false)
+            fake.switchResults += "requested"
+            controller.restart().resume()
+            settle()
+        }
+        assertEquals("the fourth plug-in is asked like the first", State.SWITCHING, link.state)
+    }
+
     // ------------------------------------------------------------------------------------------ 7. USB 2
+    /** Plugged in at USB 2, asked for USB 3, and back at USB 2: the cable or the port has no USB 3 lines. */
+    private fun backAtUsb2AfterTheSwitch(): android.hardware.usb.UsbDevice {
+        saveChannel(5760, 'F')
+        fake.superspeed = false
+        fake.switchResults += listOf("requested", "already_tried")
+        val d = adapter()
+        plug(d, broadcast = false)
+        launch()
+        assertEquals(State.SWITCHING, link.state)
+        unplug(d)   // re-enumeration
+        settle()
+        val back = adapter()
+        plug(back)
+        assertEquals(State.USB2, link.state)
+        return back
+    }
+
+    @Test
+    fun usb2AfterTheSwitchWasTriedStartsNoRadioAndSaysToPlugItInAgain() {
+        backAtUsb2AfterTheSwitch()
+        advance(300)
+        assertEquals("USB 2 link", headline)
+        assertEquals(MainActivity.USB2_REPLUG_ADVICE, detail)
+        assertEquals("nothing to try again: the chip does not switch twice", "", action)
+        assertEquals("usb3 switch: already_tried", link.cause)
+        assertTrue(statsText(), statsText().contains("usb3 switch: already_tried"))
+        assertEquals("no bring-up for a link nothing can use", 0, fake.count("open"))
+        assertEquals(0, fake.count("close"))
+        assertEquals(0, fake.count("watch"))
+        assertEquals(0, fake.count("scan"))
+        assertTrue(logged().toString(), logged().any { it.contains("the radio is not started") })
+        advance(10000)   // and nothing is tried by itself
+        assertEquals(State.USB2, link.state)
+        assertEquals(2, fake.count("usb3Switch"))
+    }
+
+    @Test
+    fun usb2AfterTheSwitchWasTriedIsNotStartedOverByItsOwnAttachBroadcastComingLate() {
+        // the switch watch can find the adapter back on the bus before Android's broadcast says so
+        val back = backAtUsb2AfterTheSwitch()
+        app.sendBroadcast(android.content.Intent(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            .putExtra(android.hardware.usb.UsbManager.EXTRA_DEVICE, back))
+        settle()
+        assertEquals(State.USB2, link.state)
+        assertEquals("not asked again", 2, fake.count("usb3Switch"))
+        assertEquals(0, fake.count("open"))
+    }
+
+    @Test
+    fun usb2AfterTheSwitchWasTriedThenAGoodCableSwitchesAndWatches() {
+        val d = backAtUsb2AfterTheSwitch()
+        unplug(d)
+        settle()
+        assertEquals(State.NO_ADAPTER, link.state)
+        assertEquals("no radio was open: none is closed", 0, fake.count("close"))
+        // a cable with USB 3 lines: a new plug-in is asked again, and comes back fast
+        fake.superspeed = true
+        fake.switchResults += "requested"
+        val e = adapter()
+        plug(e)
+        assertEquals(State.SWITCHING, link.state)
+        unplug(e)
+        settle()
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(1, fake.count("open"))
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    @Test
+    fun usb2AfterTheSwitchWasTriedAndPluggedInAgainStartsOverEvenIfTheUnpluggingWasNeverSeen() {
+        val d = backAtUsb2AfterTheSwitch()
+        unplug(d, broadcast = false)   // no detach broadcast comes
+        fake.superspeed = true
+        fake.switchResults += "requested"
+        val e = adapter()
+        plug(e)                        // the attach broadcast does
+        assertEquals(State.SWITCHING, link.state)
+        unplug(e)
+        settle()
+        plug(adapter())
+        assertEquals(State.RUNNING, link.state)
+        assertEquals(FakeEngine.Call("watch", listOf(f2, true)), fake.last("watch"))
+    }
+
+    @Test
+    fun usb2AfterTheSwitchWasTriedIsFoundAgainAfterTheBackgroundWithoutABringUp() {
+        backAtUsb2AfterTheSwitch()
+        fake.switchResult = "already_tried"
+        controller.pause().stop()
+        advance(MainActivity.BACKGROUND_CLOSE_MS + 500)
+        assertFalse(link.started)
+        assertEquals("no radio was open: none is closed", 0, fake.count("close"))
+        controller.restart().resume()
+        settle()
+        assertEquals(State.USB2, link.state)
+        advance(300)
+        assertEquals(MainActivity.USB2_REPLUG_ADVICE, detail)
+        assertEquals(0, fake.count("open"))
+        assertEquals(0, fake.count("close"))
+    }
+
+    // Where the switch could not say what the link is, the radio is opened and says USB 2: these two.
     @Test
     fun usb2LinkSaysSoAndTunesNothing() {
         saveChannel(5760, 'F')

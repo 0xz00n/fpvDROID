@@ -125,7 +125,8 @@ With that:
   dropped, no new start. In about 15 minutes at 20 MS/s since the wider re-join there was one new start, when
   the host stopped reading for 4.4 ms.
 - **40 MS/s:** 5 new starts and 25 banks dropped in a 2 minute watch; 7 and 92 in a 4 minute stream test.
-  Every new start left at 40 MS/s was the burst rule (more than 4 banks dropped within 64).
+  Every new start left at 40 MS/s was the burst rule (more than 4 banks dropped within 64). That rule is gone
+  since 2026-12-10: "A framing fault costs its bank", at the end.
 
 One thing changed for the app. Lost blocks at 40 MS/s now come in ones to fours where a new start came before,
 and that can reach the 10 in 5 s at which a 40 MS/s watch goes on at 20 MS/s
@@ -145,7 +146,7 @@ and then wedges at every start for a while.
   (2 and 10 failed starts).
 
 So that last one is the rule. On the Pixel 8 Pro the first wedge comes within a second and costs the one new
-start.
+start. Since 2026-12-09 that is once in a process, not once an open: "The first wedge of every open", below.
 
 ## Lateness judged per part
 
@@ -345,7 +346,7 @@ The rules are in `native/radio/fallback_policy.h`. What they were measured again
   and was far the worse.
 - **Lost blocks, not restarts:** what cost a restart at 40 MS/s there now mostly costs one to four lost blocks.
   So it is the lost blocks that take such a watch to 20 MS/s (in one run of three, 20 s in), where the restarts
-  seldom did.
+  seldom did. Whether that is one spell or loss kept up: "One spell, or loss kept up", at the end.
 - **LG G7+, with the old whole-bank deadline:** every 40 MS/s run ended within ten banks. The receiver gave up
   inside the 10 s grace, the app opened the adapter again, and that cleared the fallback: 13 opens in
   2.5 minutes. With the fallback held over reopens (`FallbackPolicy::receiver_stopped`, `StreamFailing`), it
@@ -392,3 +393,323 @@ wait: it takes a bank's arrival less the chip's shipping time.
 
 Not measured: an analog watch at 40 MS/s, the picture with a transmitter on, and the stream test, which keeps
 the 256.
+
+## The stream thread on a Pixel 8 Pro
+
+Measured on 2026-12-09 with an analog transmitter on (5917 MHz, PAL), Diversity Combine, the app's defaults,
+watches of a minute with the last 45 s counted, the phone at 29 to 37 C and not throttled. The thread says what
+it costs in the app's status line (`usb thread ...`, `docs/development.md`): its CPU by the kernel's own count,
+its switches, and its reader's passes through libusb.
+
+### What it costs, and where that goes
+
+| | 40 MS/s | 20 MS/s |
+|---|---|---|
+| The thread | 72 to 73 % of a core (kernel 67 to 68, its own code 5 to 6): the prime core in nine status lines of ten, at 2.3 to 2.9 GHz of 2.91 | 55 to 57 % of whichever core Android has it on, a middle one mostly (kernel 48 to 50), at ~1.5 GHz |
+| Sleeps a bank | 0.55 to 0.75 | 1.3 |
+| Passes through libusb a bank | 2.2 to 2.5 | 2.3 |
+| Taken off its core | 10 to 28 times a second | ~10 |
+| One resubmit (SUBMITURB), by the clock, `WSDR_TIMES=1` | 20.4 us | 22.8 us |
+| One pass (the poll and its reaps), the thread's CPU | 19.0 us | 40.5 us |
+| Core 0 (the USB interrupts) | 95 to 98 % busy | 75 to 77 % |
+
+The resubmit and the pass are from one timed watch at each rate, and by different clocks: a resubmit by the
+wall clock, summed and shared among five transfers for each bank delivered (so a little high where banks were
+dropped); a pass by the thread's own CPU time, with the clock's system call in it (under 1 us). The sleeps are
+every time the thread gave its core up, for a lock as well as in a poll. The timed watch at 40 MS/s lost 13
+banks in its last seconds and went on at 20 MS/s 0.7 s before its count closed: under a point of its 74.9 %.
+
+All of it is with the transmitter's picture on the channel. An hour later the channel was empty (the transmitter
+was on another), and the thread read more, in the build these figures are from as in the one after it: 61 to
+62 % at 20 MS/s in three watches (kernel 54; sleeps and passes as above), and 76 to 78 % at 40 MS/s with 2.9 to
+3.1 passes a bank in the 35 s of one watch before it went to 20 MS/s. Why is not known (the processing threads
+do less without a picture). Hold two watches against each other only where both had the same signal.
+
+- The thread does not sleep before every packet, as its code reads (a packet every 43 us, less than that to
+  handle one): it is a transfer or two behind most of the time, finds them complete when it asks, and sleeps
+  about once in seven transfers.
+- **Posting a transfer again takes 20 us**, five times a bank: 102 us by the clock of the 154 us of CPU the
+  thread spends on a bank at 40 MS/s, half of the prime core. The kernel's own count agrees (its 137 to 141 us a
+  bank less the passes' 43 leave 94 to 98 for the resubmits), so the thread is on its core for all of it, not
+  asleep. It is the same at 1.6 GHz as at 2.5 GHz, so the core is not computing in it but waiting, busy, for the
+  host controller. A user build's profiler shows the app's own code only, so what it waits for is not known.
+- So the thread's cost is the kernel's, per transfer, and only fewer transfers would cut it. Four packets a bank
+  instead of five (built and shelved: it lost no fewer banks, and at 20 MS/s the chip wedged 4 to 8 times as
+  often) would by these figures save a sixth of the thread. That was not measured.
+
+### Where it runs (a switch; nothing changed)
+
+`KP_STREAM_CPUS` keeps the thread on the fast cores, on the fastest core, or on the fast cores but that one. Two
+turns of each at 40 MS/s:
+
+| | Thread | On cpu8, of its status lines | Sleeps a bank | Taken off, a second | Banks dropped |
+|---|---|---|---|---|---|
+| Left to Android | 72.1, 72.9 % | 10 of 11, 10 of 12 | 0.71, 0.64 | 28, 26 | 6, 22 |
+| The fast cores (4 to 8) | 72.1, 73.1 % | 12 of 12, 12 of 12 | 0.69, 0.67 | 24, 23 | 3, 3 |
+| The fastest core (8) | 73.4 % (the other run went to 20 MS/s 21 s in) | 12 of 12 (3 of 3) | 0.62 | 10 | 0 |
+| The fast cores but that one (4 to 7) | 84.8, 87.5 % | none | 0.26, 0.17 | 19, 27 | 3, 1 |
+
+Off the prime core the thread has almost no room left, and on it the thread costs the same in the first three
+rows. They are not one setting, though. Left to Android the thread is on the prime core most of the time, not
+all of it: by the core in each status line (a look every 5 s) of all that evening's unplaced watches at 40 MS/s,
+103 of 115 had it on cpu8 and 12 on a middle core (cpu4 to 6), where `fast` and `fastest` had 39 of 39 on cpu8.
+Four unplaced opens fell apart at 40 MS/s that evening (three went on at 20 MS/s, one made 14 new starts). Two
+of them had the thread on cpu4 in the line before, once at 2.30 GHz 4 s before the watch gave 40 MS/s up, once
+at 1.89 GHz and 83 % busy at the open's start; the other two had it on cpu8. That proves nothing yet: a
+`fastest` run went to 20 MS/s too, after its first wedge's new start, and the dropped banks in the table are
+those around each run's first wedge and do not tell the rows apart. So the thread is still left to Android, and
+the first thing to run next is `KP_STREAM_CPUS=fastest` against nothing over many opens at 40 MS/s (the receiver
+made to give up every 30 s or so: which core each open's lines have, and what each open loses).
+
+At 20 MS/s the unplaced thread is on any core: of 97 status lines 84 had it on a middle core, 10 on cpu8 and 3 on
+cpu0, a slow core and the one that takes the USB's interrupts. No watch at 20 MS/s was begun with the thread
+placed (the `fastest` run that left 40 MS/s went on at 20 MS/s on cpu8 at 46 to 48 %, where the unplaced thread
+reads 55 to 57): `fast` against nothing at 20 MS/s is the next thing after that.
+
+### One sleep a bank, by the clock (tried, not in)
+
+The reader was made to sleep once a bank, by the clock, until the bank's packets had all but come, and to read
+the five transfers one after the other (a nap before the bank's first packet, or before its fourth so that the
+resubmits fall while a packet is on its way). It was meant to save three sleeps a bank. There are not three to
+save, and at 40 MS/s the reader was in step for a nap in only one bank of five.
+
+| | 40 MS/s: thread, sleeps a bank | 20 MS/s: thread | 20 MS/s: wedges freed in a minute |
+|---|---|---|---|
+| As it is | 72 to 73.5 %, 0.57 to 0.71 | 56.1, 55.4 % | 124, 163 (105, 129 and 215 in three other runs of 50 to 63 s) |
+| A nap before the first packet | 70.2 %, 0.58 | 54.2, 55.7 % | **967, 1108** |
+| A nap before the fourth | not run | 53.8 % | 273 |
+
+Two to three points of a core at 40 MS/s (at the same core clock) and none to speak of at 20 MS/s, for seven
+times the wedges there. Every one was freed in place and no bank was lost for it, but it is the resubmit timing
+"What sets the wedge off" warns of, and at 40 MS/s a wedge costs banks. Taken out again.
+
+### The first wedge of every open
+
+The pulse waits for the first wedge, and the Receiver that had seen it was gone with the next open of the
+adapter: the app opens it anew after 30 s in the background, after a wedge the pulse did not free, after a
+replug. So every open paid the 200 ms wait and the new start again, ~0.3 s of stream: 40 of 44 opens in the
+logs of the week before, at 20 MS/s within a second of the watch beginning.
+
+Now the process keeps it (`g_wedge_seen`), and a Receiver made after the first wedge has the pulse armed from its
+first run. Tried with the receiver made to give up 20 s after each open (`WSDR_GIVE_UP_S=20`), which the app
+answers as it answers a wedge that will not come free: four opens in each 80 s watch, by turns with
+`WSDR_WEDGE_KEEP=0` (as it was).
+
+| 20 MS/s, two watches each | First open of the process | The three opens after it |
+|---|---|---|
+| Kept | a wedge the host saw, 1.1 s in, one new start (both watches) | **none in 6 opens**; 20 to 52 wedges freed in place in each, no bank dropped |
+| As it was | the same, 0.7 to 0.8 s in | **one in each of the 6 opens**, 0.5 to 1.4 s after the watch began |
+
+At 40 MS/s the first wedge takes longer to come (a median of 9 s), and a watch each way with 20 s opens had one
+wedge in its four opens, the process's first both times: nothing either way. With 40 s opens, kept: the first
+open's wedge 20 s in cost its new start, and the one wedge the three opens after it met (38 s into the second)
+was freed in place for two banks. As it was, the same evening: the second open lost 137 blocks in 5 s, went on
+at 20 MS/s and had its host-seen wedge half a second later; the third fell apart for 15 s for another reason
+(the stream thread began it on a middle core at 1.9 GHz, 83 % busy; 14 new starts, mostly framing). So no clean
+pair at 40 MS/s. An open that begins armed is also what `WSDR_WEDGE_US=100` gave the 39 opens of the queue and
+guard runs above, and none of those lost anything for it.
+
+Not kept beyond the process, and not armed before a first wedge: an LG G7 streams for minutes without one, and
+"The pulse waits for the first wedge" is about what the pulse does there from the start. Not run on the LG, where
+it is on all the same: once the LG has had a wedge, at either rate, every later open of that run of the app
+begins armed, at 40 MS/s as well (within one open that was so already). What an armed start costs there is what
+`WSDR_WEDGE_US=100` against nothing shows, at 20 and at 40 MS/s, and that run decides whether the memory stays
+on for it; if only 40 MS/s is the worse for it, the memory is to be kept per rate. `WSDR_WEDGE_KEEP=0` is the
+way back.
+
+## A framing fault costs its bank
+
+2026-12-10. Proven without the adapter (below); not yet run on a phone.
+
+What ended runs on the Pixel 8 Pro, read from the logs: the 28 one-minute HDZero watches of 2026-12-08/09
+behind "The posted transfers of a 40 MS/s watch", and the evening of 2026-12-09 (57 analog and HDZero watches
+at 40 and 20 MS/s, and two scans).
+
+| What ended the run | 12-08/09: 251 new starts | 12-09 evening: 95 |
+|---|---|---|
+| A data packet where the bank's trailer was due (once a full transfer) | 168 | 22 |
+| A trailer ahead of the count, by 1 to 6 banks (once by 25) | 40 | 4 |
+| The burst rule: a fifth bank dropped, each within 64 banks of the one before | 24 | 14 |
+| A trailer numbered 0 | 17 | 0 |
+| The wedge the host saw (the first of a process), a transfer that came back with an error | 2 | 55 |
+
+- **The hole a new start leaves** (HDZero's front end, "ms since the block before"): a median of 97 ms with 768
+  transfers posted (n = 169, 79 to 121), 70 ms with 256 (n = 73). That is ~475 banks.
+- **How often:** 5 to 76 a minute in the seven throttled runs at 768, none in the 17 cool ones; about one a
+  minute at 256 with the phone cool. The LG G7+ had none in 25 runs, nor in 58 of the evening.
+- **What it cost:** in the seven throttled runs the stream dropped 46,492 banks, and the 169 new starts' holes
+  were ~80,000 more: 63 % of all that was lost.
+- **A new start does not end a spell.** The run after one lasted a median of 1707 banks (350 ms; n = 162, none
+  under 200 banks), and at least 9 % of the banks in those runs were dropped (20 to 27 % in several).
+
+So the framing rules were ending runs that the stream itself got through, and each ending cost ~475 banks
+where the fault was one to three.
+
+**The trailer was in a stray.** Seven of the strays logged straight before "a data packet where the trailer
+was due" were K x 1024 + 192 bytes long: 1216, 2240, 6336, 8384, 9408, 11456 and 12480 (192 is a trailer with
+its descriptor). No other stray of those spells ended 192 past a multiple of 1024. Three began with a data
+packet's descriptor: a packet cut at K, its trailer straight after it in the same transfer, which is the shape
+recorded whole for K = 15360 ("The shapes a freed packet comes in") and the only K the stream looked for. The
+other four began with sample bytes. A stray's first 24 bytes are logged, so the trailer at the end of these
+seven is inferred, not seen. With the trailer skipped, the next bank's packets were counted as this one's until
+one stood where the trailer was due.
+
+**What the framing does now** (`BankAssembler` in `stream88xx.h`; the rule for handing a bank on is the same):
+
+| What comes | Before | Now |
+|---|---|---|
+| A trailer at the end of a transfer, K x 1024 bytes before it | a stray, unless K = 15360 at the last data packet; a new start a bank later | the trailer ends its bank; that bank is dropped (`StreamStats::cut` if a cut packet came before it) |
+| A data packet, or a full transfer, where the trailer is due | a new start | that bank is dropped unchecked, and the next one too (it did not begin after a trailer, so which packet its first one was is a guess); in step from the next trailer |
+| A trailer 1 to 64 banks ahead of the count, more than the chip's skipped banks account for | a new start | the banks between are counted as dropped, with the bank in hand (its packets may be of several banks) |
+| A short bank's early trailer | dropped, its number not read | dropped; its number is read where it is ahead, so the bank after it is in step |
+| A trailer a second time (it reads as a short bank with no packets), or any short bank's trailer with a number the count cannot place | counted as a bank, the count one further on whatever the number; a new start at the next whole bank's trailer, one behind the count | counted as a bank; the bank after it is not handed on, and its trailer, though one behind, puts the count right |
+| A data packet a second time, whole, straight after the first | a new start (it stood where the trailer was due); if the bank had also lost a packet, the bank handed on with a quarter of it wrong | skipped: the bank is whole, or a packet short and dropped |
+| A fifth bank dropped close to four others | a new start | dropped like the others |
+| A trailer whose stamps are no time: one of the five the stream goes by more than 1 s from when its bank was due (Play RX's `wifi-sdr-0006`: on Windows bank 8 of a run read 2^31 ticks late) | without pull request 61: judged by its times, so dropped as late if one is far after due, and handed on with times that are none if before; with it: dropped before it is judged late, counted apart (`StreamStats::bogus_stamps`), outside the burst rule | dropped before it is judged late, counted apart, and none of its times handed on; one of the banks the two limits below count, and a run they end on one says so |
+| 50 ms of banks dropped in a row, none handed on between (244 at 40 MS/s, 122 at 20) | (the burst rule, after 5) | a new start |
+| More than nine in ten of the last 200 ms of banks dropped by the stream (976 at 40 MS/s, 488 at 20; the ones the chip skipped are not among them) | (the burst rule, after 5) | a new start |
+| A trailer numbered 0, behind the count, or more than 64 ahead; its counts of skipped banks or pulses lower than the trailer's before | a new start (lower pulses: 2^32 calls of the pulse counter) | a new start |
+| A packet that is none of the stream's where a data packet is due; more than 256 strays in a bank | a new start | a new start |
+
+Every bank lost goes through `StreamCfg::on_drop` as it happens, so `RxStatus::mid_drops` and the steps of
+`BankMeta::seq` say what was lost, as before. The app's fallback sees dropped blocks where it saw restarts.
+
+**The two limits on drops.** A new start is for a stream that hands on next to nothing, since it costs ~475
+banks itself. Banks lost in a row cover the stream that hands on none. A stream that still hands on a bank now
+and then begins that count again each time: fed one bank whole in fifty, the framing went on for as long as it
+was fed, 98 % lost. No phone's log has such a stream (the spells on record lost 9 to 27 % of their banks), but an
+HDZero watch in one would have had no way out: it has no 20 MS/s to fall back to, and the new start it used to
+get after five drops was gone. So the last 200 ms of banks are kept, each handed on or lost by the stream, and
+more than nine in ten lost ends the run: a new start then costs under a tenth of its hole in banks that would
+have come. Banks the chip skipped are not in the count. They say the host paused, not that the stream is out of
+step, and a new start does not mend a host. A bank dropped for a trailer stamp that is no time is: such stamps say
+nothing of the host, and a run of nothing else would hand on nothing.
+
+**A packet twice.** A data packet that is, byte for byte, the one before it in its bank is that packet sent
+again, which a pulse does when it falls on a packet just as it has gone. Taken for the next packet, as it was,
+it gave the bank a packet too many (a new start), or, where the bank had also lost a packet, stood in that
+packet's place: four packets with their descriptor and a trailer in step, and a bank handed on with a quarter of
+it wrong. Thrown in at random among eighteen other faults, that got a wrong bank out of one stream in three
+(682 of 2000), and the old loop is open to it as well. Now the copy is skipped. The whole packet is compared,
+which costs nothing (the next packet's first byte differs), and samples do not come twice: in five of the
+app's recordings of both antennas, an empty channel and weak signals among them (gain 15 dB; the empty
+channel's I takes 36 values), none of 351,558 packets began with even the two samples the packet before it
+began with. No log shows whether whole copies come at all: the stream now says so when it skips one ("the
+packet before it came again").
+
+**A trailer twice.** The copy reads as a short bank that came with no packets, and is counted as one, which
+leaves the count a bank ahead of the chip's. As it was, the next whole bank's trailer, one behind the count,
+then ended the run. And if, before a whole bank came, a bank lost its trailer and the next came as its trailer
+alone, that trailer's number agreed with the count by chance, and four packets of one bank were handed on
+under the number of the next: the one wrong bank left in those 2000 streams once the copied packet was dealt
+with, and again one the old loop hands on too. Now a short bank's trailer whose number the count cannot place
+marks the count as a guess. The bank after it is not handed on, and its trailer puts the count right, one
+behind or not: a trailer twice costs a bank. No new start on record was for a trailer one behind the count,
+so none is known to have come twice.
+
+**Without the adapter:**
+
+- `kp_stream_tests` (ctest "stream", `native/tests/stream_tests.cpp`) builds the transfers of a run, breaks them
+  in each of the shapes above and in the ones the stream already got over, and checks what is handed on and
+  what is counted, at 40 and 20 MS/s, and in the gapped and synthetic layouts too (in a synthetic run the stream
+  checks every byte it hands on against the host's pattern: the test checks that it sees a wrong byte, and sees
+  none in a stream that slips and is put in step again). It then runs 620 streams with ~35 faults each, thrown
+  in at random in spells, in the three layouts, in some from a run's first bank on, and in some with two faults
+  on one bank: no bank comes out that is not, byte for byte, the bank of its number, and every bank the chip
+  went through is handed on or counted. None of 520 ends its run. The other 100 also have trailers that come
+  twice, and two of them end: a trailer twice next to a bank with a packet too many leaves the count two banks
+  ahead, and nothing says so. A trailer stamp that is no time (each of the five, either way, at 40 and 20 MS/s,
+  in the three layouts; at the limit and one past it; among a run's first banks; with another fault on its bank;
+  50 ms of them in a row and one past): its bank is dropped and counted apart, the banks around it come out
+  whole, and no time of it is handed on.
+- The loop as it was, taken word for word from the stream, against the new class on the same transfers
+  (`logs/rev40/scratch/usb-b/diff/olddiff.cpp`, kept with the review):
+  - 604 streams of ~1900 banks with only the faults the old loop got over, the first banks of a run among them,
+    at 40 and 20 MS/s, 100 of them gapped and 100 synthetic, and streams with no fault at all: the same banks
+    out of both (number, bytes, stale, the chip's three times), the same counts of banks lost and of pulses
+    before each bank, the same `StreamStats`.
+  - the test's own 746 streams: the old loop went on in 62, and 48 of those are the same out of both. In 13 it
+    handed on wrong banks, and in one the bank after a short bank's unplaced trailer, which the new class does
+    not hand on; nothing else differs in those 14. In all, the old loop handed on 41 wrong banks in 40 streams
+    (the copied packet in a lost one's place, the bank made of two after a trailer twice), the new class none.
+    In the 684 where the old loop ended the run, the banks it had handed on by then (less the wrong ones) are
+    the first of the new one's; the two handed on 7127 and 288,874 banks.
+  - with pull request 61's rule on the stamps (`logs/rev40/scratch/pr61-port/diff`): against main's loop the same
+    as above, the test's 146 streams with a stamp that is no time set apart; against pull request 61's loop those
+    too, and the 604 streams of its own faults with such trailers among them (1436 banks): the same out of both,
+    `bogus_stamps` among the counts. The new class ends 8 of them that the old loop goes on with, on its limits.
+- Both under the address and undefined-behaviour sanitizers: no report.
+
+**What it should show on the phone** (the gain is the checker's estimate, `logs/rev40/verify/usb-stream-1.md`,
+not a measurement): on a throttled Pixel 8 Pro at 40 MS/s, new starts from 5 to 76 a minute to about none (the
+trailer numbered 0 stays, ~7 % of them), and 40 to 55 % fewer banks lost. Not more, because the holes fell in
+spells that drop a tenth to a quarter of their banks anyway: the 100 ms holes become scattered lost banks. Cool,
+and on the LG G7+, nothing changes: they had no such new starts. A new start for "N of the last M banks lost"
+would be news, since nothing on record comes near nine in ten.
+
+## One spell, or loss kept up: what the lost-blocks fallback goes by
+
+2026-12-10, from the logs of the evening before. The app still falls back as it did; the rule below is fed the
+same polls and is only heard in the log (`LostBlocksRule` in `native/radio/fallback_policy.h`).
+
+The rule in use: 10 blocks lost within 5 s, past the first 10 s of a watch, however they came. What it fell back
+on in the analog watches at 40 MS/s of 2026-12-09 (768 transfers posted), each go of lost blocks timed by the
+stream's lines and the decoder's re-phases, and sized by the stream's counts, the re-phase itself (a hole of N
+banks moves the line grid by N x 204.8 us) and the status line's totals:
+
+| Watch | Lost before it fell back: blocks at seconds into the watch | Fell back |
+|---|---|---|
+| LG G7, `g7-an-base-1` | 6 at 3.4, 5 at 5.1, 9 between 5 and 10, **13 at 11.4** | 11.5 s |
+| LG G7, `g7-an-base-2` | 9 at 8.1, 6 at 12.5, **16 at 14.4** | 14.5 s |
+| LG G7, `g7-an-opt-1` | 11 at 0.9, 10 at 1.5, 8 at 5.6, 13 at 8.8, 1 at 12.4, 3 at 14.6, **12 at 37.2** | 37.3 s |
+| LG G7, `g7-an-opt-2` | 15 at 0.8, 10 at 1.0, 10 at 3.1, 13 at 6.2, **14 at 18.7** | 18.7 s |
+| LG G7, `g7-an-optoff-1` | 11 at 3.5, 11 at 4.5, 4 at 5.7, **11 at 30.7** | 30.7 s |
+| Pixel 8 Pro, `px-usb-a-c40n1` | nothing for 63.6 s, then **23 within 0.28 s** | 64.0 s |
+| Pixel 8 Pro, `px-usb-a-t40-1` | (a wedge's new start at 6.6 s) nothing, then **13 within 12 ms at 64.1** | 64.2 s |
+| Pixel 8 Pro, `px-usb-a-pt1` | nothing; a wedge's new start at 20.7 s and **29 within 30 ms after it** | 20.9 s |
+| Pixel 8 Pro, `px-usb-a-rf40` | (a wedge's new start at 22.4 s) nothing, then **15 within 0.17 s at 36.4**, a new start among them | 36.6 s |
+| Pixel 8 Pro, `px-usb-a-k40f2`, second open | nothing, then **137 within 30 ms at 21.7** (stream thread on a middle core) | 21.8 s |
+
+- **The LG G7** loses 4 to 16 blocks at a go, a pause of its USB host with the banks the chip then skips, every
+  few seconds from the first second on: a spell of 10 or more in the first 10 s of every watch, and the next 2 to
+  28 s after the one before. At 20 MS/s it lost nothing in the same watches, and had none of the 89 to 122
+  blocks a second with old samples in them. Falling back was right there, whichever spell did it.
+- **The Pixel 8 Pro, cool,** fell back in 5 of 26 watches of one to two minutes, four times on a single spell
+  of 13 to 29 blocks with nothing lost before it in the watch. That is the fallback taking a watch to 20 MS/s for the
+  session, with ~0.3 s without a picture, for what cost two hidden frames. The same on 2026-12-02 with 256
+  transfers (`div-6`: one block, then 18 a second later, 14.7 s in).
+
+Counting the polls that saw a loss, in place of the blocks (10 of the last 25, or 5), would not tell these
+apart the right way round: the G7's watches never have more than two such polls in 5 s, so it would stay at
+40 MS/s, and a rule loose enough to catch its one go every 8 s would fall back on the small losses a cool Pixel
+has in about four of every nine 5 s stretches (the cool HDZero minutes of "The posted transfers of a 40 MS/s
+watch": 1 to 9 blocks in each). What does tell them apart in these logs is whether a spell comes again.
+
+**The rule:** a spell is 10 blocks within 5 s, as before. One spell is let pass; a second within 40 s of the one
+before falls back. What is lost within a second of a spell's being noted is that spell. 100 blocks within 5 s
+fall back at once. Spells are noted from the watch's first block, the grace included, but a spell only falls
+back on blocks lost past the grace, so it falls back only at a moment where the rule in use would have: it can
+leave a fallback out or make it later, never make one.
+
+| Watch | The rule in use (replayed) | `LostBlocksRule` |
+|---|---|---|
+| LG G7, all five | 11.4, 14.4, 37.4, 18.8, 30.8 s | the same moment in each: a spell in the grace came before it |
+| Pixel 8 Pro `c40n1`, `t40-1`, `pt1`, `rf40`, and `div-6` | 64.0, 64.2, 21.0, 36.6, 14.8 s | lets each pass, as far as its log goes |
+| Pixel 8 Pro `k40f2`, second open (137 at one go) | 21.8 s | 21.8 s (more than 100) |
+| Pixel 8 Pro `k40f2`, third open (18,879 blocks in 10 s from 7.5 s in; could not fall back) | 10.2 s | 10.2 s |
+
+That table is `kp_fallback_tests` (ctest "fallback", `native/tests/fallback_tests.cpp`), which also runs the
+rule case by case and 3000 watches of random losses (it never falls back where the rule in use would not, nor
+sooner; of the 2344 that one falls back in, it falls back in 2086). Every one of those watches is also given
+to `FallbackPolicy` itself, poll by poll: it falls back where the rule in use does, and the ending of its log
+line is `LostBlocksRule`'s word at that poll ("kept up" for the G7's five and the Pixel's two heavy ones, "one
+spell" for the Pixel's other five).
+
+**What the logs cannot say.** Each of these logs ends at 40 MS/s where the rule in use fell back, a poll after
+the tenth block: how long a Pixel's spell goes on, and whether another follows within 40 s, is not in them. The
+40 s is where seven spells in a five-minute flight would cost the picture what one fallback does, and it is
+above the G7's longest gap (28 s); the 100 is between the Pixel's single spells (13 to 29) and its stream
+falling apart. Both want watches with the two rules side by side, which is what the app's fallback line now
+gives: it ends "(one spell, which LostBlocksRule would let pass)" or "(kept up: a spell after another, or a
+heavy one)". If the Pixel's passes are mostly followed by a second spell within the minute, the rule gains it
+nothing and should not go in.

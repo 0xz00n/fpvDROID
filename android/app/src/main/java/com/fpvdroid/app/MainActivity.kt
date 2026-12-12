@@ -71,7 +71,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      */
     private var menuAuto = false
     private var foreground = false
-    private var wasRunning = false
+    /** At the link's last change the radio was running, or being opened again at once with its picture kept. */
+    private var wasUp = false
     private val surfaceToken = Any()
 
     /**
@@ -84,6 +85,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private var found: List<Found> = emptyList()
     private var noVideoFound = false       // the last scan came back empty
     private val keepingUp = KeepingUp(engine::log)
+    private lateinit var phone: PhoneState
     /** Which refresh rate the display is asked for ([matchDisplay]). [word]: its name in the "refresh" debug extra. */
     private enum class RefreshAsk(val word: String) {
         FIELD("field"),   // the camera's field rate, so that frames do not beat against the refresh
@@ -125,6 +127,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         settings = Settings(this)
         engine.init(dataDir().absolutePath + "/fpvdroid.log")
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
+        phone = PhoneState(this, engine::log)
+        phone.say(android.os.SystemClock.elapsedRealtime())
         applyPicture()
         applySignal()
         applyView()
@@ -260,7 +264,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.log("in the background for ${BACKGROUND_CLOSE_MS / 1000} s: closing the adapter")
         link.stop()
         mode = null
-        wasRunning = false
+        wasUp = false
     }
 
     override fun onDestroy() {
@@ -541,16 +545,18 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     // ---------------------------------------------------------------------------------------- UsbLink.Events
     override fun onLinkChanged() {
         val running = link.state == UsbLink.State.RUNNING
+        val reopening = link.state == UsbLink.State.REOPENING
         if (!running) {
             stopDvr()
             mode = null
             testRunning = false
             // the picture has just gone, with nothing on screen to say why: the menu does (and steps aside
             // again by itself once the radio is back, see onRadioUp). Not for the few seconds of a reopen after the
-            // USB data path wedged: on some phones that comes every minute or so, and fixes itself.
-            if (wasRunning && foreground && link.state != UsbLink.State.REOPENING) showMenuForTrouble()
+            // USB data path wedged: on some phones that comes every minute or so, and fixes itself. A reopen that
+            // ends without a running radio (its open failed, the adapter was unplugged meanwhile) has not.
+            if (wasUp && foreground && !reopening) showMenuForTrouble()
         }
-        wasRunning = running
+        wasUp = running || reopening
         refresh()
     }
 
@@ -651,7 +657,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         UsbLink.State.REOPENING -> MenuState(Tone.BUSY, "Restarting the radio", link.message.ifEmpty { "A few seconds." })
         UsbLink.State.WAITING -> MenuState(Tone.WARN, "Trying again", link.message, "Try now")
         UsbLink.State.FAILED -> MenuState(Tone.ERROR, "Adapter problem", link.message, "Try again")
-        UsbLink.State.USB2 -> MenuState(Tone.WARN, "USB 2 link", "Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.", "Try again")
+        // (asked for USB 3 before and back without it: only plugging it in again makes the adapter try once more,
+        // which is what has brought a good cable's link back; trying again from here would change nothing)
+        UsbLink.State.USB2 -> if (link.switchSpent) MenuState(Tone.WARN, "USB 2 link", USB2_REPLUG_ADVICE)
+            else MenuState(Tone.WARN, "USB 2 link", "Video needs USB 3. Use a USB 3 OTG adapter or cable, with no hub.", "Try again")
         UsbLink.State.RUNNING -> MenuState()
     }
 
@@ -699,7 +708,10 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
             v?.wide?.let { if (it != settings.hdzWide) settings.hdzWide = it }
         }
 
-        val overloaded = keepingUp.update(st, mode == Mode.WATCH, android.os.SystemClock.elapsedRealtime())
+        val now = android.os.SystemClock.elapsedRealtime()
+        val overloaded = keepingUp.update(st, mode == Mode.WATCH, now)
+        // in the log beside the radio's own status line of a watch, and through a stream test, which has none
+        if (mode == Mode.WATCH || testRunning) phone.watching(now)
         val dropped = st.streamDropped + st.queueDropped + st.decodeDropped   // lost anywhere on the way, for the Signal tab
 
         val undecoded = st.undecodedMode?.let { undecodedModeAdvice(it) }
@@ -991,6 +1003,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         /** Said while [KeepingUp] has the phone falling behind. */
         const val OVERLOAD_ADVICE = "The phone can't keep up. Turn off Comb filter or Smooth lines, or set Diversity to Best or Off."
         const val HDZERO_OVERLOAD_ADVICE = "The phone can't keep up with HDZero. Set Diversity to Best or Off."
+        /** Said on a USB 2 link that the adapter has already been asked to leave ([UsbLink.switchSpent]). */
+        const val USB2_REPLUG_ADVICE = "Video needs USB 3. ${UsbLink.REPLUG} If it is USB 2 again, use a USB 3 OTG adapter or cable, with no hub."
         /** The VTX is in an HDZero [mode] ("1080p24") the decoder does not take (dsp/hdz/mode.h: the ones it does). */
         fun undecodedModeAdvice(mode: String) =
             "The VTX is in $mode, which fpvDROID can't show yet. Set it to 720p60, 1080p30 or one of its 540p modes."

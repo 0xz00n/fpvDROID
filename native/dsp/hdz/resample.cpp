@@ -18,20 +18,19 @@ double bessel_i0(double x) {
   return s;
 }
 
-// (xr, xi)[i] = iq[i] (I, Q pairs) * (cr, ci)[i]: a plain loop, it vectorises
-void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n) {
+// (xr, xi)[i] = (iq[i] (I, Q pairs) - (di, dq)) * (cr, ci)[i], and the input's I and Q added to si, sq: a plain loop,
+// it vectorises (the sums in it cost the arm64 build one instruction a vector of 8 pairs; a loop of their own cost
+// five a pair)
+void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n, float di, float dq,
+         int32_t &si, int32_t &sq) {
+  int32_t sa = 0, sb = 0;
   for (int i = 0; i < n; i++) {
-    const float a = iq[2 * i], b = iq[2 * i + 1];
+    const int32_t ia = iq[2 * i], ib = iq[2 * i + 1];
+    sa += ia, sb += ib;
+    const float a = float(ia) - di, b = float(ib) - dq;
     xr[i] = a * cr[i] - b * ci[i], xi[i] = a * ci[i] + b * cr[i];
   }
-}
-
-// the same with (di, dq) taken off the input first
-void mix_dc(const int16_t *__restrict iq, const float *__restrict cr, const float *__restrict ci, float *__restrict xr, float *__restrict xi, int n, float di, float dq) {
-  for (int i = 0; i < n; i++) {
-    const float a = float(iq[2 * i]) - di, b = float(iq[2 * i + 1]) - dq;
-    xr[i] = a * cr[i] - b * ci[i], xi[i] = a * ci[i] + b * cr[i];
-  }
+  si += sa, sq += sb;
 }
 
 }  // namespace
@@ -84,21 +83,15 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
-    if (at == 0)  // the oscillator for the next BLOCK inputs, from the exact phase: it does not drift
+    if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
       ramp(osc_r_.data(), osc_i_.data(), BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
-    if (dc_) {
-      if (at == 0 && n_) {  // a whole BLOCK has been summed
+      if (n_) {  // and the mean of the one before into the offset
         const int k = std::min(++dc_blocks_, 64);
         mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
         sum_i_ = sum_q_ = 0, dc_blocks_ = k;
       }
-      int32_t a = 0, b = 0;  // I + Q and I - Q over the flat I, Q, I, Q (as a loop over pairs it does not vectorise)
-      for (int k = 0; k < 2 * int(m); k++) a += iq[k], b += k & 1 ? -iq[k] : iq[k];
-      sum_i_ += (a + b) / 2, sum_q_ += (a - b) / 2;
-      mix_dc(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_));
-    } else {
-      mix(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m));
     }
+    mix(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
     // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch
     for (; t_ / UP < fill_; t_ += DOWN) {

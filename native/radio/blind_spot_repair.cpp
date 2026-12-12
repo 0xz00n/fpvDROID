@@ -6,9 +6,12 @@
 
 namespace kp {
 
-void BlindSpotRepair::bank(const Stream &s, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
-  const bool on = _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
-                  std::fabs(s.shift_hz) < DcRestore::kNearHz;
+bool BlindSpotRepair::wanted(double shift_hz) const {
+  return _wanted.load(std::memory_order_relaxed) && _allowed.load(std::memory_order_relaxed) &&
+         std::fabs(shift_hz) < DcRestore::kNearHz;
+}
+
+void BlindSpotRepair::bank(const Stream &s, bool on, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b) {
   if (on != _on) {
     _on = on;
     for (auto &d : _path) d.reset(s.fs);

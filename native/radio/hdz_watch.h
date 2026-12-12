@@ -86,7 +86,7 @@ public:
     int64_t frame_age_ms = -1;  // since the decoder last finished a frame; -1: none yet
     double load_b = 0, load_fe = 0, load_eq = 0, load_decode = 0;  // each thread's share of its time
     uint64_t dropped_fe = 0, dropped_eq = 0, dropped_decode = 0;   // lost to each full queue, since the watch was made
-    uint64_t repins = 0;     // times Android moved the front end off its core
+    uint64_t repins = 0;     // times Android moved the front end off its core, or one of the threads off its cores
     uint64_t link_packets = 0, link_bad = 0;  // the data link: packets with both checksums right; headers that failed
     std::string fc;          // the flight controller's name as the VTX sends it ("BTFL"; none without one)
     int osd_cols = 0, osd_rows = 0;

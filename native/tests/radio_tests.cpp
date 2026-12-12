@@ -569,10 +569,17 @@ static std::vector<cf> carrier(float size, float noise, float limit, unsigned se
   return v;
 }
 
+// A bank's samples looked through at once and given to the watch at t, as the radio gives it a bank's path.
+static bool watch_bank(GC &g, const std::vector<cf> &bank, int64_t t) {
+  GC::Looked looked;
+  GC::look(bank.data(), bank.size(), looked);
+  return g.watch(looked, t);
+}
+
 // The stream as `bank` from t0 to t1, a bank every 2 ms. The time of the first change of gain, or -1.
 static int64_t gain_fed(GC &g, const std::vector<cf> &bank, int64_t t0, int64_t t1) {
   for (int64_t t = t0; t <= t1; t += 2)
-    if (g.watch(bank.data(), bank.size(), t)) return t;
+    if (watch_bank(g, bank, t)) return t;
   return -1;
 }
 
@@ -589,6 +596,31 @@ static void gain_stays_while_nothing_is_clipped() {
   for (auto &x : off) x += cf(40, -25);  // (an offset larger than the signal: lopsided, but not a square)
   GC g;
   CHECK(gain_fed(g, off, 0, 20000) < 0 && g.picked_db() == GC::kHigh);
+}
+
+// A bank looked through a stretch at a time (as it is unpacked, or as the combiner fetches it) reads as the bank
+// looked through at once, to the bit, and the watch makes the same of either.
+static void gain_looks_a_bank_through_in_stretches() {
+  const auto bank = carrier(1300, 14, 1000, 31);
+  GC::Looked whole, stretches;
+  GC::look(bank.data(), bank.size(), whole);
+  for (size_t at = 0; at < bank.size(); at += 1000)  // (a whole number of kStride samples each)
+    GC::look(bank.data() + at, std::min<size_t>(1000, bank.size() - at), stretches);
+  CHECK(whole.s4 == stretches.s4 && whole.p2 == stretches.p2 && whole.pw == stretches.pw && whole.pw > 0);
+  CHECK(whole.n == stretches.n && whole.n == bank.size() / GC::kStride);
+  // ... and as its samples to look at picked out first
+  std::vector<cf> picked;
+  for (size_t i = 0; i < bank.size(); i += GC::kStride) picked.push_back(bank[i]);
+  GC::Looked of_picked;
+  GC::look(picked.data(), 500, of_picked, 1);
+  GC::look(picked.data() + 500, picked.size() - 500, of_picked, 1);
+  CHECK(whole.s4 == of_picked.s4 && whole.p2 == of_picked.p2 && whole.pw == of_picked.pw && whole.n == of_picked.n);
+  GC at_once, by_stretches;
+  for (int64_t t = 0; t <= 400; t += 2) {
+    const bool a = watch_bank(at_once, bank, t), b = by_stretches.watch(stretches, t);
+    CHECK(a == b && at_once.shape() == by_stretches.shape() && at_once.size() == by_stretches.size());
+  }
+  CHECK(by_stretches.picked_db() == GC::kLow);
 }
 
 // A clipped stream takes the gain down after two readings, once: at the least gain there is nowhere further to go.
@@ -835,7 +867,7 @@ static Changed repair(BlindSpotRepair &r, ChipStream &chip, const BlindSpotRepai
   for (int i = 0; i < banks; i++) {
     const std::vector<cf> y = chip.bank();
     std::vector<cf> a = y, b = y;
-    r.bank(s, t ? *t : 0, a, with_b ? &b : nullptr);
+    r.bank(s, r.wanted(s.shift_hz), t ? *t : 0, a, with_b ? &b : nullptr);
     if (t) *t += ms;
     n.a += a != y;
     n.b += b != y;
@@ -1313,6 +1345,81 @@ static void combiner_select_is_kept_over_a_reset() {
   CHECK(!c.select() && c.take_stats().lag == 6);
 }
 
+// The two paths of a call for the combiner to fetch (Combiner::Paths), from where they lie laid out.
+struct LaidOut final : Combiner::Paths {
+  const cf *a, *b;
+  LaidOut(const cf *path_a, const cf *path_b) : a(path_a), b(path_b) {}
+  void fetch(int path, size_t from, size_t n, cf *out) override {
+    std::copy((path ? b : a) + from, (path ? b : a) + from + n, out);
+  }
+};
+
+// Fetching its paths a block at a time, the combiner makes the stream it makes of them laid out, to the bit: with
+// the paths in step and apart either way (the leading one delayed across blocks and calls), combining and in
+// select mode, over calls of a bank and of odd lengths down to a sample, and across a cut().
+static void combiner_fetching_its_paths_makes_the_same_stream() {
+  static constexpr size_t kSizes[] = {kBank, kBank, 5000, 1, 1000, 37, kBank, 8, 1029, 3, 11, kBank};
+  for (const int lead : {0, 5, -2})
+    for (const bool select : {false, true}) {
+      const TwoPaths t = two_paths(kVerdict + 40 * kBank, lead, false, 40 + lead);
+      Combiner laid(40e6), fetching(40e6);
+      laid.reset(40e6, select);
+      fetching.reset(40e6, select);
+      std::vector<cf> a(kBank), out(kBank);
+      bool same = true;
+      size_t call = 0;
+      for (size_t at = 0; at + kBank <= t.a.size(); call++) {
+        // whole banks until the offset is measured, then all sizes; a hole in the stream now and then
+        const size_t n = at < kVerdict + kBank ? kBank : kSizes[call % std::size(kSizes)];
+        if (call % 29 == 28) {
+          laid.cut();
+          fetching.cut();
+          at += kBank / 2;
+          if (at + kBank > t.a.size()) break;
+        }
+        std::copy(t.a.begin() + at, t.a.begin() + at + n, a.begin());
+        laid.process(a.data(), t.b.data() + at, n);
+        LaidOut paths(t.a.data() + at, t.b.data() + at);
+        fetching.process(paths, out.data(), n);
+        same = same && std::memcmp(a.data(), out.data(), n * sizeof(cf)) == 0;
+        at += n;
+      }
+      CHECK(same);
+      const Combiner::Stats sl = laid.take_stats(), sf = fetching.take_stats();
+      CHECK(sl.lag == lead && sf.lag == lead && sf.lag_measured);
+      CHECK(sl.snr_c_db == sf.snr_c_db && sl.b_share == sf.b_share && sl.coherence == sf.coherence);
+    }
+}
+
+// Select mode's stream of a path it has not turned is the path less its DC and nothing else done to it; that is
+// the turning by 1 to the bit, but for a sample of -0, which only a path with a DC of 0 can have: a silent path of
+// such samples still comes out as the turning leaves it, +0 and -0.
+static void combiner_select_unturned_is_the_turned_to_the_bit() {
+  Combiner c(40e6);
+  c.reset(40e6, true);
+  std::vector<cf> a(kBank, cf(-0.f, -0.f));
+  const std::vector<cf> b(kBank, cf(0.f, 0.f));
+  c.process(a.data(), b.data(), kBank);
+  CHECK(a[0] == cf(0, 0) && !std::signbit(a[0].real()) && std::signbit(a[0].imag()));
+  CHECK(a[kBank - 1] == cf(0, 0) && !std::signbit(a[kBank - 1].real()) && std::signbit(a[kBank - 1].imag()));
+  // ... and a path with a DC line comes out less one DC over each block, nothing else done to it
+  const TwoPaths t = two_paths(8 * kBank, 0, false, 77);
+  Combiner d(40e6);
+  d.reset(40e6, true);
+  std::vector<cf> x(kBank);
+  bool flat = true;
+  for (size_t at = 0; at + kBank <= t.a.size(); at += kBank) {
+    for (size_t i = 0; i < kBank; i++) x[i] = t.a[at + i] + cf(40, -25);
+    const std::vector<cf> in = x;
+    d.process(x.data(), t.b.data() + at, kBank);
+    for (size_t i = 0; i < kBank; i++) {
+      const cf dc = in[i - i % Combiner::kBlock] - x[i - i % Combiner::kBlock];
+      flat = flat && std::abs(in[i] - x[i] - dc) < 1e-3f;
+    }
+  }
+  CHECK(flat && d.take_stats().active == 0);
+}
+
 // kp_radio_tests --time: what the combiner costs a sample, combining and in select mode.
 static void time_combiner() {
   const TwoPaths t = two_paths(128 * kBank, 0, false, 23);
@@ -1403,6 +1510,8 @@ int main(int argc, char **argv) {
   combiner_select_takes_the_cleaner_path();
   combiner_select_lines_the_paths_up();
   combiner_select_is_kept_over_a_reset();
+  combiner_fetching_its_paths_makes_the_same_stream();
+  combiner_select_unturned_is_the_turned_to_the_bit();
   steps_settle_then_capture();
   steps_start_over_after_a_gap_but_not_for_ever();
   fallback_restarts();
@@ -1430,6 +1539,7 @@ int main(int argc, char **argv) {
   queue_buffers_go_round();
   queue_pop_gives_up_when_told_to_stop();
   gain_stays_while_nothing_is_clipped();
+  gain_looks_a_bank_through_in_stretches();
   gain_goes_down_when_clipped();
   gain_comes_back_up_with_room();
   gain_bounce_halves_the_margin();

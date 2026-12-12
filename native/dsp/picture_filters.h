@@ -26,10 +26,12 @@ public:
   // The next cnt (<= kPiece) samples into the rings (R.w moves on by cnt): through the notch chain, or with raw (the
   // comb filter, for the whole-line separator) as they are. And the sync path's value of each into sync[0..cnt): a
   // 1 MHz low-pass, then the middle one of the last three.
+  // Without rings: for samples that no line will read out of the rings (the decoder's while it acquires:
+  // Decoder::push_block). With raw they are not put there; R.w moves on by cnt all the same.
   // A filter that feeds back takes as long a sample as its feedback does, however little else is done: in a loop of
   // its own the sync path's low-pass cost as much as the notch chain's six sections together. So it rides in the
   // notch chain's spare lane (kepyur's, gilankpam/kepyur 3c9f51d).
-  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw);
+  void run(SampleRings &R, const float *d, size_t cnt, float *sync, bool raw, bool rings);
   // The sync path: its low-pass, and the last two samples it gave (a: the later), for the median.
   struct SyncPath {
     Biquad lp;

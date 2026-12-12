@@ -20,21 +20,30 @@ GainControl::Setting GainControl::for_tune(bool watching) {
   return s;
 }
 
-bool GainControl::watch(const std::complex<float> *iq, size_t n, int64_t t_ms) {
+// (The square of a sample's power is made in a statement of its own and added in the next. Written into the sum's
+// own statement, a phone's compiler makes one fused multiply-add of the two or keeps them apart as it happens to
+// lay the loop out, and a reading's last bits went by how many samples a call was given.)
+void GainControl::look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride) {
+  float s4 = to.s4, p2 = to.p2, pw = to.pw;
+  size_t looked = to.n;
+  for (size_t i = 0; i < n; i += stride, looked++) {
+    const float a = iq[i].real() * iq[i].real(), b = iq[i].imag() * iq[i].imag();
+    const float squared = (a + b) * (a + b);
+    s4 += a * a + b * b;
+    p2 += squared;
+    pw += a + b;
+  }
+  to = {s4, p2, pw, looked};
+}
+
+bool GainControl::watch(const Looked &looked, int64_t t_ms) {
   Carrier &c = _c;
   if (t_ms < c.settle_ms) return false;
   if (c.t0 < 0) c.t0 = t_ms;
-  float s4 = 0, p2 = 0, pw = 0;
-  for (size_t i = 0; i < n; i += kStride) {
-    const float a = iq[i].real() * iq[i].real(), b = iq[i].imag() * iq[i].imag();
-    s4 += a * a + b * b;
-    p2 += (a + b) * (a + b);
-    pw += a + b;
-  }
-  c.s4 += s4;
-  c.p2 += p2;
-  c.pw += pw;
-  c.n += (n + kStride - 1) / kStride;
+  c.s4 += looked.s4;
+  c.p2 += looked.p2;
+  c.pw += looked.pw;
+  c.n += looked.n;
   if (t_ms - c.t0 < kWindowMs) return false;
   c.shape = c.p2 > 0 ? static_cast<float>(c.s4 / c.p2) - 0.75f : 0.f;
   c.size = c.n ? static_cast<float>(std::sqrt(c.pw / static_cast<double>(c.n))) : 0.f;

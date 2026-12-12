@@ -5,10 +5,10 @@ Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or 
 the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps, narrow-band and 1080p30 modes) with the
 pilot's OSD.
 
-It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with a new menu, a spectrum analyser, more picture
-processing and lower latency. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
+It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with its own menu, a spectrum analyser, a goggles mode
+and more HDZero modes. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
 
-![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/cc0854fc-a584-41cc-8557-2596b854e0a5)
+![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
 
 ## What you need
 
@@ -54,7 +54,7 @@ and stays installed until you remove it.
 To get the menu back, press Back, or tap the picture and then the MENU button that shows for three seconds.
 The app remembers your channel for next time.
 
-![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/28cd3f45-ae23-4ec9-ac07-b7fb460637e5)
+![The picture full screen, with the menu closed](https://github.com/user-attachments/assets/99bc9308-f722-4517-8e93-835b44e3eaa4)
 
 ## Features
 
@@ -64,7 +64,7 @@ The app remembers your channel for next time.
 
 - A spectrum analyser that sweeps 5635 to 5955 MHz (5340 to 5640 MHz for Lowband) about every two seconds.
 - The channels of the chosen band sit under the graph. Those with a signal are lit and listed, and tapping an
-  analog one tunes it.
+  analog or HDZero one watches it.
 - The marks can switch from the analog bands to the channels of DJI (V1/V2, O3, O4) or HDZero (its Raceband or
   Lowband). Walksnail Avatar uses the DJI V1/V2 channels.
 - The sweep recognises DJI, HDZero and other digital signals and names them, whichever channels are marked.
@@ -73,11 +73,11 @@ The app remembers your channel for next time.
 
 ### HDZero
 
-- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then offers HDZero's own two bands, as
-  its goggles do: Raceband (R1–R8, E1, F1, F2 and F4) and Lowband (L1–L8, for a VTX with its low band unlocked).
+- Set System on the Channel tab to HDZero to watch an HDZero VTX. The tab then shows HDZero's own two bands, as
+  its goggles do: Raceband (R1-R8, E1, F1, F2 and F4) and Lowband (L1-L8, for a VTX with its low band unlocked).
   Scan finds HDZero on those channels by itself, and its chips say "HDZ".
 - The picture is 960 × 720 at 60 frames a second, 720 × 536 at 90 with the VTX set to 540p90 or its crop, 720 × 536
-  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30; the app tells which by itself and
+  at 60 in the narrow band (540p60), or 1440 × 1080 at 30 with it set to 1080p30. The app tells which by itself and
   says it on the status line. 960x720p60, 540p90 and 540p60 (a Nano 90's settings) are kepyur's work and have not
   been tried here on a real VTX. The VTX's other modes (720p30 and 50, 1080p24) are not decoded yet: the app shows
   no picture then, and the status line says which mode the VTX is in.
@@ -86,8 +86,9 @@ The app remembers your channel for next time.
 - The flight controller's OSD is drawn over the picture as the HDZero goggles lay it out (the Picture tab's HDZero
   OSD turns it off). Over a 4:3 picture its characters are narrower than on the goggles, which draw it across their
   whole 16:9 screen.
-- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone (kepyur's
-  decoder froze about 8 dB earlier); parts that are noise alone are left out, so the last good picture stays there.
+- On a weak signal the picture keeps coming, more and more speckled, until the signal is really gone. Before
+  kepyur's weak-signal fix the decoder froze about 8 dB earlier. Parts that are noise alone are left out, so the
+  last good picture stays there.
 - With Vsync off the picture is drawn in strips as it is decoded, as analog's is: on kepyur's phone that brought the
   picture about 10 ms sooner (not measured with this app yet).
 - Diversity works with HDZero too: Combine joins the two antennas carrier by carrier, Best uses the stronger one
@@ -99,19 +100,18 @@ The app remembers your channel for next time.
 
 ### View
 
-![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/1ad18927-f2cb-4136-98bc-c92292cdff04)
+![Goggles mode: the picture twice, side by side](https://github.com/user-attachments/assets/271eca40-abcb-48d1-b227-01e407a1060c)
 
 - Aspect ratio: an analog camera's, 4:3 or 16:9 for a widescreen one. HDZero takes the VTX's.
 - Scaling: fit the whole picture with black bars, stretch it to the screen, or crop it to fill the screen.
 - Goggles: two pictures side by side, one for each eye in goggles that hold a phone. Sliders for size, eye
   spacing and horizontal and vertical offset line the two pictures up with the lenses.
 
-While you drag the size slider or a goggles slider, the menu steps aside so you can judge the change on the
-picture.
+While you drag a slider on the View tab, the menu steps aside so you can judge the change on the picture.
 
 ### Picture
 
-![The Picture tab](https://github.com/user-attachments/assets/c7535d96-0799-4dd8-b872-f7562868b1b9)
+![The Picture tab](https://github.com/user-attachments/assets/26a2fcf5-d05a-4bcb-aae9-d4200a8b6b19)
 
 | Setting | What it does | Default |
 |---|---|---|
@@ -127,7 +127,7 @@ The decoder shows NTSC and PAL in colour, and drops to black and white when the 
 holds the picture on a signal too weak for its sync pulses to be found, and on a transmitter whose sync levels
 jump when a light flashes in the picture.
 
-The last two settings are about delay. With Vsync off, on phones whose graphics allow it, the app draws
+Max screen Hz and Vsync are about delay. With Vsync off, on phones whose graphics allow it, the app draws
 straight into the buffer the screen is showing.
 
 #### Measured latency
@@ -142,13 +142,13 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 
 ### Signal
 
-![The Signal tab with diversity on](https://github.com/user-attachments/assets/6f0a17e9-bf18-470c-b22b-f7a6ea7efb9b)
+![The Signal tab, with Diversity on Combine](https://github.com/user-attachments/assets/0b162e6a-8b9e-4702-8bb0-486e0bf9b335)
 
 - Sample rate: 40 MS/s hears more of the channel, 20 MS/s is easier on the USB link. The app switches to 20 by
   itself when 40 keeps dropping out.
 - Diversity uses both of the adapter's antennas. Combine adds them together, so a fade on one is covered by the
-  other. Best uses the cleaner antenna at a time, for less processing, and changes over without a jump in the
-  picture. Off uses one antenna.
+  other. Best uses whichever antenna is cleaner at the moment, for less processing, and switches between
+  them without a jump in the picture. Off uses one antenna.
 - Tune beside the channel keeps the chip's blind spot out of the picture, where it would show as stripes at the
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the
@@ -192,7 +192,7 @@ The [DVR technical notes](docs/development.md#android-analog-dvr) describe how t
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture
 when there is something to report. Nothing in it needs your attention unless it says so.
 
-- A radio that does not start, or stops sending data, is started again on the channel it was on.
+- If the radio does not start, or stops sending data, the app starts it again on the channel it was on.
 - Some phones lock up the adapter's USB 3 link every few seconds to minutes. The adapter frees itself, and if
   it keeps happening the app says that another phone or adapter may do better.
 - A frame torn by a stream restart is not shown. The one before it stays up.
@@ -216,10 +216,15 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
 - The Spectrum tab, with its recognition of DJI, HDZero and Wi-Fi.
 - Picture processing: a comb filter over whole lines, for NTSC and PAL, and smooth lines.
 - Two-antenna diversity and tuning beside the channel
-- HDZero, with the OSD, ported back from kepyur, which added it after the fork.
-- View settings: aspect ratio, scaling, size, picture brightness and goggles mode.
+- Blind spot repair, for the stripes the adapter leaves at the left edge.
+- At 20 MS/s the adapter's own 20 MHz filter is on, for about 2 dB less noise.
+- HDZero, with the OSD, ported back from kepyur, which added it after the fork. fpvDROID also decodes its 1080p30
+  mode and 540p90 crop, has its Lowband, shows the picture at the VTX's aspect ratio and draws the bottom row whole.
+- View settings: aspect ratio, scaling and goggles mode.
 - Lower latency ([measured](#measured-latency)). The picture is drawn in strips as it is decoded, straight to
   the screen where the phone allows, with the screen held at its fastest refresh rate.
+
+kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so both apps now have those.
 
 ## Credits
 
@@ -227,8 +232,8 @@ the one you tapped. fpvDROID builds on its radio and decoder and adds:
   decoder.
 - [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
-- [Play RX](https://github.com/scerstt/PlayRX), a Windows receiver built on kepyur, is the source of the picture
-  processing, antenna diversity, tuning beside the channel and sturdier USB streaming.
+- [Play RX](https://github.com/scerstt/PlayRX), a Windows receiver built on kepyur, is the source of Smooth
+  lines, combining the two antennas, tuning beside the channel and sturdier USB streaming.
 - [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the
   adapter deliver raw radio samples.
 - [FPVDesktopWiFiReceiver](https://github.com/Pwn3dP4nd4/FPVDesktopWiFiReceiver) is the source of the digital

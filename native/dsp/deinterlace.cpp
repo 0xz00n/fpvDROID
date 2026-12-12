@@ -7,6 +7,27 @@
 
 namespace kp {
 
+namespace {
+
+// Sixteen bytes at a time, which is four pixels, by the compilers' own vector type (as vec.h's floats).
+typedef uint8_t v16b __attribute__((vector_size(16)));
+typedef int32_t v4i __attribute__((vector_size(16)));
+typedef int8_t v4c __attribute__((vector_size(4)));
+typedef uint16_t v16w __attribute__((vector_size(32)));
+
+inline v16b load16(const uint8_t *p) {
+  v16b v;
+  std::memcpy(&v, p, sizeof v);
+  return v;
+}
+// per byte (a + b + 1) / 2. (Written in 16 bits and narrowed, the compilers make it their one instruction for it;
+// as (a | b) - ((a ^ b) >> 1) in bytes the phone's makes four.)
+inline v16b mean(v16b a, v16b b) {
+  return __builtin_convertvector((__builtin_convertvector(a, v16w) + __builtin_convertvector(b, v16w) + 1) >> 1, v16b);
+}
+
+}  // namespace
+
 void weave(const uint8_t *a, const uint8_t *b, int W, int A, uint8_t *frame) {
   const size_t rowb = static_cast<size_t>(W) * 4;
   for (int r = 0; r < A; r++) {
@@ -32,18 +53,15 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
   // the brightness of each row the lines read, once: the search below compares 5 pairs of them per pixel
   const int r_lo = std::max(0, (y0 >> 1) - 1), r_hi = std::min(A - 1, ((y1 - 1) >> 1) + 1);
   _lum.resize(static_cast<size_t>(W) * A);
+  uint16_t *lum = _lum.data();
   for (size_t i = static_cast<size_t>(r_lo) * W, e = static_cast<size_t>(r_hi + 1) * W; i < e; i++) {
-    const uint8_t *px = f + i * 4;
-    _lum[i] = static_cast<uint16_t>(px[0] + 2 * px[1] + px[2]);
+    // (the pixel as one word, its bytes R, G, B, X from the low end: taken byte by byte, three of every four, the
+    // loop is left a pixel a pass on arm64, 9 instructions a pixel where this is 2.4)
+    uint32_t v;
+    std::memcpy(&v, f + i * 4, 4);
+    lum[i] = static_cast<uint16_t>((v & 0xff) + 2 * ((v >> 8) & 0xff) + ((v >> 16) & 0xff));
   }
   _dir.resize(W);
-  const auto blend = [](const uint8_t *a, const uint8_t *b, uint8_t *dst) {  // per byte (a + b + 1) / 2
-    uint32_t x, y;
-    std::memcpy(&x, a, 4);
-    std::memcpy(&y, b, 4);
-    const uint32_t z = (x | y) - (((x ^ y) >> 1) & 0x7f7f7f7fu);
-    std::memcpy(dst, &z, 4);
-  };
   for (int line = y0 + ((y0 & 1) == own); line < y1; line += 2) {
     // the frame line between field rows rp (above it) and rq (below it); at the frame's edge, one row twice
     const int r = line >> 1;
@@ -74,14 +92,57 @@ void Deinterlacer::smooth(const uint8_t *f, bool upper, int W, int A, uint8_t *o
       best[x] = static_cast<int8_t>(b);
     }
     for (int x = std::max(2, W - 2); x < W; x++) edge(x);
-    for (int x = 0; x < W; x++) blend(p + (x + best[x]) * 4, q + (x - best[x]) * 4, dst + x * 4);
-    // Kept between the pixels straight above and below it, colour by colour: a direction that matched by chance
-    // (in leaves, fine detail, noise) would otherwise bring in a value from across an edge, which smears texture and
+    // The pixel at x: per byte the mean (a + b + 1) / 2 of p at x + d and q at x - d, d its direction. And kept
+    // between the pixels straight above and below it, colour by colour: a direction that matched by chance (in
+    // leaves, fine detail, noise) would otherwise bring in a value from across an edge, which smears texture and
     // makes fine detail jump from one field to the next; along a real edge the value is between them anyway.
-    for (size_t i = 0; i < rowb; i++) {
-      const uint8_t lo = std::min(p[i], q[i]), hi = std::max(p[i], q[i]);
-      dst[i] = std::min(std::max(dst[i], lo), hi);
+    const auto one = [&](int x) {
+      for (int i = x * 4; i < x * 4 + 4; i++) {
+        const int d = best[x] * 4;
+        const uint8_t m = static_cast<uint8_t>((p[i + d] + q[i - d] + 1) >> 1);
+        dst[i] = std::min(std::max(m, std::min(p[i], q[i])), std::max(p[i], q[i]));
+      }
+    };
+    // ... four pixels at once, x to x + 3 (it reads two pixels either side of them in both rows): the means for all
+    // five directions, of which each pixel takes its own. (The four directions as 32-bit numbers, a pixel wide:
+    // picked by masks of bytes, the phone's compiler widens the means and the picking to 16 bits instead.)
+    const auto four = [&](int x) __attribute__((always_inline)) {
+      const uint8_t *pp = p + x * 4, *qq = q + x * 4;
+      const v16b p0 = load16(pp), q0 = load16(qq);
+      v4c b4;
+      std::memcpy(&b4, best + x, sizeof b4);
+      const v4i b = __builtin_convertvector(b4, v4i);
+      v16b r = mean(p0, q0);
+      for (int d = -2; d <= 2; d += d == -1 ? 2 : 1) {
+        const v16b is = reinterpret_cast<v16b>(b == d);  // (a pixel's four bytes all ones or none)
+        r = (mean(load16(pp + d * 4), load16(qq - d * 4)) & is) | (r & ~is);
+      }
+      const v16b lo = p0 < q0 ? p0 : q0, hi = p0 < q0 ? q0 : p0;
+      r = r < lo ? lo : r;
+      r = hi < r ? hi : r;
+      std::memcpy(dst + x * 4, &r, sizeof r);
+    };
+    // Sixteen pixels a pass. Where all sixteen go straight down, as most of a clean picture does (6 to 9 groups in
+    // 10; of a noisy one's hardly any), they are the means of the pixels above and below them, which lie between
+    // those by themselves. (Pixel by pixel, each fetched from where its direction says, the blend and the clamp
+    // were 17 instructions a pixel on arm64; this is 1.3 straight down and 9.5 otherwise.)
+    int x = 0;
+    for (; x < std::min(2, W); x++) one(x);
+    for (; x + 16 + 2 <= W; x += 16) {
+      uint64_t d0, d1;
+      std::memcpy(&d0, best + x, 8);
+      std::memcpy(&d1, best + x + 8, 8);
+      if ((d0 | d1) == 0) {
+        for (int i = x * 4; i < x * 4 + 64; i += 16) {
+          const v16b r = mean(load16(p + i), load16(q + i));
+          std::memcpy(dst + i, &r, sizeof r);
+        }
+      } else {
+        for (int i = x; i < x + 16; i += 4) four(i);
+      }
     }
+    for (; x + 4 + 2 <= W; x += 4) four(x);
+    for (; x < W; x++) one(x);
   }
 }
 

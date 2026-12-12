@@ -103,10 +103,21 @@ public:
   // What the receiver is to be given: at a tune, and after watch() has said true. watching: for the carrier being
   // watched; otherwise for a scan, a sweep or the stream test.
   Setting for_tune(bool watching);
-  // n samples of the watched stream as the chip gave them (either path), taken at t_ms. True: the app's pick has
-  // changed, and the receiver is to be given for_tune(true), the gain alone. The stream is read whoever has the
-  // gain (shape(), size()); it is only ever moved while it is left to the app.
-  bool watch(const std::complex<float> *iq, size_t n, int64_t t_ms);
+  // What a reading is made from: sums over the samples looked at, of I^4 + Q^4, of (I^2 + Q^2)^2 and of I^2 + Q^2,
+  // and how many those were.
+  struct Looked {
+    float s4 = 0, p2 = 0, pw = 0;
+    size_t n = 0;
+  };
+  // The samples looked at among the n at iq (the first, then every stride-th), added to `to` in their order. So a
+  // bank can be looked through a stretch at a time, each stretch but the last a whole number of kStride samples,
+  // or from its samples to look at picked out beforehand (stride 1): the sums are the ones of the whole bank looked
+  // through at once, to the last bit.
+  static void look(const std::complex<float> *iq, size_t n, Looked &to, size_t stride = kStride);
+  // A bank of the watched stream as the chip gave it (either path), taken at t_ms: what look() made of it. True:
+  // the app's pick has changed, and the receiver is to be given for_tune(true), the gain alone. The stream is read
+  // whoever has the gain (shape(), size()); it is only ever moved while it is left to the app.
+  bool watch(const Looked &looked, int64_t t_ms);
   // the app's pick for the carrier being watched
   double picked_db() const { return _hdz ? _hdz->gain() : _c.low ? kLow : kHigh; }
   // The last reading: the shape less 3/4, and the stream's size (counts rms).

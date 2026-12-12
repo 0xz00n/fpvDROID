@@ -20,6 +20,7 @@ namespace {
 // the radio: 13 ms in all at 40 MS/s, 26 ms at 20 MS/s, so most of a video field or more and every part of the
 // picture gets a say), again every kLagEvery s.
 constexpr size_t kSlice = Combiner::kBlock;
+constexpr size_t kSpan = kSlice + 2 * Combiner::kMaxLag;  // of A, so that every lag has kSlice samples of B to meet
 constexpr int kSlices = 64;
 constexpr double kLagEvery = 0.5;
 // A measurement counts when the paths are this coherent at the best lag (squared: 0.2 as an amplitude; two
@@ -90,24 +91,27 @@ void Combiner::remember_lag() {
 
 void Combiner::cut() { _cut = true; }
 
+// After a cut (the start, reset(), cut()) there is nothing to delay the leading path with for the first few
+// samples of a call. a0, b0: the call's first sample of each path.
+//  - Where nothing has been combined yet (the start, reset()): its first sample held. Not zeros: the carrier
+//    has a constant envelope, and a step up from nothing reads as noise on that path (on a strong signal it
+//    lost a third of its weight for the first 10 ms). The weights start at A alone and come in over the
+//    first blocks, so the held sample itself, whose phase is wrong, carries next to no weight.
+//  - After a cut() on a running combiner: zeros. The weights are already at their values there, and a held
+//    sample would be added to the other path at full weight and the wrong phase (the carrier turns by up to
+//    36 degrees a sample at 40 MS/s, twice that at 20): the sum collapses, a click the demodulator turns
+//    into a damaged line. With zeros those few samples are the other path alone at its own weight and the
+//    right phase, and the estimates do not notice a step that short.
+void Combiner::follow_on(cf a0, cf b0) {
+  std::fill(std::begin(_tail_a), std::end(_tail_a), _init ? cf{} : a0);
+  std::fill(std::begin(_tail_b), std::end(_tail_b), _init ? cf{} : b0);
+  _cut = false;
+}
+
 void Combiner::process(cf *a, const cf *b, size_t n) {
   if (n == 0) return;
-  if (_cut) {
-    // Nothing to delay the leading path with for the first few samples.
-    //  - Where nothing has been combined yet (the start, reset()): its first sample held. Not zeros: the carrier
-    //    has a constant envelope, and a step up from nothing reads as noise on that path (on a strong signal it
-    //    lost a third of its weight for the first 10 ms). The weights start at A alone and come in over the
-    //    first blocks, so the held sample itself, whose phase is wrong, carries next to no weight.
-    //  - After a cut() on a running combiner: zeros. The weights are already at their values there, and a held
-    //    sample would be added to the other path at full weight and the wrong phase (the carrier turns by up to
-    //    36 degrees a sample at 40 MS/s, twice that at 20): the sum collapses, a click the demodulator turns
-    //    into a damaged line. With zeros those few samples are the other path alone at its own weight and the
-    //    right phase, and the estimates do not notice a step that short.
-    std::fill(std::begin(_tail_a), std::end(_tail_a), _init ? cf{} : a[0]);
-    std::fill(std::begin(_tail_b), std::end(_tail_b), _init ? cf{} : b[0]);
-    _cut = false;
-  }
-  measure_lag(a, b, n);
+  if (_cut) follow_on(a[0], b[0]);
+  if (slice_due(n)) measure_lag(a, b);
   // the last kMaxLag samples of each path up to the end of this call, as they came in (a is overwritten below)
   cf ta[kMaxLag], tb[kMaxLag];
   for (size_t j = 0; j < static_cast<size_t>(kMaxLag); j++) {
@@ -138,14 +142,70 @@ void Combiner::process(cf *a, const cf *b, size_t n) {
   std::copy(tb, tb + kMaxLag, _tail_b);
 }
 
-// One more slice of the measurement of the time offset between the paths; after the last, the verdict.
-void Combiner::measure_lag(const cf *a, const cf *b, size_t n) {
+void Combiner::process(Paths &paths, cf *out, size_t n) {
+  if (n == 0) return;
+  if (_cut) {
+    cf a0, b0;
+    if (!_init) paths.fetch(0, 0, 1, &a0), paths.fetch(1, 0, 1, &b0);
+    follow_on(a0, b0);
+  }
+  if (slice_due(n)) {
+    float xa[2 * kSpan], xb[2 * kSpan];  // (floats: nothing fills them first, as it would samples)
+    cf *const a = reinterpret_cast<cf *>(xa), *const b = reinterpret_cast<cf *>(xb);
+    paths.fetch(0, 0, kSpan, a);
+    paths.fetch(1, kMaxLag, kSlice, b + kMaxLag);
+    measure_lag(a, b);
+  }
+  // The samples at .. at + m of a path as process(a, b, n) has them: `lag` samples late where the path is the
+  // leading one (B: _lag > 0; A: _lag < 0), the call's first of those the end of the last call's.
+  const size_t lags[2] = {_lag < 0 ? static_cast<size_t>(-_lag) : 0, _lag > 0 ? static_cast<size_t>(_lag) : 0};
+  const auto stretch = [&](int path, size_t at, size_t m, cf *to) {
+    const size_t lag = lags[path], old = at < lag ? std::min(lag - at, m) : 0;
+    const cf *tail = path ? _tail_b : _tail_a;
+    if (old) std::copy(tail + kMaxLag - lag + at, tail + kMaxLag - lag + at + old, to);
+    if (old < m) paths.fetch(path, at + old - lag, m - old, to + old);
+  };
+  float yb[2 * kBlock];
+  cf *const b = reinterpret_cast<cf *>(yb);
+  for (size_t at = 0; at < n; at += kBlock) {
+    const size_t m = std::min(n - at, kBlock);
+    cf *const a = out + at;
+    if (_kept.select) {
+      // the first kStat samples of both paths for the statistics, then the rest of the one in use alone
+      const size_t ns = std::min(m, kStat);
+      stretch(0, at, ns, a);
+      stretch(1, at, ns, b);
+      select_look(a, b, ns);
+      cf *const in = _sel ? b : a;
+      stretch(_sel, at + ns, m - ns, in + ns);
+      select_out(a, in, m);
+    } else {
+      stretch(0, at, m, a);
+      stretch(1, at, m, b);
+      combine_block(a, b, m);
+    }
+  }
+  // the last kMaxLag samples of each path up to the end of this call: `last` of its own after the call before's
+  const size_t last = std::min<size_t>(n, kMaxLag);
+  std::copy(_tail_a + last, _tail_a + kMaxLag, _tail_a);
+  std::copy(_tail_b + last, _tail_b + kMaxLag, _tail_b);
+  paths.fetch(0, n - last, last, _tail_a + kMaxLag - last);
+  paths.fetch(1, n - last, last, _tail_b + kMaxLag - last);
+}
+
+// A call of n samples begins: true when the measurement of the time offset between the paths takes its next slice
+// from it.
+bool Combiner::slice_due(size_t n) {
   if (_lag_wait > 0) {
     _lag_wait -= static_cast<int64_t>(n);
-    return;
+    return false;
   }
-  constexpr size_t kSpan = kSlice + 2 * kMaxLag;  // of A, so that every lag has kSlice samples of B to meet
-  if (n < kSpan) return;
+  return n >= kSpan;
+}
+
+// One more slice of the measurement of the time offset between the paths, from the first kSpan samples of a call's
+// path A and the kSlice in the middle of them of its path B; after the last, the verdict.
+void Combiner::measure_lag(const cf *a, const cf *b) {
   // Each path without its mean over the slice: the adapter's DC line is on both and would correlate at every lag.
   float xr[kSpan], xi[kSpan], yr[kSlice], yi[kSlice];
   cf ma{}, mb{};
@@ -200,10 +260,12 @@ void Combiner::pick_lag() {
 
 void Combiner::block(cf *a, const cf *b, size_t n) {
   if (n == 0) return;
-  if (_kept.select)
-    select_block(a, b, n);
-  else
+  if (_kept.select) {
+    select_look(a, b, std::min(n, kStat));
+    select_out(a, _sel ? b : a, n);
+  } else {
     combine_block(a, b, n);
+  }
 }
 
 // The block's moments over its first n samples, each path without its DC (dc: as _dc). keep(i, ar, ai, br, bi) is
@@ -350,12 +412,10 @@ void Combiner::combine_block(cf *a, const cf *b, size_t n) {
   tally(snra, snrb, snrc, read ? snrb / snrc : _alone);  // no signal read: the path used alone
 }
 
-// Select: the statistics as combining takes them, but over the block's first kStat samples only; then the path in
-// use, without its DC and turned, as the stream out.
-void Combiner::select_block(cf *a, const cf *b, size_t n) {
-  float *x = reinterpret_cast<float *>(a);
-  const float *y = reinterpret_cast<const float *>(b);
-  const size_t ns = std::min(n, kStat);
+// Select: the statistics as combining takes them, but over the block's first kStat samples only (a, b: those ns of
+// each path), and the change of path they may call for.
+void Combiner::select_look(const cf *a, const cf *b, size_t ns) {
+  const float *x = reinterpret_cast<const float *>(a), *y = reinterpret_cast<const float *>(b);
   // DC: over kDcSamples (see there), the mean of all so far until the first of them is whole
   const std::array<float, 4> s = sums(x, y, ns);
   for (int j = 0; j < 4; j++) _ds[j] += s[j];
@@ -387,24 +447,39 @@ void Combiner::select_block(cf *a, const cf *b, size_t n) {
     _sel = 1 - _sel;
     _switches++;
   }
-  // the path in use, without its DC, turned. Two samples at a time (real, imaginary, real, imaginary): A is written
-  // in place, each group read before it is written.
-  {
-    const float *in = _sel ? y : x;
-    const float dr = _dc[2 * _sel], di = _dc[2 * _sel + 1], wr = _turn.real(), wi = _turn.imag();
-    const v4f dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
-    size_t i = 0;
-    for (; i + 2 <= n; i += 2) {
-      const v4f u = load4(in + 2 * i) - dc;
-      store4(x + 2 * i, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
-    }
-    for (; i < n; i++) {
-      const float pr = in[2 * i] - dr, pi = in[2 * i + 1] - di;
-      x[2 * i] = wr * pr - wi * pi;
-      x[2 * i + 1] = wr * pi + wi * pr;
-    }
-  }
   tally(snra, snrb, _sel ? snrb : snra, _sel);
+}
+
+// Select: the block's n samples of the path in use (from: where they are), without its DC and turned, as the stream
+// out. Two samples at a time (real, imaginary, real, imaginary): path A is written in place, each group read before
+// it is written.
+void Combiner::select_out(cf *out, const cf *from, size_t n) {
+  float *x = reinterpret_cast<float *>(out);
+  const float *in = reinterpret_cast<const float *>(from);
+  const float dr = _dc[2 * _sel], di = _dc[2 * _sel + 1], wr = _turn.real(), wi = _turn.imag();
+  const v4f dc = {dr, di, dr, di}, w = {wr, wr, wr, wr}, v = {-wi, wi, -wi, wi};
+  size_t i = 0;
+  // Not turned at all: the path less its DC is the stream as it is. Turning it by 1 + 0j below gives the same to
+  // the bit, but for making 0 of a -0, and a sample less a DC that is not 0 is never -0. The turn is 1 + 0j while
+  // path A has been in use ever since reset(), and not again after the first change of path. So this is for a
+  // signal that stays clean on antenna A (read above kSnrCap / kSwitch, 13 dB, path A is never left) or is the
+  // cleaner there throughout, and it does nothing for a weak one (MEASURED on 35 two-antenna recordings: 4 never
+  // changed path, 26 did in their first 13 ms). Where it holds, it is two thirds of this pass's work for nothing
+  // (MEASURED on an LG G7: 3.1 cycles a sample turned, 1.5 not).
+  if (wr == 1 && wi == 0 && dr != 0 && di != 0) {
+    for (; i + 2 <= n; i += 2) store4(x + 2 * i, load4(in + 2 * i) - dc);
+    for (; i < n; i++) x[2 * i] = in[2 * i] - dr, x[2 * i + 1] = in[2 * i + 1] - di;
+    return;
+  }
+  for (; i + 2 <= n; i += 2) {
+    const v4f u = load4(in + 2 * i) - dc;
+    store4(x + 2 * i, w * u + v * __builtin_shufflevector(u, u, 1, 0, 3, 2));  // (re, im) * (wr + j wi)
+  }
+  for (; i < n; i++) {
+    const float pr = in[2 * i] - dr, pi = in[2 * i + 1] - di;
+    x[2 * i] = wr * pr - wi * pi;
+    x[2 * i + 1] = wr * pi + wi * pr;
+  }
 }
 
 Combiner::Stats Combiner::take_stats() {

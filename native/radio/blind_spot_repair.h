@@ -46,9 +46,14 @@ public:
   };
   // The next bank is of a new stream.
   void new_stream() { _on = false; }
+  // Whether a bank of a stream whose carrier is shift_hz off its centre is to be repaired: the setting, the debug
+  // switch, and the DC point near enough the carrier. Asked once a bank, by a caller that has to know before it
+  // lays the samples out, and handed to bank() as `on`.
+  bool wanted(double shift_hz) const;
   // A watched bank, taken at t_ms: path A's samples, and path B's where the two are to be combined (null: A
-  // alone). In place.
-  void bank(const Stream &s, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b);
+  // alone). In place. Not on: the samples are not looked at (they need not be the bank's), and the stages are only
+  // told the gain.
+  void bank(const Stream &s, bool on, int64_t t_ms, std::vector<cf> &a, std::vector<cf> *b);
 
 private:
   void log_news(const DcRestore::Stats &s);

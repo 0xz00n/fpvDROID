@@ -84,14 +84,15 @@ class CorePin {
 public:
   explicit CorePin(bool fast_cores) : _fast_cores(fast_cores) { _fastest = fastest_core(&_alone); }
   // The calling thread where `mode` (Settings::pin) wants it. Android resets a thread's affinity as often as every
-  // second (vivo X200 Pro), so this is called often. True: the thread had been moved off its core, and was put back.
+  // second (vivo X200 Pro), so this is called often. True: the thread had been moved off its core, or off the fast
+  // cores where it is not pinned, and was put back.
   bool keep(int mode) {
     const int want = mode > 0 || (mode < 0 && _alone) ? _fastest : -1;
-    if (want == _core) return keep_on_core(_core);
+    if (want == _core) return _core < 0 ? _cores.look() : keep_on_core(_core);
     _core = want;
     if (_core < 0) {
       any_core();
-      keep_off_slow_cores("hdz front end", _fast_cores);
+      _cores = CoreKeeper("hdz front end", _fast_cores);  // a new one: the pin's end is not Android's doing
     } else {
       KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
     }
@@ -104,6 +105,7 @@ private:
   bool _alone = false;
   int _fastest = -1;
   int _core = -2;  // where the thread is kept: -1 nowhere, -2 not decided yet
+  CoreKeeper _cores;  // while it is not pinned: off the slow cores
 };
 
 // A frame's picture rows decoded by two threads: the caller and a helper each take the next row not yet taken, so the
@@ -111,7 +113,9 @@ private:
 // rows is done by the caller alone (waking the helper is not worth it).
 class RowPair {
 public:
-  explicit RowPair(bool fast_cores) : _helper([this, fast_cores] { help(fast_cores); }) {}
+  // put_back: counts the times the helper was given its cores back (CoreKeeper)
+  RowPair(bool fast_cores, std::atomic<uint64_t> &put_back)
+      : _helper([this, fast_cores, &put_back] { help(fast_cores, put_back); }) {}
   ~RowPair() {
     {
       std::lock_guard<std::mutex> l(_m);
@@ -143,9 +147,10 @@ private:
   void rows(const std::vector<uint8_t> &cells) {
     for (int r; (r = _next.fetch_add(1)) < _end;) hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1);
   }
-  void help(bool fast_cores) {
+  void help(bool fast_cores, std::atomic<uint64_t> &put_back) {
     boost_thread("hdz decode helper");
-    keep_off_slow_cores("hdz decode helper", fast_cores);
+    CoreKeeper cores("hdz decode helper", fast_cores);
+    auto t_look = Clock::now();
     std::unique_lock<std::mutex> l(_m);
     for (;;) {
       _cv.wait(l, [&] { return _job || _quit; });
@@ -157,6 +162,12 @@ private:
       l.lock();
       _helping = false;
       _cv.notify_all();
+      if (since_s(t_look) < 1) continue;
+      // once a second, the job's rows handed over: the thread's cores (outside the lock: the next job can come)
+      t_look = Clock::now();
+      l.unlock();
+      if (cores.look()) put_back++;
+      l.lock();
     }
   }
 
@@ -174,7 +185,6 @@ private:
 
 HdzWatch::HdzWatch(const Setup &setup, const Settings &settings, FrameSink frames)
     : _setup(setup), _set(settings), _frames(std::move(frames)), _rs(setup.shift_hz, setup.band), _band(setup.band) {
-  if (two()) _rs.remove_dc();  // both antennas' offsets out (resample.h); B's in resample_b_loop
   if (best()) _active = 0;
   if (two()) _threads.emplace_back([this] { resample_b_loop(); });
   _threads.emplace_back([this] { frontend_loop(); });
@@ -220,7 +230,7 @@ std::optional<double> HdzWatch::bank(const std::vector<uint8_t> &words, double t
 // The level of the samples, a stretch at a time. Two antennas share the gain: it follows the stronger, or that one
 // would overload.
 std::optional<double> HdzWatch::read_level() {
-  // every 16th sample (the chip's DC, ~2.4 of 2048, is far under HdzGain::kLow)
+  // every 16th sample (the chip's DC, about 10 of 2048 on path A, is far under HdzGain::kLow)
   const auto add = [](const std::vector<int16_t> &iq, double &power) {
     for (size_t i = 0; i + 1 < iq.size(); i += 32) {
       const double a = iq[i] / 16.0, q = iq[i + 1] / 16.0;
@@ -255,9 +265,8 @@ void HdzWatch::recycle(Block &blk) {
 // block come out the same length.
 void HdzWatch::resample_b_loop() {
   boost_thread("hdz antenna b");
-  keep_off_slow_cores("hdz antenna b", _setup.fast_cores);
+  CoreKeeper cores("hdz antenna b", _setup.fast_cores);
   hdz::Resampler rs(_setup.shift_hz, _setup.band);
-  rs.remove_dc();
   hdz::AntennaPrep prep;
   Load load(_load_b);
   Block blk;
@@ -274,7 +283,7 @@ void HdzWatch::resample_b_loop() {
       to_front_end(std::move(blk));
       load.add(since_s(t0));
     }
-    load.second();
+    if (load.second() > 0 && cores.look()) _repins++;
   }
 }
 
@@ -287,6 +296,7 @@ void HdzWatch::frontend_loop() {
   Load load(_load_fe);
   auto t_prev = Clock::now(), t_look = t_prev;  // t_look: the thread's core and the status, every 0.1 s
   bool deep = false;  // the queue is half full and that was logged
+  bool moved = false;  // Android moved the pinned thread off its core and that was logged
   Block blk;
   while (!_stop) {
     if (_fq.pop(blk, kPopMs, _stop)) {
@@ -327,8 +337,16 @@ void HdzWatch::frontend_loop() {
     }
     if (since_s(t_look) >= 0.1) {
       t_look = Clock::now();
-      if (pin.keep(_set.pin) && _repins++ == 0)
-        KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)", pin.core());
+      if (pin.keep(_set.pin)) {
+        _repins++;
+        // said once a watch, whatever the other threads' keepers have counted by then, and of the pinned thread
+        // only (not pinned: the keeper's own line says each)
+        if (pin.core() >= 0 && !moved) {
+          moved = true;
+          KP_LOGW("radio: HDZero front end thread moved off cpu%d by Android: put back (counted in the status)",
+                  pin.core());
+        }
+      }
       std::lock_guard<std::mutex> l(_sm);
       _stat = st;  // (the app asks for the status four times a second)
     }
@@ -338,7 +356,7 @@ void HdzWatch::frontend_loop() {
 
 void HdzWatch::equalize_loop() {
   boost_thread("hdz equalizer");
-  keep_off_slow_cores("hdz equalizer", _setup.fast_cores);
+  CoreKeeper cores("hdz equalizer", _setup.fast_cores);
   Load load(_load_eq);
   uint64_t link_packets = 0;  // of the front end whose data link _osd holds
   const void *link_fe = nullptr;
@@ -382,17 +400,17 @@ void HdzWatch::equalize_loop() {
       b.fe.reset();
       for (auto &v : done) _epool.give(std::move(v));
     }
-    load.second();
+    if (load.second() > 0 && cores.look()) _repins++;
   }
 }
 
 void HdzWatch::decode_loop() {
   boost_thread("hdz decode");
-  keep_off_slow_cores("hdz decode", _setup.fast_cores);
+  CoreKeeper cores("hdz decode", _setup.fast_cores);
   // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
   std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
-  RowPair rows(_setup.fast_cores);
+  RowPair rows(_setup.fast_cores, _repins);
   hdz::Osd osd;
   Load load(_load_decode);
   uint64_t decoded = 0, decoded_at_last = 0;
@@ -422,6 +440,7 @@ void HdzWatch::decode_loop() {
     if (const double dt = load.second(); dt > 0) {
       _fps = static_cast<float>((decoded - decoded_at_last) / dt);
       decoded_at_last = decoded;
+      if (cores.look()) _repins++;
     }
   }
 }

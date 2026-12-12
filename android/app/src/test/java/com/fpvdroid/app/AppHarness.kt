@@ -78,6 +78,7 @@ abstract class AppHarness {
         fake.release()
         // the worker is one for the process: nothing of this test may still be in it when the next one starts
         runCatching { drainWorkers(5000) }
+        runCatching { drainPhoneState() }   // nor in the thread the phone's state is read on
         Engine.standIn = null
     }
 

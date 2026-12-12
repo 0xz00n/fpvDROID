@@ -7,7 +7,7 @@ additions of fpvDROID's own (below), on top of Play RX's content, which is other
 
 | Patch | Applies in | What it carries |
 |---|---|---|
-| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (a burst still ends the run); `request_usb3(..., force)`; the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. **fpvDROID's additions** are listed below |
+| `wifi-sdr-0001-playrx-stream.patch` | `third_party/wifi-sdr` | `RxSettings::centre` (put the hardware centre beside the pilot, off the chip's DC point; `shift_hz` stays `freq - centre`); late or short banks in the first few of a run dropped instead of restarting the stream (behind a USB hub the first bank ships late every time); mid-run, an occasional late or overrun bank dropped instead of a restart (Play RX ends the run on a burst of them; here see "A framing fault costs its bank" below); `request_usb3(..., force)`; the `WSDR_FW_TABLE_OFLD` override, the firmware table offload on by default only on Windows. From [Uncle-Wade's Play RX fork](https://github.com/Uncle-Wade/PlayRX) (its `wifi-sdr-0006`): a bank with a trailer stamp more than 1 s from when it was due is dropped before it can be judged late, and counted apart (`StreamStats::bogus_stamps`) (twice on Windows, bank 8 of a run read 7 minutes late: 2^31 clock ticks, a stamp that is no time; it ended the run, and the receiver gave up); here in gapped mode too, so that its times never reach the picture's delay. **fpvDROID's additions** are listed below |
 | `devourer-0001-playrx-usb.patch` | `third_party/wifi-sdr/external/devourer` | control reads retried with a back-off; a circuit breaker that fails every control transfer at once after 8 failures in a row (or one NO_DEVICE), instead of minutes of retries on a vanished adapter; on Windows only: synchronous EP0 writes and retried writes |
 
 The `#ifdef _WIN32` parts are inert on Android, Linux and the web build.
@@ -45,12 +45,44 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   off). The stream puts the freed packet back together, drops only the bank of a packet that came cut short,
   and skips transfers that are none of its own. A run that ends wedged all the same is pulsed from the host on
   its way out (`unwedge()`), and the Receiver starts it once more.
+- **That this host wedges is kept for the process** (`g_wedge_seen` in `receiver.cpp`). An app makes a new
+  Receiver at every open of the adapter, and each used to find out for itself: one wedged run, ~0.3 s of stream,
+  a second or so into every open. Now only the first open of a process pays it, and a Receiver made after it has
+  the pulse armed from its first run. `WSDR_WEDGE_KEEP=0` makes each find out for itself again.
+  `WSDR_GIVE_UP_S=N` (debug) ends a Receiver N seconds after its first bank as a wedge that would not come free
+  ends it (`RxGaveUp::Wedged`), so that its owner opens the adapter again: the way to see a second open in one
+  process without waiting for one.
 - **A bank is late part by part:** when one of its four data packets started after the ADC came back to it, by
   the times the trailer now carries (`TrailerStamps`). Before, it was late when the whole bank ended after the
   ADC came back to its start, which dropped every bank of a host that sends a little slower.
 - **The onboard program skips a bank that starts too late** to go out whole before the ADC is back at it (36 us
   late at 40 MS/s, ~225 us at 20 MS/s), and the next bank goes on time. The stream counts skipped banks as
-  dropped, not as a burst (`StreamCfg::skip_late`; `WSDR_SKIP=0` turns it off).
+  dropped (`StreamCfg::skip_late`; `WSDR_SKIP=0` turns it off).
+- **A framing fault costs its bank, not the run.** The framing is a class of its own, `BankAssembler` in
+  `stream88xx.h`: `Stream8822b::run` hands it each transfer, and `native/tests/stream_tests.cpp` feeds it the
+  shapes a phone's stream came in, with no adapter. A bank is handed on by the same rule as before: four data
+  packets with their descriptor, then a trailer with the bank's number, in time. What changed is what follows
+  when that is not met:
+  - a trailer at the end of a transfer, after K x 1024 bytes that ran on into it, still ends its bank (before,
+    only K = 15360 at the last data packet);
+  - a bank whose trailer does not come is dropped, and so is the next, which did not begin after a trailer; the
+    stream is in step again from that one's trailer;
+  - a trailer up to 64 banks ahead of the count is believed: the banks between went by unseen and are counted;
+  - banks dropped close together no longer end the run (Play RX: more than 4, each within 64 banks of the one
+    before). 50 ms of banks lost in a row, with none handed on between, does, and so does a stream that has
+    handed on fewer than one bank in ten for 200 ms (banks the chip skipped are not counted in that; a bank
+    dropped for a trailer stamp that is no time, Play RX's rule in the table above, is);
+  - a data packet that is byte for byte the one before it is that packet sent again, and is skipped. Before it
+    was taken for the next one: a bank with a packet too many ended the run, and one that had lost another
+    packet as well was handed on with a quarter of it wrong;
+  - a short bank's trailer with a number the count cannot place (a trailer that came twice reads as one) leaves
+    the count a guess: the bank after it is not handed on, and its trailer puts the count right. Before, the
+    count went on by one regardless, to a new start at the next whole bank.
+
+  Each of the first three and the burst used to be a new start, a hole of ~97 ms at 40 MS/s. Still a new start:
+  a trailer numbered zero, behind the count or further ahead, counts that run backwards, a packet that is none
+  of the stream's where a data packet is due, more than 256 strays in one bank. Every bank lost is in
+  `RxStatus::mid_drops` and a step of `BankMeta::seq`, as before.
 - **At 40 MS/s a bank starts going out 4 us after the ADC has left it,** not 20 (`StreamCfg::guard_us`, set by
   the Receiver; `WSDR_GUARD_US` sets it instead, at every rate). While a bank is still going out after the ADC is
   back at its first byte, the ADC's samples there are lost, and the bank's first samples come out two banks
@@ -59,6 +91,10 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   stopped while its bank goes out.
 - **Banks that came with such samples are counted** in `RxStatus::stale` (the stream has always found them, by
   a descriptor of the revolution before left in the bank). The app's status line in the log has the count.
+- **The stream's reader counts its passes through libusb** (`ReaderTally` in `bulkin88xx.h`, `BankInfo::polls`,
+  `RxStatus::polls`), and with `WSDR_TIMES=1` (`StreamCfg::time_reader`) times its resubmits and those passes
+  (`RxStatus::submit_ns`, `pass_ns`). With the stream thread's own count of its CPU and its sleeps they are the
+  thread's account of itself in the app's status line: what the thread costs, and where it goes.
 - **Why a receiver gave up** is in `RxStatus::gave_up` (`RxGaveUp::Wedged`: open the adapter again;
   `StreamFailing`: five failed starts in a row), so its owner need not read the error text.
   `RxStatus::unwedged` counts the wedges freed.

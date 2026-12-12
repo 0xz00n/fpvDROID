@@ -115,13 +115,14 @@ public:
       piece_n0 = n;
       snap = filt;
       snap_at = n;
-      filt.run(R, d, pn, mb, comb);
-      if (o.hold) sync_ring.put(n, mb, pn);
+      piece_rings = rings_due(pn);
+      filt.run(R, d, pn, mb, comb, piece_rings);
+      if (o.hold && piece_rings) sync_ring.put(n, mb, pn);
       // (forced upside down, there is no other way up to acquire it)
       if (!o.force_invert)
         if (const std::optional<UpsideDown::Scores> s = flip.feed(mb, pn, poor(), levels.sign)) upside_down(*s);
       for (size_t k = 0; k < pn;) {
-        k += quiet_run(mb + k, pn - k);
+        k += acquiring ? stretch_run(mb + k, pn - k) : quiet_run(mb + k, pn - k);
         if (k < pn) track(mb[k++]);
       }
       d += pn;
@@ -144,6 +145,7 @@ private:
   static_assert(SampleRings::kSize >= SampleRings::kLook + 1 + kPiece);
   const float *piece_d = nullptr;
   uint64_t piece_n0 = 0;
+  bool piece_rings = true;  // its samples go into the rings (rings_due)
   // ... and the block: n after its last sample, and when that one was taken (0: not known)
   uint64_t blk_end = 0;
   double blk_t = 0;
@@ -236,13 +238,9 @@ private:
   // push_block): R.n = n gives them up to and including this sample before anything that uses them.
   inline void track(float m) {
     const uint64_t now = n++;
-    if (acquiring) {
-      if (acq_n < acq.size()) {
-        acq[acq_n++] = m;
-      } else {
-        R.n = n;
-        acquire();
-      }
+    if (acquiring) {  // (the sample after acquisition's stretch is full: the ones before went into it, stretch_run)
+      R.n = n;
+      acquire();
       return;
     }
     if (!levels.settled()) levels.track(m);  // until the sync-gated measurement has settled
@@ -325,6 +323,26 @@ private:
     return j;
   }
 
+  // Do the next pn samples go into the rings (the sample rings, and the sync path's)? Not while acquiring: no line
+  // reads them then, and a line of the signal once acquired reads no further back than the rings keep, kLook + 1
+  // samples (the sync path's ring: as many). acquire() runs at a sample known ahead, the one after its stretch is
+  // full, so only the last kLook + 1 samples before that one have to be there.
+  static_assert(SyncRing::kMask == SampleRings::kLook);
+  bool rings_due(size_t pn) const { return !acquiring || acq.size() - acq_n < pn + SampleRings::kLook + 1; }
+
+  // While acquiring: as many of the next samples (sync-path values m[0..cnt)) as acquisition's stretch still has
+  // room for go into it in one piece, n moved on past them. The sample after the stretch is full is left to track(),
+  // which acquires. (Each through track() on its own, with the stretch's fill kept in memory from one to the next,
+  // was 150 ms of an LG G7's big core for a second of an empty channel: more than a third of the decode thread
+  // there.)
+  size_t stretch_run(const float *m, size_t cnt) {
+    const size_t j = std::min(cnt, acq.size() - acq_n);
+    std::copy_n(m, j, acq.data() + acq_n);
+    acq_n += j;
+    n += j;
+    return j;
+  }
+
   // The first sample past which the line is overdue (line_start + 8 % of T; none while there is no line), as
   // an integer, worked out again only when line_start or T has changed: for a whole number now, now > x exactly
   // when now > floor(x). Per sample in doubles it cost ~10 % of the decode thread on a phone.
@@ -361,7 +379,7 @@ private:
   void refilter(uint64_t from, uint64_t to) {
     float unused[kPiece];
     R.w = from;
-    filt.run(R, piece_d + (from - piece_n0), static_cast<size_t>(to - from), unused, comb);
+    filt.run(R, piece_d + (from - piece_n0), static_cast<size_t>(to - from), unused, comb, piece_rings);
   }
 
   void set_std(const VideoStd &s) {
@@ -851,10 +869,12 @@ FrontEnd::FrontEnd(double fs_in, double shift_hz, FrameSink sink, const DecoderO
     const double w = 0.5 - 0.5 * std::cos(2 * M_PI * (i + 0.5) / kHb);
     _h[i] = k == 0 ? 0.5f : static_cast<float>(std::sin(M_PI * k / 2) / (M_PI * k) * w);
   }
-  _wr.assign(kHb + kTab, 0.f);
-  _wi.assign(kHb + kTab, 0.f);
-  if (_decimate)  // (a chunk's outputs, the halfband's reach or the channel filter's room, the four-wide overrun)
-    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 8, 0.f);
+  if (_decimate) {  // (a chunk's outputs, the halfband's reach or the channel filter's room, a pass's overrun)
+    for (auto *v : {&_er, &_ei, &_cr, &_ci, &_yr, &_yi}) v->assign(kTab / 2 + 2 * kHb + 4 * kHbGroups, 0.f);
+  } else {
+    _wr.assign(kHb + kTab, 0.f);
+    _wi.assign(kHb + kTab, 0.f);
+  }
   _dec = new Decoder(_fs_out, std::move(sink), o, _picture);
   // (the filter goes by the hold's measure of the sync's noise: without the hold there is none)
   if (o.channel_filter && o.hold) _chan = new ChannelFilter(_fs_out, o.channel_filter_in);

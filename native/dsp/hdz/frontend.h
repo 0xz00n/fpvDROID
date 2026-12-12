@@ -36,10 +36,11 @@ struct Profile {
 // What the equalizer takes per symbol (FrontEnd::push_sync -> FrontEnd::equalize): the band of symbol `sym`, as the
 // sync side wrote it, and for the symbol half a channel window before it, which is the one equalized now (its band
 // is in the EqIn made for it then): the scattered pilots' sums over the window around it, its pilot phase. Or a
-// lock / unlock, in order with the symbols.
+// lock / unlock, in order with the symbols; or the window moved onto the symbols again after missing samples (`sym`:
+// the how-manyth time, FrontEnd::move_window).
 // With two antennas the second one's band and sums as well (the fields after `band`; unset with one).
 struct EqIn {
-  enum Kind : uint8_t { Symbol, Lock, Unlock };
+  enum Kind : uint8_t { Symbol, Lock, Unlock, Moved };
   static constexpr int NB = 889, NC = 112;  // carriers -444 .. 444, comb carriers
   Kind kind;
   uint8_t ph;
@@ -47,6 +48,7 @@ struct EqIn {
   float h2r[NC], h2i[NC], cnt[NC];
   std::complex<float> band[NB];
   uint8_t ants;    // 1 or 2 (Symbol only)
+  float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
   std::complex<float> band_b[NB];
@@ -101,11 +103,17 @@ class FrontEnd {
   void run(const FrameFn &on_frame);
   bool acquire();
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
+  bool prefix_move(int &move) const;  // where the cyclic prefix puts the symbols' start from the window's (track)
+  bool move_window(int move);
+  void fresh_symbols();
   void track(const FrameFn &on_frame);
   double fft_symbol(double start);
+  // where the VTX's centre sits in the samples (Status::carrier_hz): what the resampler and the carrier loop take out,
+  // and a carrier (the transmitter's centre is one carrier above ours: ofdm.K)
+  double carrier_hz() const { return offset_hz_ + cfo_ + sp_; }
   void equalize_in(const EqIn &in, const FrameFn &on_frame);
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
-  // noise, or null
+  // noise, or null; dc: EqIn::dc
   struct SecondIn {
     const cf *band;
     const float *h2r, *h2i, *noise;
@@ -113,10 +121,11 @@ class FrontEnd {
   struct Equalized {
     float scale[2];  // what eq_'s carriers below and above the centre are still to be multiplied by (its sign: the
                      // half's 180 degrees)
-    float inner;     // of the cells every pilot phase carries: the share on the 16QAM's inner points ...
-    float err;       // ... and their squared error to the nearest point, summed
+    float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
+    SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
   };
-  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec);
+  Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc);
+  void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
   // from <= r < to (to == mode.rows: it completed the frame), or none (from == to).
@@ -128,8 +137,9 @@ class FrontEnd {
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
   void take_cells(int ph, const float *scale);
-  void eq_event(EqIn::Kind k);  // sync side: a lock or an unlock, to the equalizer in order with the symbols
-  void eq_apply(EqIn::Kind k);
+  // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
+  void eq_event(EqIn::Kind k, uint32_t n = 0);
+  void eq_apply(EqIn::Kind k, uint32_t n = 0);
   void unlock();
 
   static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
@@ -228,6 +238,20 @@ class FrontEnd {
   std::atomic<double> evm_acc_{-1};               // < 0: none yet
   std::atomic<float> signal_[2] = {};             // per antenna: the channel's mean power, running (<= 0: none yet)
   std::atomic<const Mode *> shown_mode_;  // vtx_mode_'s, for status()
+
+  // The equalizer's word to the sync side that it cannot read the symbols, so that the cyclic prefix is asked whether
+  // the window is off them (track). (Here at the end, not with their sides' members above: FrontEnd's arrays keep
+  // their places.)
+  int unread_ = 0;                        // equalizer's side: symbols in a row whose cells lie as neither kind's
+  std::atomic<uint32_t> prefix_asks_{0};  // the equalizer writes: the times it has asked; the sync side reads
+  uint32_t asks_seen_ = 0;                // sync side: prefix_asks_ when it last looked
+  // Moving the window instead of a new lock (move_window), and the equalizer's word that it reads the symbols after a
+  // move (count_unread). Moves count from 1.
+  uint32_t moves_ = 0, lock_moves_ = 0;  // sync side: the moves made, and how many there were at the last lock
+  uint32_t eq_move_ = 0;                 // equalizer's side: the move it is to read 8 symbols in a row after (0: none)
+  int read_run_ = 0;                     // ... and the symbols it has read in a row since
+  uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
+  std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
 };
 
 }  // namespace hdz

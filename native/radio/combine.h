@@ -88,6 +88,22 @@ public:
   // bank at a time: the time offset is measured on the start of each call, and only on calls of at least
   // kBlock + 2 * kMaxLag samples.
   void process(cf *a, const cf *b, size_t n);  // in blocks of kBlock (a shorter last block is fine)
+  // The two paths of a call where the caller has them in another form than laid out whole (the radio: the bank's
+  // words). fetch() is asked for the samples from .. from + n of path A (0) or path B (1) as process() gets to
+  // them, a block at a time and in rising order: combining, every sample of both; in select mode the first kStat
+  // of each path's block and the rest of the block of the path in use alone. A few are asked for a second time (a
+  // call's first sample and its last kMaxLag, a slice for the time offset's measurement).
+  class Paths {
+  public:
+    virtual void fetch(int path, size_t from, size_t n, cf *out) = 0;
+
+  protected:
+    ~Paths() = default;
+  };
+  // The same stream as process(a, b, n) makes of the two paths laid out, to the bit, into out. Each block's samples
+  // are fetched, combined and done with while they are in the nearest cache, and select mode leaves seven eighths
+  // of the path it does not use unfetched (what that is worth on a phone: Radio::watch_from_words).
+  void process(Paths &paths, cf *out, size_t n);
 
   struct Stats {
     float snr_a_db = -99, snr_b_db = -99, snr_c_db = -99;  // per path and combined (sum), wideband, dB
@@ -121,14 +137,17 @@ private:
   };
   void block(cf *a, const cf *b, size_t n);  // one block, in the mode in use:
   void combine_block(cf *a, const cf *b, size_t n);
-  void select_block(cf *a, const cf *b, size_t n);
+  void select_look(const cf *a, const cf *b, size_t ns);
+  void select_out(cf *out, const cf *from, size_t n);
   // what the two have in common
   template <class Keep>
   static Moments moments(const float *x, const float *y, size_t n, const float *dc, Keep keep);
   Power estimate(const Moments &m, double kn);
   std::complex<double> phase() const;
   void tally(double snra, double snrb, double snrc, double share);
-  void measure_lag(const cf *a, const cf *b, size_t n);
+  void follow_on(cf a0, cf b0);
+  bool slice_due(size_t n);
+  void measure_lag(const cf *a, const cf *b);
   void pick_lag();
   void remember_lag();
   bool _init = false;

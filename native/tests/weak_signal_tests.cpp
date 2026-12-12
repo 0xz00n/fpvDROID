@@ -1,7 +1,11 @@
-// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal"): the hold and its fold, a fade,
-// a weak signal from the start, nothing for a moment, a dropout, a block missing, colour in noise, the channel
-// filter and the colour behind it, how noisy a clean signal's sync reads, and a signal upside down (from the start,
-// and only at first). What it shares with kp_decoder_tests (decoder_tests.cpp) is in decoder_tests.h.
+// kp_weak_signal_tests: the decoder on a weak signal made here (ctest: "weak_signal.*"): the hold and its fold,
+// acquisition's two ways with a buffer, a fade, a weak signal from the start, nothing for a moment, a dropout, a
+// block missing, colour in noise, the channel filter and the colour behind it, how noisy a clean signal's sync
+// reads, and a signal upside down (from the start, and only at first). What it shares with kp_decoder_tests
+// (decoder_tests.cpp) is in decoder_tests.h.
+//
+//   kp_weak_signal_tests              every case; exits 1 if any fails
+//   kp_weak_signal_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -13,12 +17,15 @@
 #include <utility>
 #include <vector>
 
+#include "acquire.h"
 #include "burst_lock.h"
+#include "cases.h"
 #include "channel_filter.h"
 #include "decoder_tests.h"
 #include "filter_colour.h"
 #include "fold.h"
 #include "log.h"
+#include "sync_levels.h"
 #include "sync_noise.h"
 #include "video.h"
 
@@ -29,7 +36,9 @@
 // The hsync is found by its shape, its edge to a hundredth of a bin, and its levels. In a whole line's fold too,
 // where it lies across the fold's ends, and where something dark in the picture looks like a pulse as well (less
 // deep than the sync is): the hsync is the line's best pulse and the lowest thing in it, and the dark bar, looked at
-// by itself, is not. A fold of nothing has none.
+// by itself, is not. A fold of nothing has none. And a fold that does not wrap shows a pulse only by what lies in it:
+// looked for past its ends, the hsync is found where it is; and where its edge could only be measured over a stretch
+// that begins before the fold's first bin, there is none.
 static void the_fold_finds_the_hsync() {
   const auto level = [](Fold &f, double from, double to, float v) {  // bins [from, to) at v, wrapping
     const int K = static_cast<int>(f.v.size());
@@ -50,6 +59,19 @@ static void the_fold_finds_the_hsync() {
     Fold none;
     none.shape(f.v.size(), kFs, 1, false);
     CHECK(!none.pulse(none.bins(2.5), none.bins(11.5)));
+    // (looked for from the fold's first bin to its last: only where all a pulse is first judged by lies in the fold)
+    const std::optional<FoldPulse> all = f.pulse(0, static_cast<int>(f.v.size()) - 1);
+    CHECK(all && std::fabs(all->edge - edge) < 0.01 && std::fabs(all->depth - (kBlank - kTip)) < 0.01f);
+    // As a dropout's noise leaves it now and then: down near the tip's level from its first bin, with a slight
+    // rise where the earliest pulse looked for has its front porch. That passes for a pulse by its shape. Its edge:
+    // the fold is under half way wherever that begins to look, the area then has the edge 0.3 us into the fold,
+    // and the stretch around there would begin 0.4 us before the first bin. No edge, so no pulse: not one whose
+    // edge is made of what lies before the fold's sums in memory, or a read that the allocator does not allow.
+    Fold low;
+    low.shape(f.v.size(), kFs, 1, false);
+    level(low, 0, 7 * kUs, kTip);
+    level(low, 1.6 * kUs, 2.2 * kUs, kTip + 0.1f);
+    CHECK(!low.pulse(low.bins(2.5), low.bins(11.5)));
   }
   {
     Fold f;  // a whole line, four samples to a bin, the hsync two bins before its end
@@ -63,6 +85,97 @@ static void the_fold_finds_the_hsync() {
     CHECK(p && std::fabs(p->edge - edge) < 0.01 && std::fabs(p->tip - kTip) < 0.01f && p->lowest_there());
     // (the bar passes for a pulse by its shape, but lies well above the lowest thing in the line)
     CHECK(dark && std::fabs(dark->edge - bar) < 0.5 && dark->tip > p->lowest + 0.25f * dark->depth);
+  }
+}
+
+// Acquisition's two ways with a buffer of the sync path (acquire.h), on lines made here at any rate: an hsync, a grey
+// picture, noise.
+//  - By its pulses: the pulses a scan of one sample at a time finds, the score and the line period that follow from
+//    them, at every length of buffer from a whole number of the scan's 64 samples to two more than the next (and so
+//    with the buffer's end inside a pulse and outside one), with a little noise and with enough of it to split
+//    pulses and make short ones.
+//  - By the fold: in noise as large as the sync is deep, the line period to a part in a hundred thousand and the last
+//    hsync in the buffer to a third of a microsecond, at 10, 20 and 40 MS/s, where the fold takes its samples in runs
+//    of one bin after the other, and at 25 MS/s, whose step of 5 samples it takes a sample at a time.
+static void acquisition_by_pulses_and_by_fold() {
+  const double line_us = 63.5556;
+  const auto lines = [&](double fs, double seconds, double sd, uint64_t seed) {
+    const double us = fs * 1e-6, T = line_us * us;
+    std::vector<float> d(static_cast<size_t>(seconds * fs));
+    Noise nz{seed};
+    for (size_t i = 0; i < d.size(); i += 2) {
+      const std::pair<double, double> n2 = nz.normal2(sd);
+      for (size_t k = i; k < std::min(i + 2, d.size()); k++) {
+        const double in = std::fmod(static_cast<double>(k), T);
+        d[k] = (in < 4.7 * us ? kTip : in >= 9.4 * us && in < 62.0 * us ? kGrey : kBlank) +
+               static_cast<float>(k == i ? n2.first : n2.second);
+      }
+    }
+    return d;
+  };
+  for (const double sd : {0.1, 0.42}) {
+    const std::vector<float> buf = lines(kFs, kAcqS, sd, 77);
+    size_t scored = 0, agreed = 0, most = 0;
+    const size_t whole = (buf.size() - 2) / 64 * 64;  // the last whole number of 64 that has two samples behind it
+    for (size_t cut = 0; cut <= 66; cut++) {
+      const size_t cnt = whole + 2 - cut;
+      const std::optional<LevelPair> lv = SyncLevels::survey(buf, cnt, +1);
+      const std::optional<PulseScore> ps = score_pulses(buf, cnt, kFs, +1);
+      // a sample at a time
+      std::vector<double> edges, good;
+      if (lv) {
+        const float thr = 0.5f * (lv->tip + lv->blank);
+        bool lo = false;
+        size_t ls = 0;
+        for (size_t i = 0; i < cnt; i++) {
+          if (!lo && buf[i] < thr) {
+            lo = true;
+            ls = i;
+          } else if (lo && buf[i] >= thr) {
+            lo = false;
+            const double w = (i - ls) / kFs * 1e6;
+            if (w > 3.0 && w < 6.5) edges.push_back(static_cast<double>(ls));
+          }
+        }
+        for (size_t k = 1; k < edges.size(); k++) {
+          const double iv = (edges[k] - edges[k - 1]) / kFs * 1e6;
+          if (iv > 62.5 && iv < 65.0) good.push_back(iv);
+        }
+        std::sort(good.begin(), good.end());
+      }
+      most = std::max(most, edges.size());
+      if (edges.size() < 30) {
+        agreed += !ps;
+        continue;
+      }
+      scored++;
+      agreed += ps && ps->pulses == edges.size() &&
+                std::fabs(ps->score - static_cast<float>(good.size()) / (edges.size() - 1)) < 1e-6f &&
+                std::fabs(ps->T_us - (good.empty() ? 0 : good[good.size() / 2])) < 1e-9;
+    }
+    const bool ok = agreed == 67 && scored == 67;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  acquisition by pulses, noise %.2f: as a sample at a time in %zu of 67 lengths (%zu scored), "
+                   "%zu pulses at most\n", sd, agreed, scored, most);
+  }
+  for (const double fs : {10e6, 20e6, 25e6, 40e6}) {
+    const double us = fs * 1e-6, T = line_us * us;
+    const std::vector<float> buf = lines(fs, kAcqS, 2.0, 5);
+    const std::optional<FoldLock> got = acquire_by_fold(buf, buf.size(), fs, +1, 0, &kNtsc, std::nullopt);
+    const double last = T * std::floor(static_cast<double>(buf.size()) / T);  // the last hsync in the buffer
+    const bool ok = got && got->std == &kNtsc && got->parts >= 7 && std::fabs(got->T / T - 1) < 1e-5 &&
+                    std::fabs(got->edge - last) < 0.33 * us && std::fabs(got->tip - kTip) < 0.3f &&
+                    std::fabs(got->blank - kBlank) < 0.3f;
+    CHECK(ok);
+    if (shown(ok)) {
+      if (got)
+        std::fprintf(stderr, "  acquisition by the fold at %.0f MS/s: %s, %d parts, line %.5f us (%.5f), the last hsync "
+                     "%+.2f us off, tip %.2f blank %.2f\n", fs / 1e6, got->std->name, got->parts, got->T / us, line_us,
+                     (got->edge - last) / us, got->tip, got->blank);
+      else
+        std::fprintf(stderr, "  acquisition by the fold at %.0f MS/s: nothing\n", fs / 1e6);
+    }
   }
 }
 
@@ -677,24 +790,30 @@ static void acquired_upside_down_then_upright() {
                  same_pictures(up.pics, w.pics, 8, 3) ? "yes" : "no");
 }
 
-int main() {
+// Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
+static const TestCase kCases[] = {
+    KP_CASE(the_fold_finds_the_hsync),
+    KP_CASE(acquisition_by_pulses_and_by_fold),
+    KP_CASE(noisy_by_how_much_of_the_time),
+    KP_CASE(the_channel_filter_stays_through_a_wavering_sync),
+    KP_CASE(the_grid_is_held_through_a_fade),
+    KP_CASE(a_weak_signal_from_the_start),
+    KP_CASE(nothing_for_a_moment_and_for_long),
+    KP_CASE(a_dropout_is_coasted_through),
+    KP_CASE(a_block_missing_from_a_weak_signal),
+    KP_CASE(a_clean_signal_reads_clean),
+    KP_CASE(a_moderately_noisy_signal_has_calm_colour),
+    KP_CASE(a_noisy_signal_keeps_its_colour),
+    KP_CASE(a_noisy_signal_gets_a_channel_filter),
+    KP_CASE(the_filter_takes_of_a_colour_by_its_brightness),
+    KP_CASE(the_colour_is_evened_out_behind_the_filter),
+    KP_CASE(a_signal_upside_down_is_the_same_picture),
+    KP_CASE(acquired_upside_down_then_upright),
+};
+
+int main(int argc, char **argv) {
   if (std::getenv("KP_TEST_DEBUG")) set_log_debug(true);
-  the_fold_finds_the_hsync();
-  noisy_by_how_much_of_the_time();
-  the_channel_filter_stays_through_a_wavering_sync();
-  the_grid_is_held_through_a_fade();
-  a_weak_signal_from_the_start();
-  nothing_for_a_moment_and_for_long();
-  a_dropout_is_coasted_through();
-  a_block_missing_from_a_weak_signal();
-  a_clean_signal_reads_clean();
-  a_moderately_noisy_signal_has_calm_colour();
-  a_noisy_signal_keeps_its_colour();
-  a_noisy_signal_gets_a_channel_filter();
-  the_filter_takes_of_a_colour_by_its_brightness();
-  the_colour_is_evened_out_behind_the_filter();
-  a_signal_upside_down_is_the_same_picture();
-  acquired_upside_down_then_upright();
+  run_cases(kCases, argc, argv);
   std::printf("%d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }
