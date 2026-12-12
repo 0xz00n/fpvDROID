@@ -39,6 +39,7 @@ struct Session {
   uint64_t upload_rows = 0;
   EGLint out_w = 0, out_h = 0;
   int64_t first_ns = -1, pts_ns = -1000;
+  std::chrono::steady_clock::time_point next_look{};  // input worker: see await()
 
   bool open(JNIEnv *env, jobject target, int output_height) {
     window = ANativeWindow_fromSurface(env, target);
@@ -93,6 +94,8 @@ struct Session {
   // display skips it, loses its share group, or falls behind, use the decoder allocation. Never
   // hold back a second queued field or a clip that is draining after Stop.
   int draw(bool finishing) {
+    const auto now = std::chrono::steady_clock::now();
+    next_look = now + std::chrono::milliseconds(100);
     // The standard-change flag is published after the final old-format picture. Read it first
     // so a transition racing an empty poll cannot hide that last picture.
     const bool changed = queue.changed.load(std::memory_order_acquire);
@@ -104,8 +107,10 @@ struct Session {
       if (sharing == this) {
         slot = snapshots.find(p->preview_id);
         const auto field = std::chrono::milliseconds(height == 576 ? 20 : 17);
-        if (!slot && !finishing && !changed && !queue.has_backlog() &&
-            std::chrono::steady_clock::now() - p->offered < field) return 0;
+        if (!slot && !finishing && !changed && !queue.has_backlog() && now - p->offered < field) {
+          next_look = p->offered + field;
+          return 0;
+        }
         snapshots.consume(p->preview_id);
       }
     }
@@ -117,6 +122,11 @@ struct Session {
     queue.release();
     return ok ? 1 : -1;
   }
+
+  // The input worker after a draw() that found nothing to do: asleep until the decoder offers a picture, the preview
+  // has copied one, or detach; at the latest when the picture in front has waited a field for its copy, else a tenth
+  // of a second on (a feed that has stopped still finds the end of the clip).
+  void await() { queue.wait_until(next_look); }
 
   bool submit(const kp::DvrQueue::Picture &p, const kp::DvrTextures::Slot *slot) {
     const int rows = snapshots.bind_picture(slot, texture, p.rgbx->data(), 720, height);
@@ -180,7 +190,7 @@ void kp::dvr_preview_context(EGLContext context) {
 
 void kp::dvr_presented(VideoRenderer &renderer, DvrPreviewPicture picture) {
   std::unique_lock lock(preview_mutex, std::try_to_lock);
-  if (lock.owns_lock() && sharing) sharing->snapshots.capture(renderer, picture);
+  if (lock.owns_lock() && sharing && sharing->snapshots.capture(renderer, picture)) sharing->queue.wake();
 }
 
 bool kp::dvr_recording() { return active.load(std::memory_order_relaxed) != nullptr; }
@@ -203,6 +213,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, 
   std::lock_guard l(gate);
   session(handle)->detached = true;
   if (active.load() == session(handle)) active.store(nullptr);
+  session(handle)->queue.wake();  // a finishing worker drains what is queued without waiting out its sleep
 }
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface, jint height) {
   Session *s = session(h);
@@ -214,6 +225,7 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *en
 JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_draw(JNIEnv *, jobject, jlong h, jboolean finishing) {
   return session(h)->draw(finishing);
 }
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_await(JNIEnv *, jobject, jlong h) { session(h)->await(); }
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_closeSurface(JNIEnv *, jobject, jlong h) {
   session(h)->close_surface();
 }

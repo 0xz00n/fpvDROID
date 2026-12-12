@@ -30,8 +30,9 @@ public:
   }
 
   // Preview context, after the live swap. A slow recorder or GPU never inserts a wait on this thread.
-  void capture(VideoRenderer &renderer, DvrPreviewPicture picture) {
-    if (!picture.id || picture.id <= _consumed) return;
+  // True: the picture is in a slot, for find().
+  bool capture(VideoRenderer &renderer, DvrPreviewPicture picture) {
+    if (!picture.id || picture.id <= _consumed) return false;
     for (auto &s : _slots) {
       if (s.picture.id || !s.texture) continue;
       if (s.fence) {
@@ -40,13 +41,14 @@ public:
         glDeleteSync(s.fence);
         s.fence = nullptr;
       }
-      if (!renderer.copy_picture_rows(s.texture, _width, _height, picture.overwritten)) return;
+      if (!renderer.copy_picture_rows(s.texture, _width, _height, picture.overwritten)) return false;
       s.fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
       if (s.fence) s.picture = picture;
       else s.picture.id = UINT64_MAX;  // cannot prove completion: quarantine until teardown
       glFlush();
-      return;
+      return s.fence != nullptr;
     }
+    return false;
   }
 
   // Encoder context. Discard snapshots for pictures which never entered the CPU queue. Their

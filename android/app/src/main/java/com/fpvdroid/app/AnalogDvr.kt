@@ -25,6 +25,8 @@ internal object DvrInput {
     external fun openSurface(handle: Long, surface: Surface, height: Int): Boolean
     /** 1 submitted, 0 empty, -1 graphics error, -2 the queue emptied after the video standard changed. */
     external fun draw(handle: Long, finishing: Boolean): Int
+    /** After a [draw] of 0: asleep until there may be something to draw, or [detach] (at most 0.1 s). */
+    external fun await(handle: Long)
     external fun closeSurface(handle: Long)
 }
 
@@ -182,7 +184,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 }
                 // Reading stopAt before draw means detach has finished and an empty queue is final.
                 if (finishing) break
-                Thread.sleep(3)
+                DvrInput.await(handle)
             }
             if (!abortInput) {
                 eosAt = SystemClock.elapsedRealtime()
