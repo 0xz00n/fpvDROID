@@ -221,10 +221,20 @@ Capture timestamps preserve the gap on playback. A separate worker drains the co
 pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
 leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.
 
+The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
+MediaStore file and the codec take a while to start, and pictures before then would only fill the queue and be
+counted as drops. The input worker sleeps until the decoder offers a picture, the preview has copied one, or the
+clip is stopped (a semaphore: the decode thread's post never waits); at the latest when its picture has waited a
+field for the preview's copy, else a tenth of a second. Both workers run at nice 10 on the phone's slow cores
+(`kp::calm_thread`), out of the way of the decode, DSP and screen threads; MediaCodec's and MediaMuxer's threads,
+started by the output worker, inherit its cores. Not yet measured on a phone: what a recording costs the screen
+thread (the preview's copy, a share group with the encoder's context) and the little cores.
+
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
 README's flashing-LED measurement after the phone warms up. The desktop screen tests exercise a stalled reader,
-partial fields and source changes; the JVM menu test covers stopping admission when a scan begins.
+partial fields, source changes and the input worker's sleep; the JVM menu test covers stopping admission when a
+scan begins. The start and stop of clips is `DvrControl.kt`, the Recording tab `RecordingPage.kt`.
 
 #### Recording bitrate suggestions
 
@@ -817,15 +827,18 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   picture (and the FFT under it), its telling digital signals apart and its Wi-Fi networks, HDZero's decoder on a
   synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
-  the NO SIGNAL card.
+  the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the textures its encoder shares with the
+  screen (`dvr_preview.h`, `dvr_textures.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
+  The DVR's input to its encoder is `dvr.cpp` ([Android analog DVR](#android-analog-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live
   against a recording played back as a tunable adapter), `kp_gen` (a synthetic transmitter, analog or digital, and
   Wi-Fi beside a VTX, or an HDZero VTX the decoder takes: recordings to test with; its OFDM, `digital_tx.h`, and its
   HDZero, `hdz_tx.h`, are the tests' too), `kp_render` (the app's
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
-  `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`.
+  `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
+  `DvrControl` (when it records), `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `RecordingPage` (its tab).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.
