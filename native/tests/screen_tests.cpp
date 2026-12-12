@@ -124,7 +124,7 @@ static void dvr_stalled_and_partial_fields() {
   DvrQueue q(1, 2);
   FrameBuffers buffers{std::make_shared<std::vector<uint8_t>>(8, 0), {}};
   auto &frame = buffers.current;
-  Frame f{frame->data(), 1, 2, 1, 2, {1, 2}, false, &buffers};
+  Frame f{frame->data(), 1, 2, 1, 2, {1, 2}, &buffers};
   q.offer(f);  // clip opened in the middle of a field
   CHECK(!q.front());
   f.y0 = 0;
@@ -158,10 +158,7 @@ static void dvr_stalled_and_partial_fields() {
   q.offer(f);
   CHECK(q.front() && q.front()->rgbx->data() == f.data);
   q.release();
-  f.hdzero = true; f.height = 3;
-  q.offer(f);
-  CHECK(!q.changed);
-  f.hdzero = false;
+  f.height = 3;  // a picture of another shape (another standard's, or HDZero's): the clip ends
   q.offer(f);
   CHECK(q.changed);
 }
@@ -197,7 +194,7 @@ static void dvr_reader_sleeps_until_offered() {
   using Clock = std::chrono::steady_clock;
   DvrQueue q(1, 2);
   FrameBuffers buffers{std::make_shared<std::vector<uint8_t>>(8, 0), {}};
-  Frame f{buffers.current->data(), 1, 2, 0, 2, {}, false, &buffers};
+  Frame f{buffers.current->data(), 1, 2, 0, 2, {}, &buffers};
   auto t0 = Clock::now();
   q.wait_until(t0 + milliseconds(30));
   CHECK(Clock::now() - t0 >= milliseconds(30));

@@ -654,14 +654,14 @@ private:
     if (y1 >= H) frames_out++;
     if (!sink) return;
     if (y1 < H) {
-      sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, false, nullptr,
+      sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, nullptr,
                  picture_buffers.previous ? picture_buffers.previous->data() : nullptr});
       return;
     }
     // All rows have been written from fieldA/fieldB. The completed storage may now travel to
     // the encoder. Keep it readable until the next field finishes for strip-mode preview.
     picture_buffers.previous.reset();
-    sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, false, &picture_buffers});
+    sink(Frame{picture_buffers.current->data(), o.width, H, y0, y1, t, &picture_buffers});
   }
 
   // The line in hand is closed, and the next begins at next_start. moved: its sync was at other levels than the

@@ -50,7 +50,6 @@ struct Frame {
   int width, height;    // DecoderOpts::width x PictureWindow::frame_lines(): 720 x 484 (NTSC) / 720 x 576 (PAL)
   int y0, y1;           // the lines that are new with this frame ...
   LineTimes times{};    // ... and when they were taken
-  bool hdzero = false;  // the two decoders share a sink; only analog pictures go to the Android DVR
   // A sink that takes a finished picture may exchange its storage for an equally sized spare as its last
   // operation. A decoder that publishes borrowed storage only (HDZero) leaves this null.
   FrameBuffers *storage = nullptr;

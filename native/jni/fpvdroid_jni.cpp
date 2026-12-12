@@ -153,7 +153,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
     forward_stderr();
     g_screen = std::make_unique<Screen>();
     g_radio = std::make_unique<Radio>([](const Frame &f) {
-      const bool recording = !f.hdzero && dvr_recording();
+      const bool recording = dvr_recording();
       const auto id = g_screen->post(f, recording);
       if (recording) offer_dvr(f, id);
     });

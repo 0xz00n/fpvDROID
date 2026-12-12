@@ -55,8 +55,8 @@ public:
   // field into its own vector, so that entire allocation can move to the worker in O(1).
   // A full queue leaves the decoder's vector in place. Neither thread waits for the other.
   void offer(const Frame &f, uint64_t preview_id = 0) {
-    if (f.hdzero || changed.load(std::memory_order_relaxed)) return;
-    if (f.width != _width || f.height != _height) {
+    if (changed.load(std::memory_order_relaxed)) return;
+    if (f.width != _width || f.height != _height) {  // another standard's picture, or HDZero's: the clip ends
       changed.store(true, std::memory_order_release);
       wake();
       return;
