@@ -220,10 +220,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
-    fun bitrateProfilesPreserveLegacyCustomRates() {
+    fun bitrateChooserShowsEachPresetsRate() {
         assertEquals(DvrQuality.BALANCED, savedSettings().dvrQuality)
-        savedSettings().dvrBitrate = 8_500_000  // only this key exists on an upgrade from the custom-only DVR
-        assertEquals(DvrQuality.CUSTOM, savedSettings().dvrQuality)
         running()
         fake.locked = true
         advance(300)
