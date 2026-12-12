@@ -395,18 +395,37 @@ namespace {
 
 // Eight cells' doubts (doubt.h kSignDoubt, kLevelDoubt) as cells whose four stream bits are doubted or not: both
 // bits of a pair, a cell's two sign bits or its two level bits, where the less sure of them is in doubt. block_bits of
-// these is a block's doubted bits, laid out as its stream bits.
+// these is a block's doubted bits, laid out as its stream bits. doubts8c: the same with the carrier's doubts
+// (kSignDoubtCarrier, kLevelDoubtCarrier), which are where the symbol's are, and more.
 constexpr auto doubts8 = [](uint64_t w) {
   constexpr uint64_t ONE = 0x0101010101010101u;
-  static_assert(kSignDoubt == 0x10 && kLevelDoubt == 0x20, "a cell's doubts are bits 4 and 5");
+  static_assert(kSignDoubt == 0x10 && kLevelDoubt == 0x20 && kSignDoubtCarrier == 0x40 && kLevelDoubtCarrier == 0x80,
+                "a cell's doubts are bits 4 and 5, its carrier's 6 and 7");
   return (w >> 4 & ONE) * 3 | (w >> 5 & ONE) * 12;
 };
+constexpr auto doubts8c = [](uint64_t w) { return doubts8(w | w >> 2); };
 
-// Whether any of n cells is doubted.
-inline bool any_doubted(const uint8_t *cells, int n) {
-  uint8_t all = 0;
-  for (int c = 0; c < n; c++) all |= cells[c];
-  return all & (kSignDoubt | kLevelDoubt);
+// n cells' doubts (n >= 8): of any kind, and the carrier's where the symbol's are not (as kSignDoubt, kLevelDoubt).
+// Eight cells a word, the last eight overlapping, then the word's bytes together (a cell's bits 6 and 7 shifted to 4
+// and 5 stay in its own byte).
+struct Doubts {
+  uint8_t any, carrier;
+};
+template <int N>
+inline Doubts doubts_of(const uint8_t *cells) {
+  uint64_t all = 0, car = 0;
+  const auto take = [&](int c) {
+    uint64_t w;
+    __builtin_memcpy(&w, cells + c, 8);
+    all |= w, car |= w >> 2 & ~w;
+  };
+  for (int c = 0; c + 8 <= N; c += 8) take(c);
+  if constexpr (N % 8 != 0) take(N - 8);
+  const auto bytes = [](uint64_t w) {
+    w |= w >> 32, w |= w >> 16;
+    return uint8_t(w | w >> 8);
+  };
+  return {uint8_t(bytes(all) & ~kCellBits), uint8_t(bytes(car) & (kSignDoubt | kLevelDoubt))};
 }
 
 // The chance a doubted bit is wrong, as the damage counts it (the best fit to the recordings' flashes: the less sure
@@ -416,12 +435,15 @@ constexpr float P_DOUBTED = 0.2f;
 // What a block's doubted bits would do to it if wrong (blocks.h Hide), added up as the parse tells it the block's
 // values (D above), in the coefficients' units: a value's sign bit moves it by twice the value (a size of 0 standing
 // for something from one side to the other), a bit of its size by its place's worth of steps, a bit the block does
-// not read by nothing.
+// not read by nothing. CARRIER: of its cells' doubts with their carriers' (doubts8c).
 struct Damage {
   Bits doubt;       // the block's doubted bits, laid out as its stream bits
   int32_t sum = 0;  // of its values' doubted bits
-  template <int N>
-  static Damage of(const uint8_t *cells) { return {block_bits<N>(cells, doubts8)}; }
+  template <int N, bool CARRIER = false>
+  static Damage of(const uint8_t *cells) {
+    if constexpr (CARRIER) return {block_bits<N>(cells, doubts8c)};
+    else return {block_bits<N>(cells, doubts8)};
+  }
   uint64_t word(int p) const { return doubt.from(p); }
   void value(uint64_t d, int sb, int at, int w, int32_t step, int32_t v) {
     sum += int32_t(d >> (63 - sb) & 1) * 2 * std::abs(v) + int32_t((d << at) >> 1 >> (63 - w)) * step;
@@ -456,6 +478,19 @@ constexpr float CHROMA_HEADER[10] = {51.7f, 41.6f, 22.9f, 13.7f, 11.2f, 26.1f, 4
 // a coefficient is an eighth of it (the inverse DCT is orthonormal).
 constexpr float LUMA_SCALE = 128.0f / 24576, CHROMA_SCALE = 127.0f / 1920;
 
+// How far apart two colour blocks are: the RMS difference of their pixels, in levels.
+inline float apart(const int32_t a[16], const int32_t b[16]) {
+  float s = 0;
+  for (int k = 0; k < 16; k++) s += float(a[k] - b[k]) * float(a[k] - b[k]);
+  return std::sqrt(s) * (CHROMA_SCALE / 8);
+}
+// Whether n cells carry the same stream bits (their doubts aside): then they are the same block.
+inline bool same_bits(const uint8_t *a, const uint8_t *b, int n) {
+  uint8_t d = 0;
+  for (int c = 0; c < n; c++) d |= uint8_t(a[c] ^ b[c]);
+  return !(d & kCellBits);
+}
+
 // The widest picture of the modes with units of kind K.
 template <Unit K>
 constexpr int widest() {
@@ -465,25 +500,90 @@ constexpr int widest() {
   return w;
 }
 
-// One unit's blocks to its picture row's lines (y, cb, cr: the unit's first column of the row's first line; the lines
-// are W apart): two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr 53-61). e: the
-// damage expected of each of its two 8 x 8 blocks, as D counts it: of the luma block's doubted bits and of the unit's
-// colour's, which covers both.
+// A unit's blocks as they came, to its picture row's lines (y, cb, cr: the unit's first column of the row's first
+// line; the lines are W apart): two luma blocks, then its chroma halves (720p60: cells 0-21 and 22-43, Cb 44-52, Cr
+// 53-61). With D (Damage), what each block's doubted bits are expected to do (UnitParse).
+struct UnitParse {
+  float luma[2], colour[2];  // each block's damage: luma block j's, Cb's and Cr's
+  int32_t cv[2][16];         // Cb's and Cr's values
+};
 template <Unit K, class D>
-[[gnu::always_inline]] inline void unit_of(const uint8_t *unit, float *y, float *cb, float *cr, float e[2]) {
+[[gnu::always_inline]] inline void unit_of(const uint8_t *unit, float *y, float *cb, float *cr, UnitParse &p) {
   constexpr int LC = K.luma, CC = K.chroma, W = widest<K>();
   int32_t coef[32];
-  float el[2], ec[2];
   for (int j = 0; j < 2; j++) {
     const uint8_t *lu = unit + LC * j, *ch = unit + 2 * LC + CC * j;
     D dl = D::template of<LC>(lu), dc = D::template of<CC>(ch);
     luma(block_bits<LC>(lu), coef, dl);
     idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
-    chroma(block_bits<CC>(ch), coef, dc);
-    idct<16, 16, 5, 4>(coef, CHROMA_SCALE, j ? cr : cb, W);
-    el[j] = dl.levels(LUMA_SCALE / 8, LUMA_HEADER), ec[j] = dc.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
+    chroma(block_bits<CC>(ch), p.cv[j], dc);
+    idct<16, 16, 5, 4>(p.cv[j], CHROMA_SCALE, j ? cr : cb, W);
+    p.luma[j] = dl.levels(LUMA_SCALE / 8, LUMA_HEADER), p.colour[j] = dc.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
   }
-  for (int j = 0; j < 2; j++) e[j] = el[j] + ec[0] + ec[1];
+}
+
+// What is kept of a unit (blocks.h Hide), its blocks as they came already in y, cb, cr (p: as unit_of parsed them,
+// with their doubts' damage; d: its cells' doubts). Hide's memory is unit n's: each of its four blocks is shown as it
+// came and remembered (Hide::shown), or kept: shown again as it was last shown, from the cells it was shown from.
+template <Unit K>
+void keep(const uint8_t *unit, const Hide &hide, size_t n, const UnitParse &p, Doubts d, float *y, float *cb,
+          float *cr) {
+  constexpr int LC = K.luma, CC = K.chroma, U = K.cells(), W = widest<K>();
+  uint8_t *const age = hide.age + 4 * n, *const was = hide.shown + size_t(U) * n;
+  // a colour block's own damage, with its carriers' doubts where they give it more (parsed once more where they do)
+  float own[2] = {p.colour[0], p.colour[1]};
+  for (int j = 0; d.carrier && j < 2; j++) {  // (somewhere in the unit: mostly in its luma)
+    const uint8_t *ch = unit + 2 * LC + CC * j;
+    if (!doubts_of<CC>(ch).carrier) continue;
+    int32_t cv[16];
+    Damage dw = Damage::of<CC, true>(ch);
+    chroma(block_bits<CC>(ch), cv, dw);
+    own[j] = dw.levels(CHROMA_SCALE / 8, CHROMA_HEADER);
+  }
+  const float colour = p.colour[0] + p.colour[1];
+  const bool whole[2] = {p.luma[0] + colour > hide.limit, p.luma[1] + colour > hide.limit}, any = whole[0] || whole[1];
+  if (!(any || own[0] > hide.colour || own[1] > hide.colour)) {  // nothing: shown as it came, and remembered
+    std::memcpy(was, unit, U);
+    std::memset(age, 0, 4);
+    return;
+  }
+  for (int j = 0; j < 2; j++) {
+    const int lo = LC * j, co = 2 * LC + CC * j;  // luma block j, and Cb (j = 0) or Cr
+    const bool keep_l = whole[j] && age[j] < kHideFrames;
+    bool keep_c = (any || own[j] > hide.colour) && age[2 + j] < kHideColourFrames;
+    int32_t shown_c[16];  // keep_c: the colour block shown, as was's cells give it
+    if (keep_c) {
+      // ... unless it is as the one shown, or as the one that came before it (kept then: Hide::came): then it is
+      // right, and shown (cells with the same stream bits are the same block: no parse needed to tell)
+      uint8_t *const came = hide.came + size_t(U) * n + co;
+      NoDamage none;
+      keep_c = !same_bits(unit + co, was + co, CC);
+      if (keep_c) {
+        chroma(block_bits<CC>(was + co), shown_c, none);
+        keep_c = apart(p.cv[j], shown_c) > kHideAgree;
+      }
+      if (keep_c && age[2 + j] > 0) {
+        keep_c = !same_bits(unit + co, came, CC);
+        if (keep_c) {
+          int32_t other[16];
+          chroma(block_bits<CC>(came), other, none);
+          keep_c = apart(p.cv[j], other) > kHideAgree;
+        }
+      }
+      if (keep_c) std::memcpy(came, unit + co, CC);
+    }
+    age[j] = uint8_t(keep_l ? age[j] + 1 : 0), age[2 + j] = uint8_t(keep_c ? age[2 + j] + 1 : 0);
+    if (!keep_l) {
+      std::memcpy(was + lo, unit + lo, LC);
+    } else if (!same_bits(unit + lo, was + lo, LC)) {  // (the same stream bits: the block as decoded already)
+      int32_t coef[32];
+      NoDamage none;
+      luma(block_bits<LC>(was + lo), coef, none);
+      idct<8, 32, 7, 6>(coef, LUMA_SCALE, y + 8 * j, W);
+    }
+    if (keep_c) idct<16, 16, 5, 4>(shown_c, CHROMA_SCALE, j ? cr : cb, W);
+    else std::memcpy(was + co, unit + co, CC);
+  }
 }
 
 // decode_rows for one kind of unit (mode.h Unit), with a Hide (HIDE) or without. The blocks' lengths are constants,
@@ -495,50 +595,44 @@ void rows(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx,
           const Hide *hide) {
   constexpr int U = K.cells(), W = widest<K>();
   n_cells = std::min(n_cells, mode.stream());
-  const int units = mode.units, w = mode.w, blocks = w / 8;
+  const int units = mode.units, w = mode.w;
   uint8_t pad[U];
   // one picture row of 8 lines (the first w columns of each); the colour at the luma's width (Dct d2)
   float Y[8][W], Cb[8][W], Cr[8][W];
   const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   for (int r = row0; r < row1; r++) {
     const double t0 = prof ? now() : 0;
-    uint8_t *const held = HIDE ? hide->held + size_t(r) * blocks : nullptr;  // the row's blocks
     for (int u = 0; u < units; u++) {
       const size_t at = (size_t(r) * units + u) * U;
       const uint8_t *unit = cells + at;
-      if (at + U > n_cells) {  // the stream ends inside or before this unit: zero bits (HIDE: doubted, they never came)
-        std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt : 0, U);
+      if (at + U > n_cells) {  // the stream ends inside or before this unit (HIDE: cells that never came, doubted most)
+        std::memset(pad, HIDE ? kSignDoubt | kLevelDoubt | kSignDoubtCarrier | kLevelDoubtCarrier : 0, U);
         if (at < n_cells) std::memcpy(pad, cells + at, n_cells - at);
         unit = pad;
       }
       float *const y = &Y[0][u * 16], *const cb = &Cb[0][u * 16], *const cr = &Cr[0][u * 16];
-      float e[2];  // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
-      if (HIDE && any_doubted(unit, U)) unit_of<K, Damage>(unit, y, cb, cr, e);
-      else unit_of<K, NoDamage>(unit, y, cb, cr, e);
-      for (int j = 0; HIDE && j < 2; j++) {  // kept for one frame more, or shown
-        uint8_t &h = held[2 * u + j];
-        h = h < kHideFrames && e[j] > hide->limit ? h + 1 : 0;
+      UnitParse p;
+      if constexpr (!HIDE) {
+        unit_of<K, NoDamage>(unit, y, cb, cr, p);
+      } else {  // (the damage is counted where a cell of the unit is doubted: on a clean signal, nowhere)
+        const Doubts d = doubts_of<U>(unit);
+        if (d.any) unit_of<K, Damage>(unit, y, cb, cr, p);
+        else unit_of<K, NoDamage>(unit, y, cb, cr, p);
+        keep<K>(unit, *hide, size_t(r) * units + u, p, d, y, cb, cr);
       }
     }
     const double t1 = prof ? now() : 0;
-    for (int i = 0; i < 8; i++) {
-      uint8_t *const line = rgbx + (size_t(r) * 8 + i) * w * 4;
-      if constexpr (!HIDE) {
-        colour_line(Y[i], Cb[i], Cr[i], line, w);
-      } else {
-        for (int b = 0, end; b < blocks; b = end + 1) {  // the blocks shown, run by run: all but those kept (`end`)
-          for (end = b; end < blocks && !held[end];) end++;
-          colour_line(Y[i] + 8 * b, Cb[i] + 8 * b, Cr[i] + 8 * b, line + 32 * b, 8 * (end - b));
-        }
-      }
-    }
+    for (int i = 0; i < 8; i++) colour_line(Y[i], Cb[i], Cr[i], rgbx + (size_t(r) * 8 + i) * w * 4, w);
     if (prof) prof->blocks += t1 - t0, prof->colour += now() - t1;
   }
 }
 
+// A function of its own, as without a Hide it came out of PR 71's build: with the hiding's rows a call of their own
+// (keep), decode_rows took rows_of in and its rows<K, false> came out otherwise, a level here and there in clang's
+// x86 and the NDK's arm64 pictures (fast-math; 1 byte of 322 million, 13 of the 47 arm64 cases).
 template <Unit K>
-void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0, int row1, Profile *prof,
-             const Hide *hide) {
+[[gnu::noinline]] void rows_of(const Mode &mode, const uint8_t *cells, size_t n_cells, uint8_t *rgbx, int row0,
+                               int row1, Profile *prof, const Hide *hide) {
   if (hide) rows<K, true>(mode, cells, n_cells, rgbx, row0, row1, prof, hide);
   else rows<K, false>(mode, cells, n_cells, rgbx, row0, row1, prof, nullptr);
 }

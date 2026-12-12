@@ -402,9 +402,10 @@ void HdzWatch::decode_loop() {
   // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
   std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
-  // Settings::hide: how long each 8 x 8 block of rgbx has kept its pixels (blocks.h Hide). (With hiding off every pixel
-  // is new each time, so what is kept once it is on again is the picture before, as ever.)
+  // Settings::hide: what each block of rgbx was last shown from and how long it has been kept (blocks.h Hide), while
+  // hiding is on
   hdz::HideState hidden;
+  bool hiding = false;
   RowPair rows(_setup.fast_cores, _repins);
   hdz::Osd osd;
   Load load(_load_decode);
@@ -417,10 +418,12 @@ void HdzWatch::decode_loop() {
       if (&m != shape) std::fill(rgbx.begin(), rgbx.end(), 0), shape = &m;  // another shape: black until its rows come
       const int y0 = 8 * f.row0, y1 = 8 * f.row1;
       const bool hide = _set.hide;
+      if (hide && !hiding) hidden.clear();  // hiding just turned on: what it kept is of pictures long gone
+      hiding = hide;
       const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
       rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0, hide ? &h : nullptr);
-      // the OSD into those lines, as the data link has it now (opaque: over a kept block's OSD of the frame before as
-      // well, where a glyph that has just changed may leave a few of the old one's pixels for those frames)
+      // the OSD into those lines, as the data link has it now (opaque; every pixel under it is the picture's again each
+      // time, a block that is kept too: blocks.h Hide)
       if (_set.osd_shown && _set.osd.has_font()) {
         {
           std::lock_guard<std::mutex> l(_sm);

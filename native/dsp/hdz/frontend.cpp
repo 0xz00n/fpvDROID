@@ -970,11 +970,12 @@ void FrontEnd::take_cells(int ph, const float *scale, float err) {
       c[END - 1 - j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
     }
   }
-  if constexpr (DOUBT) {  // each cell's doubts above its stream bits (doubt.h), half by half, by the symbol's noise:
-    // with s2 = err / n / 2 (n cells, two coordinates each), u = a / 2 s2 = a n / err
-    const float u = 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
+  if constexpr (DOUBT) {  // each cell's doubts above its stream bits (doubt.h), half by half, by the symbol's noise
+    // (with s2 = err / n / 2, n cells of two coordinates each: u = a / 2 s2 = a n / err), then by its carrier's
+    const float inv_mean = float(LAY.n_all_data) / std::max(err, 1e-9f), u = 0.447f * inv_mean;
     add_doubts(z + 2 * B0, MID - B0, scale[0], u, c + (END - MID));
     add_doubts(z + 2 * MID, END - MID, scale[1], u, c);
+    carriers_.add_doubts(z + 2 * B0, scale, DATA_CELL[ph] + B0, inv_mean, u, c);
   }
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
   uint8_t *const out = cells_.data() + n_cells_;

@@ -131,7 +131,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   bottom lines to the display, and say when the picture is drawn straight to the screen. **HDZero OSD** (on by
   default): the flight controller's OSD drawn into an HDZero picture ([HDZero](#hdzero)). **HDZero hide bad blocks**
   (on by default): blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or
-  two instead of flashing; off saves up to 7 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
+  two instead of flashing; off saves up to 14 % of the decoder's work ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (40 MS/s, or 20 for a USB link that cannot carry 40; the app also falls back by
   itself when 40 keeps restarting or losing blocks past the first 10 s of watching, and stops doing so for the
   session once 20 has locked up on that phone, where 20 is the worse of the two), diversity (Combine, the default:
@@ -853,12 +853,13 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   of a value's size moves the value by its place's worth of steps, a sign bit by twice the value (a size of 0 standing
   for something either side), a bit of the header (the code and the groups' widths, which move every field after them)
   by what such a bit does on average, a bit the block does not read by nothing; each at a chance of 0.2 (both bits of a
-  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (64 levels) keeps the
-  pixels the frame before left there, for at most `kHideFrames` (2) frames in a row, so that nothing stands still for
-  long; cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12 (PR 67's
-  values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second (EVM −21.0
-  dB) and the same with noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both neighbouring
-  frames while those agree (0.88 % of them on the clean second, some from natural motion):
+  flagged pair). A half-unit whose luma block and unit colour come to more than `kHideLimit` (64 levels) is shown as it
+  was last shown, decoded again from the cells the `Hide` keeps of each block: its luma for at most `kHideFrames` (2)
+  frames in a row, so that nothing stands still for long, and with it the unit's colour; a colour block is also kept by
+  itself (below); cells past the end of a cut-short stream count as doubted. Measured with main's decoder of 2026-12-12
+  (PR 67's values; the header bits' damage measured again on them) on rec-134602 (R8, 540p90 crop): its clean second
+  (EVM −21.0 dB) and the same with noise added; flashes are 8 × 8 blocks that jump by more than 48 levels from both
+  neighbouring frames while those agree (0.88 % of them on the clean second, some from natural motion):
 
   | | EVM | held | flashes off → on | wrong content off → on | error off → on |
   |---|---|---|---|---|---|
@@ -884,19 +885,68 @@ watch's decoder, made with the watch's first block of samples and gone with the 
   expected) held more blocks for more flashes (10.6 % for 1.25 % on the flight) and never brought the picture nearer the
   truth than holding nothing; a table of each bit's average damage by its place, with or without the bits the block does
   not read, did no better than counting alike; the damage from the parse did as well as flipping each bit and parsing
-  the block again. Finer doubts (two bits of chance each, or one flag per bit) did no better than the two flags. Tried
-  and left: a noise for each carrier (it marks the adapter's centre carriers by itself, but in 540p90 crop a frame is a
-  whole number of pilot cycles, so a bad carrier feeds the same blocks every frame, which were then held again and
-  again), one running over the frames before; holding whole rows that are mostly doubted (the same as a lower limit).
-  What it cannot hide: a frame whose stream slips (a symbol misjudged as carrying no cells, or the reverse, about 7 % of
-  frames at −14 dB) is garbage from there on, from cells each received cleanly. The cost (at 84), against main in the
-  app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602, one antenna): the equalizer +17 %
-  (the doubts' pass), the block decoder +23 % (the parse that counts damage, in units with a doubted cell) and the
-  colour −7 % (the kept blocks are not coloured), 7.4 % of the whole decode (Combine 4.4 %; rec-222057, the Pixel's
-  720p60: 4.9 %, Combine 3.1 %). (A PC's x86 takes the damage a value at a time where arm64 takes four: its block
-  decoder pays more.) With it off, none (take_cells, the parse and the colour are main's instruction for instruction),
-  and main's pictures byte for byte (the flags are worked out only when it is on, and the parse that counts damage is
-  a separate instantiation). `hdz_replay --hide LEVELS` sets the limit (0: off).
+  the block again. Finer doubts (two bits of chance each, or one flag per bit) did no better than the two flags. A noise
+  for each carrier marks the adapter's centre carriers by itself, but in 540p90 crop a frame is a whole number of pilot
+  cycles, so a bad carrier feeds the same blocks every frame, which were then held again and again: it counts for a
+  colour block kept by itself only (below). Tried and left: a noise running over the frames before; holding whole rows
+  that are mostly doubted (the same as a lower limit). What it cannot hide: a frame whose stream slips (a symbol
+  misjudged as carrying no cells, or the reverse, about 7 % of frames at −14 dB) is garbage from there on, from cells
+  each received cleanly.
+
+  A colour block by itself, and each carrier's own noise. What still got through was mostly colour, and not at random: a
+  unit's Cb or Cr block is 9 cells with its header in the first 5, and about 50 of them, always the same, went wrong in
+  13 to 20 % of the flight's frames against 2 % for the rest. Their cells lie on the six carriers at the adapter's own
+  centre (−82 to −77 on R8, 2 MHz from the signal's): with the adapter's offset removed those still run 4 to 9 times
+  their symbols' mean error, the two in the middle at under half their size (the chip's DC filter), and only a tenth to
+  a fifth of their cells are flagged by the symbol's noise. So:
+  - a colour block is kept by itself, the luma under it shown as it came, when its own damage is over `kHideColour`
+    (20), for up to `kHideColourFrames` (4): a colour a few frames old shows far less than a block that stands still;
+  - its damage for that is counted with its cells' doubts on their own carriers (`kSignDoubtCarrier`,
+    `kLevelDoubtCarrier`: the symbol's noise times how much worse the carrier runs than its symbols, as a running mean
+    over every ninth picture symbol, 1/64 of each, counted from 1.5 times; `doubt.h` `CarrierNoise`);
+  - a colour block that would be kept is shown all the same when it is within `kHideAgree` (20 levels, RMS) of the one
+    shown, or of the one that came the frame before: two receptions do not go wrong alike. A block on a bad carrier is
+    doubted in nearly every frame; kept blindly, what was shown when its turn came, as often wrong as any, stood for
+    frames.
+
+  On the flight with main's decoder of 2026-12-12 (colour flashes: blocks that jump by more than 48 in their worst
+  channel; wrong colour: units whose mean colour is over 40 from its median over 7 frames with nothing held, a frame, in
+  the 52 units that keep going wrong and in the other 2963, which counts a wrong colour that stays as the flashes do
+  not; the DVR's 46 frames paired with it: the mean error, where a kept block costs by lagging):
+
+  | | held | flashes | colour flashes | wrong colour: the 52, the rest | error against the DVR |
+  |---|---|---|---|---|---|
+  | nothing held | | 1.90 % | 2.90 % | 7.8, 91 | 9.00 |
+  | halves alone, at 84 | 8.3 % | 0.59 % | 1.01 % | 6.7, 35 | 9.00 |
+  | halves alone (the rule above, at 64) | 10.3 % | 0.52 % | 0.89 % | 6.6, 32 | 9.00 |
+  | + colour blocks by themselves, on their carriers' doubts, at 84 | 9.8 % | 0.59 % | 0.84 % | 4.7, 23 | 8.99 |
+  | the same at 64 (as built) | 11.7 % | 0.53 % | 0.75 % | 4.7, 21 | 8.99 |
+
+  With noise added to the clean second the colour flashes go from 0.86, 0.94 and 0.99 % (halves alone, at −17.6,
+  −16.0 and −14.4 dB) to 0.75, 0.78 and 0.80 %; the luma's, the wrong content and the error are those of the halves
+  alone. At the 52 units the wrong colour is three tenths less, not gone, and more of it comes in runs of three frames
+  or more than before (46 % of it, 28 % with halves alone): those carriers' noise is what a change to the adapter's DC
+  filter has to take away. What decided it (on the parse before PR 67): a colour block kept for 2 frames let one doubted
+  three frames running through on the third; every block on a limit of its own, the luma too, did worse, because noise
+  comes in bursts and a luma block in one is wrong although its own damage is small, which the unit's sum catches (a
+  frame of the flight with its lower rows in a burst: 41 blocks flashing against 21); the carriers' doubts given to the
+  halves' rule as well kept some 50 luma blocks on those carriers in over a quarter of the frames, for flashes of 0.52 %
+  instead of 0.54 %; without the test against the one shown and the one before, the carriers' doubts took four fifths of
+  those units' flashes away and none of their wrong colour (7.3 a frame, 70 % of it in runs); that test at 10 levels
+  changes nothing (a colour block that is right moves by more from frame to frame in a flight), at 45 wrong blocks pass
+  it, and without the carriers' doubts it adds nothing; taking the middle carriers' fixed loss of size out changed
+  nothing in the picture (their noise is what breaks the headers). Tried and left: holding a block whose mean or detail
+  jumps while its neighbours' do not (it halves the flashes but, against the DVR, keeps real changes more often than
+  errors); a block that declares more bits than it has (nearly every block does: the VTX cuts them off); holding a block
+  with more detail than a picture holds (12 a frame, which the colour blocks' rule now mostly has).
+
+  The cost (at 84), against main in the app's arm64 instructions (qemu), on a weak 540p90 crop recording (rec-134602,
+  one antenna): the equalizer +33 % (the flags, each carrier's noise), the block decoder +43 % (the damage's count, the
+  cells remembered, and a block that is kept or nearly so parsed again; the colour is main's again), 14 % of the whole
+  decode (Combine 8 %; rec-222057, the Pixel's 720p60: 11 %, Combine 7 %; halves alone were 7.4 %). With it off, none,
+  and main's pictures byte for byte (the flags and each carrier's noise are worked out only when it is on, and the parse
+  that counts damage is a separate instantiation). `hdz_replay --hide LEVELS` sets the limit and `--hide-colour LEVELS`
+  a colour block's own (0: off).
 - **Threads.** The DSP thread unpacks each bank and resamples it; the front end (pinned to the fastest core where one
   core is faster than all the others, for as long as that core may run at 95 % of its top clock or more: once the
   phone holds it back for heat the thread is let off it, and put back when the clock has been whole for 5 s (the log

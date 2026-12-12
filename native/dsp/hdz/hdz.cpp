@@ -9,8 +9,9 @@ Decoder::Decoder(Options o)
       rgbx_(size_t(MAX_W) * MAX_H * 4),
       hidden_(o.hide > 0 ? std::optional<HideState>(std::in_place) : std::nullopt),
       hide_(o.hide),
+      hide_colour_(o.hide_colour),
       on_cells_([this](const uint8_t *cells, size_t n, const Mode &mode, int, int) {  // (no strips: whole frames)
-        const Hide hide = hidden_ ? hidden_->from(mode, 0, hide_) : Hide{};
+        const Hide hide = hidden_ ? hidden_->from(mode, 0, hide_, hide_colour_) : Hide{};
         decode_frame(mode, cells, n, rgbx_.data(), &prof_, hidden_ ? &hide : nullptr);
         (*on_frame_)(rgbx_.data(), mode);
       }) {

@@ -98,9 +98,9 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
-  // Each cell's doubts (kSignDoubt, kLevelDoubt) worked out and given with it (on), or none (the default: blocks.h Hide
-  // is what takes them, and they cost the equalizer about a tenth more). The equalizer's side, from the next picture
-  // symbol.
+  // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none
+  // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
+  // from the next picture symbol.
   void set_doubt(bool on) { doubt_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
@@ -288,6 +288,9 @@ class FrontEnd {
   std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
   // acq_prefix: the sums of the last try's second half, the next try's first, when that try found no prefix
   PrefixSums kept_;
+  // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
+  // doubts are first asked for: without them nothing is where it was not)
+  CarrierNoise carriers_;
 };
 
 }  // namespace hdz

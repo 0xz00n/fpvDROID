@@ -54,9 +54,11 @@
 >
 > Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
 > bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
-> `kLevelDoubt`), and `decode_rows` with a `Hide` (`blocks.h`) counts, as it parses a block, what its doubted bits
-> would do to it if wrong, and leaves a block they would damage much as the picture before had it, for at most two
-> frames in a row, instead of drawing it for a frame from wrong bits. Without them both, the decoder is as it was. The
+> `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,
+> `kLevelDoubtCarrier`), and `decode_rows` with a `Hide` (`blocks.h`) counts, as it parses a block, what its doubted
+> bits would do to it if wrong, and shows a block they would damage much as it was last shown, from the cells the
+> `Hide` keeps of it: a luma block with its unit's colour for at most two frames in a row, a colour block by itself
+> for four, instead of drawing it for a frame from wrong bits. Without them both, the decoder is as it was. The
 > measurements are in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
 
 # kepyur-hd native decoder
