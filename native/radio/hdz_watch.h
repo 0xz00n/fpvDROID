@@ -60,6 +60,9 @@ public:
     // equalizer completes them (Frame::y0, y1), instead of whole once its last symbol is in. From the next batch of
     // symbols on.
     std::atomic<bool> strips{false};
+    // Blocks received badly keep the picture before for a frame or two instead of flashing (dsp/hdz/blocks.h Hide).
+    // From the next picture rows decoded.
+    std::atomic<bool> hide{true};
   };
   struct Setup {
     double shift_hz;     // where the carrier is in the stream, from its centre

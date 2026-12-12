@@ -35,7 +35,7 @@ target_compile_options(fpvdroid_dsp PRIVATE -O3 -ffast-math)
 add_library(hdz_dsp STATIC ${ROOT}/native/dsp/hdz/tables.cpp ${ROOT}/native/dsp/hdz/blocks.cpp
             ${ROOT}/native/dsp/hdz/resample.cpp ${ROOT}/native/dsp/hdz/fft.cpp ${ROOT}/native/dsp/hdz/frontend.cpp
             ${ROOT}/native/dsp/hdz/channel.cpp ${ROOT}/native/dsp/hdz/datalink.cpp ${ROOT}/native/dsp/hdz/hdz.cpp
-            ${ROOT}/native/dsp/hdz/select.cpp ${ROOT}/native/dsp/hdz/prefix.cpp)
+            ${ROOT}/native/dsp/hdz/select.cpp ${ROOT}/native/dsp/hdz/prefix.cpp ${ROOT}/native/dsp/hdz/doubt.cpp)
 target_include_directories(hdz_dsp PUBLIC ${ROOT}/native/dsp/hdz)
 target_compile_options(hdz_dsp PRIVATE -O3 -ffast-math)
 

@@ -105,12 +105,14 @@ public:
     _helper.join();
   }
   // `count` picture rows of a frame, from their own cells (cells[0]: the first row's first) into the picture from the
-  // first row's first line (rows do not depend on each other: blocks.h decode_rows). Back when every row is done.
-  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count) {
+  // first row's first line (rows do not depend on each other: blocks.h decode_rows). hide: null, or the blocks' ages
+  // from the first row's. Back when every row is done.
+  void decode(const std::vector<uint8_t> &cells, const hdz::Mode &mode, uint8_t *rgbx, int count, const hdz::Hide *hide) {
     _next = 0;
     _end = count;
     _rgbx = rgbx;
     _mode = &mode;
+    _hide = hide;
     if (count <= kHdzStripRows) return rows(cells);
     {
       std::lock_guard<std::mutex> l(_m);
@@ -125,7 +127,8 @@ public:
 
 private:
   void rows(const std::vector<uint8_t> &cells) {
-    for (int r; (r = _next.fetch_add(1)) < _end;) hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1);
+    for (int r; (r = _next.fetch_add(1)) < _end;)
+      hdz::decode_rows(*_mode, cells.data(), cells.size(), _rgbx, r, r + 1, nullptr, _hide);
   }
   void help(bool fast_cores, std::atomic<uint64_t> &put_back) {
     boost_thread("hdz decode helper");
@@ -155,8 +158,9 @@ private:
   std::condition_variable _cv;
   const std::vector<uint8_t> *_job = nullptr;  // under _m: a frame the helper has not joined yet
   bool _helping = false, _quit = false;        // under _m
-  uint8_t *_rgbx = nullptr;                    // where the frame under way goes, and its mode (set before _job)
+  uint8_t *_rgbx = nullptr;                    // where the frame under way goes, its mode and Hide (set before _job)
   const hdz::Mode *_mode = &hdz::k720p60;
+  const hdz::Hide *_hide = nullptr;
   std::atomic<int> _next{0};
   int _end = 0;         // the rows under way: _next up to _end (set before _job)
   std::thread _helper;  // last: it starts with the rest in place
@@ -378,6 +382,7 @@ void HdzWatch::equalize_loop() {
       done.clear();
       t_sampled = b.t_sampled;
       b.fe->set_strips(_set.strips ? kHdzStripRows : 0);
+      b.fe->set_doubt(_set.hide);  // (the cells' doubts are for hiding alone)
       b.fe->equalize(std::move(b.syms), on_cells, done);  // (it keeps the batch a few rounds: hdz::EqIn)
       if (const hdz::Osd &o = b.fe->osd(); o.packets != link_packets || b.fe.get() != link_fe) {
         std::lock_guard<std::mutex> l(_sm);
@@ -397,6 +402,9 @@ void HdzWatch::decode_loop() {
   // the picture as its rows come (a strip's rows into it, the rest as the frames before left them)
   std::vector<uint8_t> rgbx(size_t(hdz::MAX_W) * hdz::MAX_H * 4);
   const hdz::Mode *shape = nullptr;  // the mode rgbx is laid out in
+  // Settings::hide: how long each 8 x 8 block of rgbx has kept its pixels (blocks.h Hide). (With hiding off every pixel
+  // is new each time, so what is kept once it is on again is the picture before, as ever.)
+  hdz::HideState hidden;
   RowPair rows(_setup.fast_cores, _repins);
   hdz::Osd osd;
   Load load(_load_decode);
@@ -408,8 +416,12 @@ void HdzWatch::decode_loop() {
       const hdz::Mode &m = *f.mode;
       if (&m != shape) std::fill(rgbx.begin(), rgbx.end(), 0), shape = &m;  // another shape: black until its rows come
       const int y0 = 8 * f.row0, y1 = 8 * f.row1;
-      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0);
-      if (_set.osd_shown && _set.osd.has_font()) {  // the OSD into those lines, as the data link has it now
+      const bool hide = _set.hide;
+      const hdz::Hide h = hide ? hidden.from(m, f.row0) : hdz::Hide{};
+      rows.decode(f.cells, m, rgbx.data() + size_t(y0) * m.w * 4, f.row1 - f.row0, hide ? &h : nullptr);
+      // the OSD into those lines, as the data link has it now (opaque: over a kept block's OSD of the frame before as
+      // well, where a glyph that has just changed may leave a few of the old one's pixels for those frames)
+      if (_set.osd_shown && _set.osd.has_font()) {
         {
           std::lock_guard<std::mutex> l(_sm);
           osd = _osd;

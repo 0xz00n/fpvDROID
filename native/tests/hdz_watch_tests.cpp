@@ -53,19 +53,19 @@ using Banks = std::vector<std::vector<uint8_t>>;
 // the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
 // `seconds` of it, and of those `missing.pairs` samples after `missing.after_s` that are in no bank (they never reach
-// the watch).
+// the watch). At snr_db over the noise.
 struct Missing {
   double after_s = 0;
   size_t pairs = 0;  // (fewer than a bank)
 };
 static Banks banks_of_the_vtx(const hdz::Mode &mode = hdz::k720p60, int status = -1, int ratio = 0xAA,
-                              double seconds = kSeconds, Missing missing = {}) {
+                              double seconds = kSeconds, Missing missing = {}, double snr_db = 30) {
   hdztx::Options o;
   o.mode = &mode;
   o.status = status;
   o.ratio = ratio;
   o.offset_hz = kOffsetHz;
-  o.snr_db = 30;
+  o.snr_db = snr_db;
   o.b_gain = 0.8;
   hdztx::Transmitter tx(o);
   std::vector<int16_t> a(2 * kBank), b(2 * kBank);
@@ -201,6 +201,41 @@ static void a_watch(const Banks &banks, Diversity antennas, int rounds, const hd
     CHECK(aspect ? json.find(std::string(",\"aspect\":\"") + aspect + "\"}") != std::string::npos
                  : json.find("\"aspect\"") == std::string::npos);
   CHECK(!st.log().empty());
+}
+
+// Blocks received badly hidden (Settings::hide, on by default; dsp/hdz/blocks.h Hide): on a weak signal (12 dB) a
+// watch with it on gives pictures that one with it off does not (blocks kept from the picture before), its equalizer
+// giving the cells' doubts and its decoder taking the Hide. (How many it keeps is the decoder's: the test card's flat
+// blocks have few bits that matter, a doubted cell's seldom coming to the limit, so it keeps few; the rule's own tests
+// are kp_hdz_hide_tests'.)
+static void a_watch_hides_blocks_received_badly() {
+  const hdz::Mode &m = hdz::k720p60;
+  const Banks banks = banks_of_the_vtx(m, -1, 0xAA, kSeconds, {}, 12);
+  const auto hash = [](const uint8_t *p, size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 1099511628211ull;
+    return h;
+  };
+  std::vector<uint64_t> pictures[2];  // hiding off, on: each whole picture's hash
+  for (int on = 0; on < 2; on++) {
+    HdzWatch::Settings settings;
+    settings.hide = on == 1;
+    {
+      HdzWatch watch({kOffsetHz, Diversity::Off, true}, settings, [&](const Frame &f) {
+        if (f.finished() && f.y0 == 0) pictures[on].push_back(hash(f.data, size_t(f.width) * f.height * 4));
+      });
+      play(watch, banks, 2);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  const auto off = [&](uint64_t h) { return std::count(pictures[0].begin(), pictures[0].end(), h) > 0; };
+  const int kept =
+      static_cast<int>(std::count_if(pictures[1].begin(), pictures[1].end(), [&](uint64_t h) { return !off(h); }));
+  if (g_verbose)
+    std::printf("hiding at 12 dB: %zu pictures off, %zu on, %d of them not among those off\n", pictures[0].size(),
+                pictures[1].size(), kept);
+  CHECK(pictures[0].size() >= 10 && pictures[1].size() >= 10);
+  CHECK(kept >= static_cast<int>(pictures[1].size()) / 2);
 }
 
 // A watch in strips (low latency, Settings::strips): each frame comes as strips of kHdzStripRows rows (80 lines) down
@@ -605,6 +640,7 @@ int main(int argc, char **argv) {
   a_watch_in_the_wrong_band();
   a_watch_through_missing_samples();
   the_status_is_of_the_moment();
+  a_watch_hides_blocks_received_badly();
   a_watch_in_strips(banks, hdz::k720p60);
   a_watch_in_strips(banks_of_the_vtx(hdz::k540p90crop), hdz::k540p90crop);
   a_watch_that_falls_behind(banks);

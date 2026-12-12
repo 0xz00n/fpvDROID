@@ -70,6 +70,9 @@ class FakeEngine : Engine {
     /** HDZero's OSD drawn into the picture, as last set; null: never. */
     var osdShown: Boolean? = null
         private set
+    /** HDZero's blocks received badly hidden, as last set; null: never. */
+    var hdzHide: Boolean? = null
+        private set
     var reqHz = 0.0
     var banks = 0L
     /** The bank counter stops (a stream that has silently stalled). */
@@ -311,6 +314,8 @@ class FakeEngine : Engine {
     // HDZero's OSD is kept apart from the calls: the switch is sent again with every picture setting, and the font
     // comes from a thread of its own at launch
     @Synchronized override fun setOsd(on: Boolean) { osdShown = on }
+    // (the same for hiding HDZero's bad blocks)
+    @Synchronized override fun setHdzHide(on: Boolean) { hdzHide = on }
 
     override fun setOsdFont(argb: IntArray, w: Int, h: Int) = true
 

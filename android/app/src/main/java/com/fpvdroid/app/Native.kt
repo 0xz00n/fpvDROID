@@ -48,6 +48,11 @@ interface Engine {
     fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
     /** HDZero's OSD drawn into the picture (on by default, once there is a font). At once. */
     fun setOsd(on: Boolean)
+    /**
+     * HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
+     * native/dsp/hdz/blocks.h Hide). At once.
+     */
+    fun setHdzHide(on: Boolean)
     /** Hardware centre beside the channel (off the chip's DC point). */
     fun setOffsetTuning(on: Boolean): Boolean
     /**
@@ -146,6 +151,7 @@ object Native : Engine {
     external override fun setDiversity(mode: Int)
     external override fun setOsdFont(argb: IntArray, w: Int, h: Int): Boolean
     external override fun setOsd(on: Boolean)
+    external override fun setHdzHide(on: Boolean)
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
     external override fun setPicture(comb: Boolean, smoothLines: Boolean, strips: Boolean)

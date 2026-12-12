@@ -23,24 +23,12 @@
 #include "cases.h"
 #include "hdz.h"
 #include "hdz_scan.h"
+#include "hdz_tests.h"
 #include "hdz_tx.h"
 #include "osd_draw.h"
 #include "resample.h"
 #include "select.h"
 #include "tables.h"
-
-using namespace kp;
-
-static int g_checks = 0, g_failed = 0;
-static bool g_verbose = false;
-#define CHECK(c)                                                                  \
-  do {                                                                            \
-    g_checks++;                                                                   \
-    if (!(c)) {                                                                   \
-      g_failed++;                                                                 \
-      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c);  \
-    }                                                                             \
-  } while (0)
 
 // The transmitter's carriers are where the decoder looks for them: no picture cell on a pilot (continual, or the
 // symbol's quarter of the scattered ones).
@@ -140,29 +128,6 @@ struct Run {
   int other_mode = 0;      // frames delivered in another mode than the transmitter's
   std::vector<double> each;  // each frame's share of cells right, as worst and mean have them
   std::vector<double> quads;  // each frame's share of cells in the right quadrant (their sign bits: a slip's damage)
-};
-
-// What a transmitter has sent, to hold the decoder's frames against: each frame's cells, made as the decoder gets
-// that far.
-struct Sent {
-  const hdztx::Transmitter &tx;
-  std::vector<std::vector<uint8_t>> frames = {};
-  // A decoded frame's cells (of its mode's stream) against the frames sent: the share equal to the sent frame it is
-  // nearest, and the most of them in the right quadrant (their sign bits).
-  struct Match {
-    double equal = 0, quadrant = 0;
-  };
-  Match nearest(const uint8_t *cells, size_t n, const hdz::Mode &mode) {
-    while (int(frames.size()) < tx.frames_begun()) frames.push_back(tx.cells_of(int(frames.size())));
-    Match best;
-    for (const auto &s : frames) {
-      size_t eq = 0, eq_q = 0;
-      for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i], eq_q += ((cells[i] ^ s[i]) & 3) == 0;
-      best.equal = std::max(best.equal, double(eq) / double(mode.stream()));
-      best.quadrant = std::max(best.quadrant, double(eq_q) / double(mode.stream()));
-    }
-    return best;
-  }
 };
 
 // `seconds` of the transmitter through the decoder, as the radio runs it: whole banks (16 384 samples) at a time,
@@ -599,16 +564,8 @@ static void missing_samples_keep_the_lock() {
 // Which frame a decoder gave, by its number as sent: the sent frame with the most of its cells as decoded, if that is
 // at least `share` of them (-1: none). (The test card's frames differ only where its box is.)
 static int which_frame(Sent &sent, const uint8_t *cells, size_t n, const hdz::Mode &mode, double share) {
-  sent.nearest(cells, n, mode);  // (the frames sent so far)
-  int best = -1;
-  size_t most = 0;
-  for (size_t f = 0; f < sent.frames.size(); f++) {
-    const std::vector<uint8_t> &s = sent.frames[f];
-    size_t eq = 0;
-    for (size_t i = 0; i < n && i < s.size(); i++) eq += cells[i] == s[i];
-    if (eq > most) most = eq, best = int(f);
-  }
-  return double(most) >= share * double(mode.stream()) ? best : -1;
+  const Sent::Match best = sent.nearest(cells, n, mode);
+  return best.equal >= share ? best.frame : -1;
 }
 
 // A front end locked to the synthetic transmitter, then a break in the samples (a lost bank, where the window is moved,

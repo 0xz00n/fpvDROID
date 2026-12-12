@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "datalink.h"
+#include "doubt.h"
 #include "mode.h"
 #include "resample.h"
 #include "symbol_kind.h"
@@ -72,7 +73,8 @@ class FrontEnd {
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
-  // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
+  // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
+  // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
   // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
@@ -96,6 +98,10 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
+  // Each cell's doubts (kSignDoubt, kLevelDoubt) worked out and given with it (on), or none (the default: blocks.h Hide
+  // is what takes them, and they cost the equalizer about a tenth more). The equalizer's side, from the next picture
+  // symbol.
+  void set_doubt(bool on) { doubt_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -161,7 +167,8 @@ class FrontEnd {
   uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
-  void take_cells(int ph, const float *scale);
+  template <bool DOUBT>
+  void take_cells(int ph, const float *scale, float err);  // DOUBT: with each cell's doubts (set_doubt)
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
   void eq_event(EqIn::Kind k, uint32_t n = 0);
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
@@ -229,6 +236,7 @@ class FrontEnd {
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
   bool gain_ok_ = false;                    // gain_ is of this run of symbols
   bool in_frame_ = false;
+  bool doubt_ = false;                      // set_doubt (in what was padding: the members after it stay where they were)
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it

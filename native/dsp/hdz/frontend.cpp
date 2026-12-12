@@ -920,7 +920,7 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
   using Place = SymbolKinds::Place;
   const Place at = !picture_.begun() ? Place::Before : s + 2 < frame_start_ + m.frame ? Place::Inside : Place::End;
   if (s >= frame_start_ + picture_.from() && kinds_.picture_cells(s, e.shares, at, [&] { return own_share(e); }))
-    take_cells(ph, e.scale);
+    doubt_ ? take_cells<true>(ph, e.scale, e.err) : take_cells<false>(ph, e.scale, e.err);
   // The frame is whole when its stream is, normally in the next frame's symbol TAIL_END (in a long frame's next
   // frame one later). One whose cells a fade cut short goes when that later one is past (after a frame that is not
   // long it is the next header's, which carries no cells), the rest of its stream zero.
@@ -948,14 +948,17 @@ FrontEnd::Rows FrontEnd::frame_symbol(uint64_t s, int ph, const Equalized &e) {
 }
 
 // The symbol in eq_ is a picture symbol: its cells onto the frame's. Decisions (ofdm.decide) as the four stream bits
-// of thumb.stream_bits, XORed with the pattern, for every carrier (no branches: vectorises); then this pilot phase's
-// data cells of them, from the highest carrier down.
+// of thumb.stream_bits, XORed with the pattern, for every carrier (no branches: vectorises), with set_doubt each cell's
+// doubts above its bits (err: the symbol's squared error to the nearest points, summed over its LAY.n_all_data cells,
+// as equalize_symbol gives it); then this pilot phase's data cells of them, from the highest carrier down.
+// (DOUBT, a template: without the doubts the function is as it was, which a call after its loop changed on arm64.)
 // The decisions are written from the highest carrier down, so the cells of carriers next to each other lie as the
 // stream has them and go over a piece at a time, each a whole PIECE bytes of which the next piece overwrites what was
 // not its own. (A cell at a time through the carrier list costs ~6 cycles a cell on an LG G7, more than the
 // decisions.) g++ for plain x86-64 leaves the decisions' loop scalar, bytes being turned end for end there by SSSE3's
 // pshufb alone: the desktop tools' equalizer is the dearer for it (by a seventh), the app's and clang's are not.
-void FrontEnd::take_cells(int ph, const float *scale) {
+template <bool DOUBT>
+void FrontEnd::take_cells(int ph, const float *scale, float err) {
   const float *z = reinterpret_cast<const float *>(eq_.data());
   uint8_t c[EqIn::NB + Layout::PIECE];  // carrier j's at [END - 1 - j]; the last piece is read on past them
   std::memset(c + EqIn::NB, 0, Layout::PIECE);
@@ -966,6 +969,12 @@ void FrontEnd::take_cells(int ph, const float *scale) {
       const float re = z[2 * j] * k, im = z[2 * j + 1] * k;
       c[END - 1 - j] = uint8_t((re > 0) | (im > 0) << 1 | ((re <= -0.67f) | (re > 0.67f)) << 2 | ((im <= -0.67f) | (im > 0.67f)) << 3) ^ gx[j];
     }
+  }
+  if constexpr (DOUBT) {  // each cell's doubts above its stream bits (doubt.h), half by half, by the symbol's noise:
+    // with s2 = err / n / 2 (n cells, two coordinates each), u = a / 2 s2 = a n / err
+    const float u = 0.447f * float(LAY.n_all_data) / std::max(err, 1e-9f);
+    add_doubts(z + 2 * B0, MID - B0, scale[0], u, c + (END - MID));
+    add_doubts(z + 2 * MID, END - MID, scale[1], u, c);
   }
   const size_t n = std::min<size_t>(LAY.n_cell[ph], vtx_mode_.mode().stream() - n_cells_);
   uint8_t *const out = cells_.data() + n_cells_;

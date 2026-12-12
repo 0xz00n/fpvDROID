@@ -108,6 +108,9 @@ public:
   // whether it is drawn (on by default; without a font it is not). Any thread, at once.
   bool set_osd_font(const uint32_t *argb, int w, int h) { return _hdz_settings.osd.set_font(argb, w, h); }
   void set_osd_shown(bool on) { _hdz_settings.osd_shown = on; }
+  // HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
+  // HdzWatch::Settings::hide). Any thread, from the next picture rows.
+  void set_hdz_hide(bool on) { _hdz_settings.hide = on; }
   // Debug, HDZero (KP_HDZ_PIN): its front-end thread on the fastest core: 1 always, 0 never, -1 (the default) when
   // one core is faster than all the others and may run at its full clock (thread_placement.h PinRule). Takes effect
   // within 0.1 s.

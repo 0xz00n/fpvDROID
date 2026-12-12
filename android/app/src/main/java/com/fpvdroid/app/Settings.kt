@@ -80,6 +80,7 @@ class Settings(private val prefs: SharedPreferences) {
     var maxScreenHz by pref("max_screen_hz", true)           // the display asked for its fastest refresh rate
     var vsync by pref("vsync", false)                        // each picture shown whole; off: in strips as it is decoded
     var osd by pref("hdz_osd", true)                         // HDZero: the flight controller's OSD over the picture
+    var hdzHide by pref("hdz_hide", true)                    // HDZero: blocks received badly keep the picture before
     // signal
     var rate40 by pref("rate40", true)
     // Diversity was a switch ("diversity", on by default): on is Combine, off is Off

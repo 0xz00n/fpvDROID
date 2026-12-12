@@ -688,6 +688,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         p.addView(toggle("HDZero OSD", "The flight controller's on-screen display over an HDZero picture, as the goggles show it",
             s.osd) { s.osd = it })
+        p.addView(divider(context))
+        p.addView(toggle("HDZero hide bad blocks",
+            "Blocks of an HDZero picture received too weakly to trust keep the picture before for a frame or two, instead of flashing. Off saves processing",
+            s.hdzHide) { s.hdzHide = it })
         return p
     }
 
