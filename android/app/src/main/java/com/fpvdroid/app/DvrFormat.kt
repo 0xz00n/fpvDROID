@@ -38,16 +38,16 @@ private data class CodecRates(val hevc: Rates, val avc: Rates)
 // Whole Mb/s. Reproduce with scripts/dvr-bitrates.mjs against the pinned AndroidX data
 // in docs/development.md. The HDZero rows describe decoded rasters for future DVR support.
 private val recordingRates = mapOf(
-    DvrFormat(768, 576, 50) to CodecRates(Rates(4, 5, 14), Rates(5, 6, 15)),
-    DvrFormat(1024, 576, 50) to CodecRates(Rates(4, 6, 17), Rates(5, 7, 19)),
-    DvrFormat(646, 484, 60) to CodecRates(Rates(4, 5, 13), Rates(4, 6, 14)),
-    DvrFormat(640, 480, 60) to CodecRates(Rates(4, 5, 13), Rates(4, 5, 14)),
-    DvrFormat(860, 484, 60) to CodecRates(Rates(4, 5, 16), Rates(5, 6, 17)),
-    DvrFormat(864, 480, 60) to CodecRates(Rates(4, 5, 15), Rates(5, 6, 17)),
-    DvrFormat(960, 720, 60) to CodecRates(Rates(5, 6, 19), Rates(6, 8, 22)),
-    DvrFormat(720, 536, 60) to CodecRates(Rates(4, 5, 15), Rates(5, 6, 16)),
-    DvrFormat(720, 536, 90) to CodecRates(Rates(5, 6, 18), Rates(6, 7, 20)),
-    DvrFormat(1440, 1080, 30) to CodecRates(Rates(5, 7, 20), Rates(6, 8, 24)),
+    DvrFormat(768, 576, 50) to CodecRates(Rates(4, 8, 14), Rates(5, 9, 15)),
+    DvrFormat(1024, 576, 50) to CodecRates(Rates(4, 9, 17), Rates(5, 10, 19)),
+    DvrFormat(646, 484, 60) to CodecRates(Rates(4, 7, 13), Rates(4, 8, 14)),
+    DvrFormat(640, 480, 60) to CodecRates(Rates(4, 7, 13), Rates(4, 8, 14)),
+    DvrFormat(860, 484, 60) to CodecRates(Rates(4, 8, 16), Rates(5, 9, 17)),
+    DvrFormat(864, 480, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 17)),
+    DvrFormat(960, 720, 60) to CodecRates(Rates(5, 10, 19), Rates(6, 12, 22)),
+    DvrFormat(720, 536, 60) to CodecRates(Rates(4, 8, 15), Rates(5, 9, 16)),
+    DvrFormat(720, 536, 90) to CodecRates(Rates(5, 9, 18), Rates(6, 11, 20)),
+    DvrFormat(1440, 1080, 30) to CodecRates(Rates(5, 10, 20), Rates(6, 12, 24)),
 )
 
 internal fun bitrateMbps(bits: Int): String = BigDecimal.valueOf(bits.toLong(), 6).stripTrailingZeros().toPlainString()

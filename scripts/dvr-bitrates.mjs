@@ -37,7 +37,7 @@ for (const [mime, profile] of [['video/hevc', 1], ['video/avc', 8]]) {
   const models = Object.groupBy(query.all(mime, profile), row => row.chip);
   for (const [w, h, fps] of feeds) {
     const pixels = w * h * fps;
-    const estimates = [76, 82, 94].map(quality => {
+    const estimates = [76, 88, 94].map(quality => {
       const rates = Object.values(models).map(rows => {
         const lo = rows.findLast(row => row.pixels <= pixels);
         const hi = rows.find(row => row.pixels >= pixels);

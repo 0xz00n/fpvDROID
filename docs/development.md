@@ -244,29 +244,36 @@ scan begins. The start and stop of clips is `DvrControl.kt`, the Recording tab `
 
 #### Recording bitrate suggestions
 
-The menu shows the target for the first compatible hardware encoder once an analog feed locks.
+The menu shows each preset's target for the first compatible hardware encoder and the standard it is for: the feed's
+once an analog feed locks ("Balanced · NTSC 7 Mb/s"), before that NTSC's and PAL's ("Balanced · NTSC 7, PAL 8 Mb/s",
+"Low · NTSC/PAL 4 Mb/s" where they agree).
 Each encoder tried at startup gets the preset for its own codec, frame size and frame rate, limited
 to its advertised bitrate range. A custom target is used exactly as entered. HDZero is currently
 live-view only. Its rows cover all the distinct decoded sizes and frame rates for future recording.
 
 | Feed | Frame size | fps | HEVC Low / Balanced / Best (Mb/s) | H.264 Low / Balanced / Best (Mb/s) |
 |---|---|---:|---|---|
-| PAL 4:3 | 768 × 576 | 50 | 4 / 5 / 14 | 5 / 6 / 15 |
-| PAL 16:9 | 1024 × 576 | 50 | 4 / 6 / 17 | 5 / 7 / 19 |
-| NTSC 4:3 | 646 × 484 | 60 | 4 / 5 / 13 | 4 / 6 / 14 |
-| NTSC 4:3 cropped | 640 × 480 | 60 | 4 / 5 / 13 | 4 / 5 / 14 |
-| NTSC 16:9 | 860 × 484 | 60 | 4 / 5 / 16 | 5 / 6 / 17 |
-| NTSC 16:9 cropped | 864 × 480 | 60 | 4 / 5 / 15 | 5 / 6 / 17 |
-| HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 6 / 19 | 6 / 8 / 22 |
-| HDZero 540p60 | 720 × 536 | 60 | 4 / 5 / 15 | 5 / 6 / 16 |
-| HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 6 / 18 | 6 / 7 / 20 |
-| HDZero 1080p30 | 1440 × 1080 | 30 | 5 / 7 / 20 | 6 / 8 / 24 |
+| PAL 4:3 | 768 × 576 | 50 | 4 / 8 / 14 | 5 / 9 / 15 |
+| PAL 16:9 | 1024 × 576 | 50 | 4 / 9 / 17 | 5 / 10 / 19 |
+| NTSC 4:3 | 646 × 484 | 60 | 4 / 7 / 13 | 4 / 8 / 14 |
+| NTSC 4:3 cropped | 640 × 480 | 60 | 4 / 7 / 13 | 4 / 8 / 14 |
+| NTSC 16:9 | 860 × 484 | 60 | 4 / 8 / 16 | 5 / 9 / 17 |
+| NTSC 16:9 cropped | 864 × 480 | 60 | 4 / 8 / 15 | 5 / 9 / 17 |
+| HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 10 / 19 | 6 / 12 / 22 |
+| HDZero 540p60 | 720 × 536 | 60 | 4 / 8 / 15 | 5 / 9 / 16 |
+| HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 9 / 18 | 6 / 11 / 20 |
+| HDZero 1080p30 | 1440 × 1080 | 30 | 5 / 10 / 20 | 6 / 12 / 24 |
 
-The three columns per codec target VMAF 76, 82 and 94. Each figure is the median modeled bitrate
+The three columns per codec target VMAF 76, 88 and 94. Each figure is the median modeled bitrate
 across the 26 HEVC Main or 38 AVC High chipsets with matching data for zero B-frames, one-second
 keyframes and no extra encoder tuning. The calculation interpolates CodecDB's model coefficients
 at width × height × fps, then rounds the median prediction to the nearest whole Mb/s.
-These estimates have yet to be measured on FPV footage. CodecDB is used during development only.
+CodecDB is used during development only. Balanced's VMAF 88 puts it halfway in quality between Low and Best as
+measured on FPV footage: the decoder's 646 × 484 pictures of a strong and a weak (noisy) NTSC bench recording, through
+a PC's hardware HEVC and H.264 encoders and x265 with the phones' settings, reach VMAF halfway between their Low and
+Best scores at 6.5-6.7 Mb/s (strong) and 7.6-8.1 Mb/s (weak). On the strong recording every preset scores 94 or more;
+on the weak one noise takes the bits, and each Mb/s up to 8 still adds about 3.5. Not yet measured with a phone's
+encoder or in flight.
 
 To reproduce the table, download the [pinned AndroidX database](https://raw.githubusercontent.com/androidx/media/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/res/raw/media3_codecdb_database.sqlite)
 and run `node scripts/dvr-bitrates.mjs path/to/media3_codecdb_database.sqlite` with Node 22.13 or newer.

@@ -200,8 +200,8 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
         val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
         val balanced = DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE)
-        assertEquals(listOf(DvrCandidate(ntsc, hevc, 5_000_000), DvrCandidate(cropped, hevc, 5_000_000),
-            DvrCandidate(ntsc, avc, 6_000_000)), DvrEncoders.candidates(formats, false, false, balanced))
+        assertEquals(listOf(DvrCandidate(ntsc, hevc, 7_000_000), DvrCandidate(cropped, hevc, 7_000_000),
+            DvrCandidate(ntsc, avc, 8_000_000)), DvrEncoders.candidates(formats, false, false, balanced))
         val best = balanced.copy(quality = DvrQuality.BEST)
         assertEquals(10_000_000, DvrEncoders.candidates(formats, false, false, best).first().bitrate)
         val custom = DvrBitrate(DvrQuality.CUSTOM, 12_000_000)
@@ -209,7 +209,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
             DvrEncoders.candidates(formats, false, false, custom))
         assertTrue(DvrEncoders.supports(formats, null, false, custom))
         assertFalse(DvrEncoders.supports(formats, null, false, custom.copy(custom = 21_000_000)))
-        assertEquals(6_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
+        assertEquals(9_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
         // A 16:9 camera's clip is a raster of its own: no encoder for it, no recording offered.
         assertTrue(DvrEncoders.candidates(formats, false, true, balanced).isEmpty())
         assertFalse(DvrEncoders.supports(formats, false, true, balanced))
@@ -231,6 +231,23 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
     }
 
     @Test
+    fun bitrateChooserShowsEachStandardsRateBeforeALock() {
+        running()
+        showTab("Recording")
+        assertEquals("Balanced · NTSC 7, PAL 8 Mb/s", (control("Bitrate") as PillButton).text.toString())
+        click(control("Bitrate"))
+        val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+        val options = chooser.listView.adapter
+        assertEquals(listOf("Low · NTSC/PAL 4 Mb/s", "Balanced · NTSC 7, PAL 8 Mb/s", "Best · NTSC 13, PAL 14 Mb/s",
+            "Custom bitrate..."),
+            (0 until options.count).map { options.getItem(it).toString() })
+        chooser.dismiss()
+        fake.locked = true
+        advance(300)
+        assertEquals("Balanced · NTSC 7 Mb/s", (control("Bitrate") as PillButton).text.toString())
+    }
+
+    @Test
     fun bitrateChooserShowsEachPresetsRate() {
         assertEquals(DvrQuality.BALANCED, savedSettings().dvrQuality)
         running()
@@ -240,7 +257,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         click(control("Bitrate"))
         val chooser = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
         val options = chooser.listView.adapter
-        assertEquals(listOf("Low · 4 Mb/s", "Balanced · 5 Mb/s", "Best · 13 Mb/s", "Custom bitrate..."),
+        assertEquals(listOf("Low · NTSC 4 Mb/s", "Balanced · NTSC 7 Mb/s", "Best · NTSC 13 Mb/s", "Custom bitrate..."),
             (0 until options.count).map { options.getItem(it).toString() })
         chooser.listView.performItemClick(null, 0, 0)
         assertTrue((control("Bitrate") as PillButton).text.contains("4 Mb/s"))

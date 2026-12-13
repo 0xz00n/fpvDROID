@@ -175,7 +175,7 @@ Open **Menu → Recording** to change how clips start and stop or how much stora
 |---|---|---|
 | Auto-record | Starts a clip after one second of stable analog video. | Off |
 | Auto-stop | Saves the clip when the picture starts fading to colour bars. | Off |
-| Bitrate | Choose **Low**, **Balanced**, or **Best**. Once a feed locks, the menu shows the suggested Mb/s for its format and the preferred hardware encoder. **Custom bitrate...** lets you enter an exact target. | Balanced |
+| Bitrate | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the standard it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**), NTSC's and PAL's before that. **Custom bitrate...** lets you enter an exact target. | Balanced |
 
 For a separate clip each time the signal returns, turn on both switches. To keep one clip open through a brief
 dropout, leave **Auto-stop** off. If you stop a clip by hand, **Auto-record** waits for a new feed.

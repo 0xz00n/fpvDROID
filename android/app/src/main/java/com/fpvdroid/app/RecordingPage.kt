@@ -93,14 +93,21 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
 
     private fun recordingPal() = when (standard()) { "PAL" -> true; "NTSC" -> false; else -> null }
 
-    // Show the first encoder's target for the current feed. Before lock we can select a
-    // quality, but the PAL/NTSC raster (and therefore the suggested rate) is still unknown.
+    // The first encoder's target and the standard it is for: the feed's once one locks; before that NTSC's and PAL's
+    // (at the aspect set), one figure for both where they agree. A custom target is the same for either.
     private fun bitrateLabel(policy: DvrBitrate): String {
-        val rate = if (policy.quality == DvrQuality.CUSTOM) policy.custom else {
-            val pal = recordingPal() ?: return policy.quality.title
-            val formats = formats ?: return policy.quality.title
-            DvrEncoders.candidates(formats, pal, s.wide, policy).firstOrNull()?.bitrate ?: return policy.quality.title
+        val title = policy.quality.title
+        if (policy.quality == DvrQuality.CUSTOM) return "$title · ${bitrateMbps(policy.custom)} Mb/s"
+        val formats = formats ?: return title
+        val rates = (recordingPal()?.let { listOf(it) } ?: listOf(false, true)).mapNotNull { pal ->
+            val rate = DvrEncoders.candidates(formats, pal, s.wide, policy).firstOrNull()?.bitrate
+            rate?.let { (if (pal) "PAL" else "NTSC") to it }
         }
-        return "${policy.quality.title} · ${bitrateMbps(rate)} Mb/s"
+        val figures = when {
+            rates.isEmpty() -> return title
+            rates.size == 2 && rates[0].second == rates[1].second -> "NTSC/PAL ${bitrateMbps(rates[0].second)}"
+            else -> rates.joinToString(", ") { (standard, rate) -> "$standard ${bitrateMbps(rate)}" }
+        }
+        return "$title · $figures Mb/s"
     }
 }
