@@ -1,12 +1,10 @@
 # fpvDROID
 
-fpvDROID turns an Android phone into an FPV video receiver for spectating, analog and HDZero. Plug a cheap USB
-Wi-Fi adapter with the RTL8812BU chip into the phone, pick a 5.8 GHz channel or let the app scan for one, and watch
-the camera's picture: analog in colour (NTSC and PAL), HDZero at 960 × 720 (or its 90 fps, narrow-band and 1080p30 modes) with the
-pilot's OSD.
+fpvDROID turns an Android phone into an FPV VRX. Plug a cheap USB Wi-Fi adapter with the RTL8812BU chip into the phone, and watch 5.8Ghz analog or HDZero video feeds.
 
-It is a fork of [kepyur](https://github.com/gilankpam/kepyur) with its own menu, a spectrum analyser, a goggles mode
-and more HDZero modes. [What changed since kepyur](#what-changed-since-kepyur) lists all of it.
+Glass to glass latency, measured with a 240fps camera:
+- 9ms first pixel
+- 15ms average
 
 ![The Channel tab, with the live picture in the preview at the bottom left](https://github.com/user-attachments/assets/12f6ec39-aa7e-4cf1-b296-7af7aaf47928)
 
