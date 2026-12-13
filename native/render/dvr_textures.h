@@ -24,6 +24,8 @@ public:
       glGenTextures(1, &s.texture);
       glBindTexture(GL_TEXTURE_2D, s.texture);
       glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);  // read sample by sample (dvr_resample.h)
+      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     glFinish();
     return glGetError() == GL_NO_ERROR;

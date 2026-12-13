@@ -22,7 +22,7 @@ internal object DvrInput {
     external fun begin(height: Int): Long
     external fun detach(handle: Long)
     external fun dispose(handle: Long): Int
-    external fun openSurface(handle: Long, surface: Surface, height: Int): Boolean
+    external fun openSurface(handle: Long, surface: Surface, width: Int, height: Int): Boolean
     /** 1 submitted, 0 empty, -1 graphics error, -2 the queue emptied after the video standard changed. */
     external fun draw(handle: Long, finishing: Boolean): Int
     /** After a [draw] of 0: asleep until there may be something to draw, or [detach] (at most 0.1 s). */
@@ -139,21 +139,20 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
 
     private fun startEncoder(): Started {
-        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, policy)
+        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, wide, policy)
         return startDvrCandidate(candidates) { (output, encoder, bitrate) ->
             var codec: MediaCodec? = null
             var surface: Surface? = null
             try {
                 codec = MediaCodec.createByCodecName(encoder.name)
                 val format = output.mediaFormat(encoder.mime, bitrate)
-                output.setPixelAspect(format, wide)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = codec.createInputSurface()
                 codec.start()
                 // (ART gives a Java thread its own priority at its start, whatever its starter's: calm it again)
                 val input = startDvrInput({
                     DvrInput.calmThread("DVR input")
-                    DvrInput.openSurface(handle, surface, output.height)
+                    DvrInput.openSurface(handle, surface, output.width, output.height)
                 },
                     { feed(codec) }, { DvrInput.closeSurface(handle) })
                 Started(codec, surface, output, input)
@@ -170,7 +169,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         try {
             try {
                 val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-                try { drain(codec, mux, output) } finally { mux.release() }
+                try { drain(codec, mux) } finally { mux.release() }
             } finally {
                 abortInput = true
                 // Disconnect a blocked surface before joining its worker, including on disk errors.
@@ -203,7 +202,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         }
     }
 
-    private fun drain(codec: MediaCodec, mux: MediaMuxer, output: DvrFormat) {
+    private fun drain(codec: MediaCodec, mux: MediaMuxer) {
         val info = MediaCodec.BufferInfo()
         var track = -1
         var samples = 0
@@ -212,7 +211,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
             inputError?.let { throw it }
             val index = codec.dequeueOutputBuffer(info, 20_000)
             if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                track = mux.addTrack(codec.outputFormat.apply { output.setPixelAspect(this, wide) })
+                track = mux.addTrack(codec.outputFormat)
                 mux.start()
             } else if (index >= 0) {
                 lastOutput = SystemClock.elapsedRealtime()

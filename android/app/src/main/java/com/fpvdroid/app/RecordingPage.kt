@@ -27,7 +27,7 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
         page.addView(SettingRow(ctx, "Auto-stop", "Save the clip when the picture fades to colour bars",
             Toggle(ctx, s.autoStop) { s.autoStop = it }))
         page.addView(divider(ctx))
-        page.addView(SettingRow(ctx, "Bitrate", "Native analog video. Set playback shape in View → Aspect ratio.",
+        page.addView(SettingRow(ctx, "Bitrate", "Analog video at the shape View → Aspect ratio gives it.",
             bitrateButton))
     }
 
@@ -46,7 +46,7 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
         val formats = formats
         val choices = DvrQuality.entries.filter { quality ->
             quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, recordingPal(), DvrBitrate(quality, s.dvrBitrate))
+                DvrEncoders.supports(formats, recordingPal(), s.wide, DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
@@ -81,7 +81,7 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
             when {
                 rate == null -> input.error = "Enter a positive bitrate in Mb/s"
                 formats == null -> input.error = "Checking the hardware encoder"
-                !DvrEncoders.supports(formats, pal, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
+                !DvrEncoders.supports(formats, pal, s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
                     input.error = "Unsupported bitrate for this video standard"
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
@@ -99,7 +99,7 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
         val rate = if (policy.quality == DvrQuality.CUSTOM) policy.custom else {
             val pal = recordingPal() ?: return policy.quality.title
             val formats = formats ?: return policy.quality.title
-            DvrEncoders.candidates(formats, pal, policy).firstOrNull()?.bitrate ?: return policy.quality.title
+            DvrEncoders.candidates(formats, pal, s.wide, policy).firstOrNull()?.bitrate ?: return policy.quality.title
         }
         return "${policy.quality.title} · ${bitrateMbps(rate)} Mb/s"
     }

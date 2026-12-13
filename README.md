@@ -181,10 +181,11 @@ For a separate clip each time the signal returns, turn on both switches. To keep
 dropout, leave **Auto-stop** off. If you stop a clip by hand, **Auto-record** waits for a new feed.
 
 Recording uses the device's hardware HEVC (H.265) encoder first, with hardware H.264 as a fallback.
-PAL clips use the full 720 × 576 picture. For NTSC, the app first tries 720 × 484 at 60 fps and the
-selected bitrate with each codec. If that size fails, it tries 720 × 480 at the same rate. A 480-line
-recording omits two rows from the top and two from the bottom of the received picture.
-Playback uses the **View → Aspect ratio** setting in effect when recording starts.
+Clips have square pixels, so every player and editor shows them at the **View → Aspect ratio** setting in
+effect when recording starts. PAL clips are 768 × 576 (4:3) or 1024 × 576 (16:9), every line of the picture.
+For NTSC, the app first tries 646 × 484 (4:3) or 860 × 484 (16:9) at 60 fps and the selected bitrate with each
+codec. If that size fails, it tries 640 × 480 or 864 × 480 at the same rate, which omits two rows from the top
+and two from the bottom of the received picture.
 The [DVR technical notes](docs/development.md#android-analog-dvr) describe how the app selects an encoder.
 
 ### When something goes wrong

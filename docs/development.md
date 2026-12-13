@@ -201,13 +201,19 @@ The Recording tab stores Auto-record and Auto-stop independently, both off by de
 poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
 when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
 Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
-Each clip uses the decoder's native samples at the camera's field cadence (about 59.94 or 50 pictures/s).
-Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input worker
-validates its EGL surface dimensions and blit, before any sample is submitted. Within each family the
-exact raster is tried first.
-The 720 × 480 NTSC fallback crops the outermost two rows at each edge. The MP4 track carries sample
-aspect ratio metadata for the 4:3 or 16:9 setting at clip start. Each encoder candidate must support
-surface input, the raster, field rate and bitrate.
+Each clip has the decoder's lines at the camera's field cadence (about 59.94 or 50 pictures/s) and square
+pixels: across, the decoder's 720 samples a line are resampled to the width that gives the shape View → Aspect
+ratio has at clip start, so no player or editor needs to read an aspect from the file. (With the decoder's own
+raster and the aspect in the MP4 alone, Android 10's muxer wrote square pixels anyway, its aspect keys being API
+30, and Firefox reads no `pasp` box.) NTSC is 646 × 484 for 4:3 and 860 × 484 for 16:9, PAL 768 × 576 and
+1024 × 576. The resize is Lanczos-3 (`render/dvr_resample.h`: weights worked out once a clip, a shader on the
+input worker's context). On a strong NTSC recording through x265 at 5 Mb/s, seen full screen, it costs 0.7 dB
+PSNR against the decoder's own raster with its aspect in the file; a GL_LINEAR blit cost 1.9 dB, Catmull-Rom and
+Lanczos-2 1.0 dB. Hardware HEVC is tried first, then hardware AVC. A candidate is accepted after the input
+worker validates its EGL surface dimensions and draws once, before any sample is submitted. Within each family
+every decoded row is tried first; the 480-line NTSC fallback (640 × 480 or 864 × 480, widths of 16s, for
+encoders that ask for them) leaves out the outermost two rows at each edge, the picture then 0.8 % narrow or
+0.4 % wide. Each encoder candidate must support surface input, the raster, field rate and bitrate.
 
 The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
 completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
@@ -245,9 +251,12 @@ live-view only. Its rows cover all the distinct decoded sizes and frame rates fo
 
 | Feed | Frame size | fps | HEVC Low / Balanced / Best (Mb/s) | H.264 Low / Balanced / Best (Mb/s) |
 |---|---|---:|---|---|
-| PAL | 720 × 576 | 50 | 4 / 5 / 14 | 4 / 6 / 15 |
-| NTSC | 720 × 484 | 60 | 4 / 5 / 14 | 4 / 6 / 15 |
-| NTSC cropped | 720 × 480 | 60 | 4 / 5 / 14 | 4 / 6 / 15 |
+| PAL 4:3 | 768 × 576 | 50 | 4 / 5 / 14 | 5 / 6 / 15 |
+| PAL 16:9 | 1024 × 576 | 50 | 4 / 6 / 17 | 5 / 7 / 19 |
+| NTSC 4:3 | 646 × 484 | 60 | 4 / 5 / 13 | 4 / 6 / 14 |
+| NTSC 4:3 cropped | 640 × 480 | 60 | 4 / 5 / 13 | 4 / 5 / 14 |
+| NTSC 16:9 | 860 × 484 | 60 | 4 / 5 / 16 | 5 / 6 / 17 |
+| NTSC 16:9 cropped | 864 × 480 | 60 | 4 / 5 / 15 | 5 / 6 / 17 |
 | HDZero 720p60 and 960×720p60 | 960 × 720 | 60 | 5 / 6 / 19 | 6 / 8 / 22 |
 | HDZero 540p60 | 720 × 536 | 60 | 4 / 5 / 15 | 5 / 6 / 16 |
 | HDZero 540p90 and 540p90 crop | 720 × 536 | 90 | 5 / 6 / 18 | 6 / 7 / 20 |
@@ -257,7 +266,6 @@ The three columns per codec target VMAF 76, 82 and 94. Each figure is the median
 across the 26 HEVC Main or 38 AVC High chipsets with matching data for zero B-frames, one-second
 keyframes and no extra encoder tuning. The calculation interpolates CodecDB's model coefficients
 at width × height × fps, then rounds the median prediction to the nearest whole Mb/s.
-PAL and cropped NTSC process exactly the same number of pixels per second, so their suggestions match.
 These estimates have yet to be measured on FPV footage. CodecDB is used during development only.
 
 To reproduce the table, download the [pinned AndroidX database](https://raw.githubusercontent.com/androidx/media/4b3e4aa42a4332a1429bcf01208e1efd186cb57a/libraries/transformer/src/main/res/raw/media3_codecdb_database.sqlite)
@@ -828,7 +836,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   synthetic VTX, no hardware (`ctest -j`, see Build; `scripts/build-desktop.sh` runs them).
 - `native/render/` — the picture on screen (OpenGL ES 3): layout, side-by-side view, the menu's preview,
   the NO SIGNAL card; the DVR's queue of pictures (`dvr_queue.h`) and the textures its encoder shares with the
-  screen (`dvr_preview.h`, `dvr_textures.h`).
+  screen (`dvr_preview.h`, `dvr_textures.h`) and the resize of its pictures to square pixels (`dvr_resample.h`).
 - `native/jni/` — the app's native side; a render thread draws each frame on the video Surface as it is decoded.
   The DVR's input to its encoder is `dvr.cpp` ([Android analog DVR](#android-analog-dvr)).
 - `native/tools/` — desktop: `kp_replay` (recordings), `kp_live` (adapter on this PC), `kp_sim` (kp_live

@@ -2,6 +2,7 @@
 // touches the codec EGL surface. Shared textures let it reuse raw camera rows submitted by the preview.
 #include "dvr.h"
 #include "dvr_queue.h"
+#include "dvr_resample.h"
 #include "dvr_textures.h"
 #include "log.h"
 #include "thread_placement.h"
@@ -34,6 +35,7 @@ struct Session {
   PFNEGLPRESENTATIONTIMEANDROIDPROC timestamp = nullptr;
   GLuint texture = 0, framebuffer = 0;
   kp::DvrTextures snapshots;
+  kp::DvrResample resample;
   uint64_t group = 0;
   bool detached = false;  // under gate: stopped; a surface that opens after this takes no pictures
   unsigned reused = 0, patched = 0, uploaded = 0;
@@ -42,7 +44,7 @@ struct Session {
   int64_t first_ns = -1, pts_ns = -1000;
   std::chrono::steady_clock::time_point next_look{};  // input worker: see await()
 
-  bool open(JNIEnv *env, jobject target, int output_height) {
+  bool open(JNIEnv *env, jobject target, int output_width, int output_height) {
     window = ANativeWindow_fromSurface(env, target);
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!window || d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
@@ -67,28 +69,29 @@ struct Session {
     timestamp = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(eglGetProcAddress("eglPresentationTimeANDROID"));
     if (!timestamp || !eglQuerySurface(d, surface, EGL_WIDTH, &out_w) ||
         !eglQuerySurface(d, surface, EGL_HEIGHT, &out_h)) return false;
-    if (out_w != 720 || out_h != output_height || (out_h != height && !(height == 484 && out_h == 480))) return false;
+    if (out_w != output_width || out_h != output_height || (out_h != height && !(height == 484 && out_h == 480)))
+      return false;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);
     glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 720, height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glGenFramebuffers(1, &framebuffer);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
     if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) return false;
+    // The 480-line NTSC raster leaves out the outermost two rows at each edge.
+    if (!resample.init(720, (height - out_h) / 2, out_w, out_h)) return false;
     // Exercise the actual draw path before accepting the codec. Without a swap this trial does
     // not queue a sample or introduce a blank first frame.
-    blit();
+    glBindTexture(GL_TEXTURE_2D, texture);
+    resample.draw();
     if (glGetError() != GL_NO_ERROR) return false;
     if (group && snapshots.init(720, height)) {
       std::lock_guard lock(preview_mutex);
       if (group == preview_generation) sharing = this;
     }
     return true;
-  }
-
-  void blit() const {
-    const int crop = (height - out_h) / 2;
-    glBlitFramebuffer(0, crop, 720, height - crop, 0, out_h, out_w, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
   }
 
   // Only the encoder worker gives the preview a chance to finish presenting this field. If the
@@ -135,7 +138,7 @@ struct Session {
     if (!slot) ++uploaded;
     else if (rows) ++patched;
     else ++reused;
-    blit();
+    resample.draw();
     if (first_ns < 0) first_ns = p.captured_ns;
     pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns - first_ns);
     return glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
@@ -149,6 +152,7 @@ struct Session {
     if (display != EGL_NO_DISPLAY) {
       if (context != EGL_NO_CONTEXT && eglGetCurrentContext() == context) {
         snapshots.destroy();
+        resample.destroy();
         if (framebuffer) glDeleteFramebuffers(1, &framebuffer);
         if (texture) glDeleteTextures(1, &texture);
       }
@@ -216,9 +220,10 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, 
   if (active.load() == session(handle)) active.store(nullptr);
   session(handle)->queue.wake();  // a finishing worker drains what is queued without waiting out its sleep
 }
-JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface, jint height) {
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface,
+                                                                     jint width, jint height) {
   Session *s = session(h);
-  if (!s->open(env, surface, height)) return false;
+  if (!s->open(env, surface, width, height)) return false;
   std::lock_guard l(gate);
   if (!s->detached && !active.load()) active.store(s);
   return true;
