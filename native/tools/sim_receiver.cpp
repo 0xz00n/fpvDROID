@@ -173,6 +173,9 @@ void Receiver::worker() {
       // the chip's 40 MHz channels put the centre on the 5 MHz grid, nearest RxSettings::centre if one is set
       m.centre_hz = std::lround((s.centre > 0 ? s.centre : s.freq) / 5e6) * 5e6;
       m.shift_hz = s.freq - m.centre_hz;
+      // each bank stamped with the gain it was taken at, as wifi-sdr does on its 0.95 dB steps (none with the chip's
+      // own gain control); a change of gain here restarts the stream, so a run has one
+      m.gain_db = s.agc ? -1 : std::lround(s.gain_db / 0.95) * 0.95;
       seq = 0;
       run_banks = 0;
       t_next = t_run = std::chrono::steady_clock::now();

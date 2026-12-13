@@ -76,7 +76,7 @@ void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
 }
 
 // A watched bank's words as the combiner's two paths (Combiner::Paths): a stretch of a path is unpacked when the
-// combiner asks for it. On the way the clipping watch has its samples of each path looked through
+// combiner asks for it. On the way the gain's watch has its samples of each path looked through
 // (GainControl::look): every one of them once and in the bank's order, whatever the combiner asks for twice or not
 // at all (in select mode it leaves most of the path it does not use alone).
 class BankPaths final : public Combiner::Paths {
@@ -90,7 +90,7 @@ public:
     if (next < from + n) GainControl::look(out + (next - from), from + n - next, _looked[path]);
     _seen[path] = from + n;
   }
-  // What the clipping watch reads of a path, once the combiner has had the bank.
+  // What the gain's watch reads of a path, once the combiner has had the bank.
   const GainControl::Looked &looked(int path) {
     look_up_to(path, _ns);
     return _looked[path];
@@ -98,7 +98,7 @@ public:
 
 private:
   static constexpr size_t kStride = GainControl::kStride;
-  // The first sample from `at` on that the clipping watch looks at.
+  // The first sample from `at` on that the gain's watch looks at.
   static size_t to_look_at(size_t at) { return (at + kStride - 1) / kStride * kStride; }
   // The path looked through up to sample `to`, where the combiner did not ask for what lies before it: the
   // samples to look at picked out of the words (kSome: those of one of select mode's blocks at a time).
@@ -162,7 +162,7 @@ void Radio::open(int fd) {
   s.rate_sel = 1;  // 40 MS/s
   s.wide = true;
   s.agc = false;  // never the chip's own gain control (gain_control.h)
-  s.gain_db = GainControl::kHigh;
+  s.gain_db = GainControl::kScan;
   s.depth = posted_transfers(false);  // (no watch's stream yet)
   KP_LOGI("radio: opening adapter (%s)", fd >= 0 ? "Android fd" : "bus scan");
   rx->open(wsdr::kPid8812bu, s, -1, {}, fd);
@@ -264,7 +264,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
       _q.pop_front();
       _dropped++;
     }
-    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled});
+    _q.push_back(Bank{std::move(v), m.seq, m.gen, m.fs, m.centre_hz, m.shift_hz, t_sampled, m.gain_db});
   }
   _banks++;
   _qcv.notify_one();
@@ -618,14 +618,25 @@ void Radio::fall_back(double hz) {
   tune(hz, 2, true);  // as a watch: off-centre tuning picks the centre for 20 MS/s
 }
 
-// The watched stream read for clipping (GainControl): what was looked through of a bank's path A, and of its path
-// B when both antennas are in use (they share the gain; null: A alone).
-void Radio::watch_gain(const GainControl::Looked &a, const GainControl::Looked *b, int64_t t_ms) {
-  const bool changed = _gain.watch(a, t_ms) || (b && _gain.watch(*b, t_ms));
-  if (!changed) return;
+// The gain Blind spot repair is told for a bank: the one it was taken at, or with no stamp to go by (the chip's own
+// gain control) the one asked.
+double Radio::repair_gain(double at_db) const { return at_db >= 0 ? at_db : _gain.asked_db(); }
+
+// The watched stream read for its level (GainControl): what was looked through of the bank's path A, and of its
+// path B when both antennas are in use (they share the gain; null: A alone), at the gain the bank was taken at (< 0:
+// not known).
+void Radio::watch_gain(const Bank &b, const GainControl::Looked &a, const GainControl::Looked *lb, double at_db,
+                       int64_t t_ms) {
+  _gain.stream_is(b.fs, b.shift_hz);
+  if (!_gain.watch(a, lb, at_db, t_ms)) return;
+  const double before = _gain.asked_db();
   const double db = write_watch_gain();
-  KP_LOGI("radio: gain to %.0f dB: the stream %s (shape %+.3f off round, size %.0f counts)", db,
-          db < GainControl::kHigh ? "is clipped" : "has room again", _gain.shape(), _gain.size());
+  if (_gain.held())
+    KP_LOGI("radio: gain to %.0f dB, held there: %.0f MS/s with the carrier %.1f MHz off the stream's centre", db,
+            b.fs / 1e6, b.shift_hz / 1e6);
+  else
+    KP_LOGI("radio: gain to %.0f dB: the stream %s (size %.0f counts)", db,
+            db < before ? "is at the receiver's ceiling" : "has room for more", _gain.size());
 }
 
 // The app's pick for the watch has changed (GainControl): it goes to the receiver as the gain alone, which it writes
@@ -690,20 +701,21 @@ void Radio::handle_watch(Bank &b) {
   // The stream for the discriminator, into _iq. What reads a path as it came in, or changes it ahead of the
   // combiner, has the paths laid out whole first: the live SNR's spectrum while one is being taken, a recording,
   // the repair. The rest of the time the combiner takes both paths from the bank's words itself.
+  const double at_db = _stamps.of(b.gain_db, b.gen, _gain.asked_db());  // (< 0: not known)
   const bool repair = _repair.wanted(b.shift_hz);
   if (both_paths() && !repair && !snr_due(t) && !_rec.wanted())
-    watch_from_words(b, t);
+    watch_from_words(b, at_db, t);
   else
-    watch_laid_out(b, repair, t);
+    watch_laid_out(b, at_db, repair, t);
   note_combiner(b.fs, t);
   demod_for_decoder(gap, b.t_sampled);
 }
 
 // A watched bank with its paths laid out whole: path A in _iq, path B in _iqb where both antennas are in use, read
 // and changed there by what wants them so, and then combined: path B lined up and turned into step with A, and both
-// weighted by their SNR (Combine) or the cleaner of the two taken (Best), in place of A in _iq. repair: Blind spot
-// repair is at work on this bank.
-void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
+// weighted by their SNR (Combine) or the cleaner of the two taken (Best), in place of A in _iq. at_db: the gain the
+// bank was taken at (StampedGain; < 0: not known). repair: Blind spot repair is at work on this bank.
+void Radio::watch_laid_out(const Bank &b, double at_db, bool repair, int64_t t_ms) {
   GainControl::Looked looked[2];
   unpack(b, kPathA, _iq, &looked[kPathA]);
   const bool both = both_paths();
@@ -711,11 +723,11 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
     unpack(b, kPathB, _iqb, &looked[kPathB]);
     _iqb_fresh = true;
   }
-  watch_gain(looked[kPathA], both ? &looked[kPathB] : nullptr, t_ms);
+  watch_gain(b, looked[kPathA], both ? &looked[kPathB] : nullptr, at_db, t_ms);
   measure_snr(_iq, b.fs, b.shift_hz, t_ms);  // path A, as without combining
   record_bank(b);
-  // the chip's DC filter undone on each path in use, ahead of the combiner
-  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, repair, t_ms, _iq, both ? &_iqb : nullptr);
+  // the chip's DC filter undone on each path in use, ahead of the combiner, at the gain the bank was taken at
+  _repair.bank({b.fs, b.shift_hz, repair_gain(at_db)}, repair, t_ms, _iq, both ? &_iqb : nullptr);
   if (both) _combiner.process(_iq.data(), _iqb.data(), std::min(_iq.size(), _iqb.size()));
 }
 
@@ -724,18 +736,18 @@ void Radio::watch_laid_out(const Bank &b, bool repair, int64_t t_ms) {
 // first, a 40 MS/s bank's two paths are 128 KiB of floats that go out to the next cache and come back for the
 // combiner, and Best has seven eighths of the path it does not use unpacked for nothing. MEASURED on an LG G7 at
 // 40 MS/s, the DSP thread's share of its time at work: Combine 0.745 -> 0.731, Best 0.604 -> 0.587.
-void Radio::watch_from_words(const Bank &b, int64_t t_ms) {
+void Radio::watch_from_words(const Bank &b, double at_db, int64_t t_ms) {
   const size_t ns = b.data.size() / 8;
   _iq.resize(ns);
   BankPaths paths(b.data.data(), ns);
   _combiner.process(paths, _iq.data(), ns);
   const GainControl::Looked &a = paths.looked(kPathA);
-  watch_gain(a, &paths.looked(kPathB), t_ms);
+  watch_gain(b, a, &paths.looked(kPathB), at_db, t_ms);
   // (the repair is not at work: its stages are only told the gain)
-  _repair.bank({b.fs, b.shift_hz, _gain.asked_db()}, false, t_ms, _iq, nullptr);
+  _repair.bank({b.fs, b.shift_hz, repair_gain(at_db)}, false, t_ms, _iq, nullptr);
 }
 
-// The Diversity setting, taken once for the whole bank: path B's clipping watch, its repair and the combiner all go
+// The Diversity setting, taken once for the whole bank: path B's gain watch, its repair and the combiner all go
 // by the same. A change starts the combiner afresh.
 void Radio::take_diversity(double fs) {
   const Diversity d = _diversity.load();

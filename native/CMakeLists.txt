@@ -128,6 +128,11 @@ if(NOT ANDROID)
   target_link_libraries(kp_radio_tests PRIVATE fpvdroid_dsp Threads::Threads)
   target_compile_options(kp_radio_tests PRIVATE -O2 -Wall -Wextra)
   add_test(NAME radio COMMAND kp_radio_tests)
+  # the analog Auto gain's rule on level traces, through a model of the receiver's limiter
+  add_executable(kp_gain_tests tests/gain_tests.cpp radio/gain_control.cpp)
+  target_include_directories(kp_gain_tests PRIVATE radio)
+  target_compile_options(kp_gain_tests PRIVATE -O2 -Wall -Wextra)
+  kp_case_tests(gain kp_gain_tests)
   # the scan's rules: its plan and extra steps, what it lists, less a strong transmitter's copy, and what it watches
   # after
   add_executable(kp_scan_tests tests/scan_tests.cpp radio/pilots.cpp radio/scan.cpp radio/steps.cpp)

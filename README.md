@@ -156,7 +156,8 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
   left edge and ghost outlines. It needs 40 MS/s.
 - Blind spot repair clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the
   channel.
-- Gain is automatic (it turns itself down while a close transmitter overloads the adapter), or set by hand.
+- Gain is automatic (high for a weak signal; at 20 MS/s, or not tuned beside the channel, turned down while a close
+  transmitter overloads the adapter), or set by hand.
 - A line of numbers under the settings gives the USB speed, processing load, dropped blocks, restarts and the
   picture's delay.
 
