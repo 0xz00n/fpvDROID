@@ -93,6 +93,8 @@ interface Engine {
     fun startDvr(context: Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
                  done: (String) -> Unit): () -> Unit
     fun dvrFormats(): Map<DvrFormat, List<DvrEncoder>>
+    /** The clips in the DVR's folder that this app can see ([DvrFolder.clips]); off the UI thread. */
+    fun dvrClips(context: Context): DvrClips
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
@@ -174,6 +176,7 @@ object Native : Engine {
                           done: (String) -> Unit) =
         AnalogDvr(context.applicationContext, pal, wide, bitrate).start(done)
     override fun dvrFormats() = DvrEncoders.byFormat
+    override fun dvrClips(context: Context) = DvrFolder.clips(context)
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun redraw()

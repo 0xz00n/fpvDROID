@@ -4,7 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 
 /**
- * When the DVR records: the Record button, Auto-record and Auto-stop (README's Recording), a clip at a time. The
+ * When the DVR records: the Record button and Auto-record (README's Recording), a clip at a time. The
  * activity tells it, at each status poll, the analog standard the decoder has locked to and whether an analog channel
  * is being watched on screen ([update]); it stops the clip before the picture goes elsewhere ([stop], [tuned]).
  * Clips are made by [Engine.startDvr]. The renderer's picture generation (odd: a picture, even: the colour bars) tells
@@ -39,7 +39,7 @@ internal class DvrControl(
     /** The Record button. [watching]: an analog channel is watched on screen. */
     fun toggle(watching: Boolean) {
         if (finish != null) {
-            // The operator may have kept one clip running across several outages with Auto-stop off.
+            // The operator may have kept one clip running across several outages with Auto-record off.
             // Suppress a restart on the feed they actually stopped, even if the clip began on an earlier one.
             attemptedGeneration = engine.pictureGeneration()
             if (std.isNotEmpty()) attemptedStandard = std
@@ -58,7 +58,7 @@ internal class DvrControl(
         if (generation != this.generation || eligible != std || !settings.autoRecord) lockSince = 0L
         this.generation = generation
         std = eligible
-        if (watching && finish != null && settings.autoStop && generation != clipGeneration) stop()
+        if (watching && finish != null && settings.autoRecord && generation != clipGeneration) stop()
         if (!settings.autoRecord || eligible.isEmpty()) return
         if (lockSince == 0L) lockSince = now
         if (finish == null && (attemptedGeneration != generation || attemptedStandard != eligible) &&

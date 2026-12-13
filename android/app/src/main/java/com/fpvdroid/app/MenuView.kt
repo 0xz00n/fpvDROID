@@ -27,7 +27,7 @@ enum class Tone { IDLE, BUSY, LIVE, WARN, ERROR }
 
 /** The menu's tabs, in the rail's order. */
 enum class Tab(val title: String) {
-    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), RECORDING("Recording")
+    CHANNEL("Channel"), SPECTRUM("Spectrum"), VIEW("View"), PICTURE("Picture"), SIGNAL("Signal"), DVR("DVR")
 }
 
 /** A signal a scan found: analog, or HDZero ([hdz], on its channel). */
@@ -108,6 +108,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onSweep(on: Boolean) {}
         /** The Spectrum tab now shows another span (another band or system: [Plans.of] says which). */
         fun onSpectrumSpan() {}
+        /** The DVR tab was opened: its count of the clips is wanted ([setDvrClips]). */
+        fun onDvrTab() {}
         /** A finger has come down somewhere on the menu. */
         fun onTouched() {}
         fun onStatusAction()
@@ -184,7 +186,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     private var foundShown: List<Found>? = null
 
     private lateinit var spectrumPage: SpectrumPage
-    private lateinit var recordingPage: RecordingPage
+    private lateinit var dvrPage: DvrPage
 
     // view page
     private lateinit var fitRow: SettingRow
@@ -228,7 +230,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.RECORDING -> page().also { recordingPage = RecordingPage(it, s) { state.recordStd } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.recordStd } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -404,7 +406,10 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         endPeek()
         val was = tab
         tab = to
-        if (to == Tab.RECORDING) recordingPage.sync()
+        if (to == Tab.DVR) {
+            dvrPage.sync()
+            on.onDvrTab()
+        }
         if ((was == Tab.SPECTRUM) != (to == Tab.SPECTRUM)) on.onSweep(to == Tab.SPECTRUM)
         val index = to.ordinal
         for ((i, t) in tabViews.withIndex()) {
@@ -580,7 +585,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     /** The hardware encoders the DVR can use, by picture format (DvrEncoders.byFormat), once the app has asked. */
     fun setDvrFormats(formats: Map<DvrFormat, List<DvrEncoder>>) {
-        recordingPage.formats = formats
+        dvrPage.formats = formats
+    }
+
+    /** The clips in the DVR's folder, as the app last counted them. */
+    fun setDvrClips(clips: DvrClips) {
+        dvrPage.clips = clips
     }
 
     /**
@@ -842,7 +852,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     fun render(new: MenuState) {
         val standardChanged = new.recordStd != state.recordStd
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
-        if (standardChanged && tab == Tab.RECORDING) recordingPage.sync()
+        if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
         recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
         val caption = when {

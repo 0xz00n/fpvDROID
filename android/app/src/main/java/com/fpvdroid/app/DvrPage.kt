@@ -4,13 +4,14 @@ import android.app.AlertDialog
 import android.text.InputType
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.Toast
 
 /**
- * The menu's Recording tab, on [page]: Auto-record, Auto-stop and the bitrate (README's Recording settings). It
- * changes [Settings] itself; the clips are [DvrControl]'s. [standard]: the analog standard the menu's status last
- * said a clip would be recorded in ("PAL", "NTSC", or ""), for the bitrates the encoder can do for it.
+ * The menu's DVR tab, on [page]: Auto-record, the bitrate and the clips' folder (README's DVR settings). It changes
+ * [Settings] itself; the clips are [DvrControl]'s. [standard]: the analog standard the menu's status last said a clip
+ * would be recorded in ("PAL", "NTSC", or ""), for the bitrates the encoder can do for it.
  */
-internal class RecordingPage(page: LinearLayout, private val s: Settings, private val standard: () -> String) {
+internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> String) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, s.dvrQuality.title).apply { setOnClickListener { chooseQuality() } }
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
@@ -19,16 +20,29 @@ internal class RecordingPage(page: LinearLayout, private val s: Settings, privat
             field = value
             sync()
         }
+    private val folderRow = SettingRow(ctx, "Recordings", DvrFolder.PATH,
+        PillButton(ctx, "Open").apply { setOnClickListener { openFolder() } })
+    /** The clips in the folder, as the app last counted them (null: not yet). */
+    var clips: DvrClips? = null
+        set(value) {
+            field = value
+            folderRow.detailView.text = value?.let { "${it.summary()} in ${DvrFolder.PATH}" } ?: DvrFolder.PATH
+        }
 
     init {
-        page.addView(SettingRow(ctx, "Auto-record", "Start after a second of locked analog video",
+        page.addView(SettingRow(ctx, "Auto-record", "Start recording when signal locks, save it when drops",
             Toggle(ctx, s.autoRecord) { s.autoRecord = it }))
         page.addView(divider(ctx))
-        page.addView(SettingRow(ctx, "Auto-stop", "Save the clip when the picture fades to colour bars",
-            Toggle(ctx, s.autoStop) { s.autoStop = it }))
+        page.addView(SettingRow(ctx, "Quality", "Recording bitrate", bitrateButton))
         page.addView(divider(ctx))
-        page.addView(SettingRow(ctx, "Bitrate", "Analog video at the shape View → Aspect ratio gives it.",
-            bitrateButton))
+        page.addView(folderRow)
+    }
+
+    private fun openFolder() {
+        if (!DvrFolder.open(ctx, made = (clips?.count ?: 0) > 0)) {
+            val where = "No app on this phone shows folders. The clips are in ${DvrFolder.PATH}."
+            Toast.makeText(ctx, where, Toast.LENGTH_LONG).show()
+        }
     }
 
     /** The bitrate button's words, for the standard now. */

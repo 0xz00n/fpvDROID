@@ -120,6 +120,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show()
                 refresh()
             }
+            if (!isDestroyed) countClips()
         }, refused = { android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show() })
         engine.init(dataDir().absolutePath + "/fpvdroid.log")
         engine.log("start, ${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE}")
@@ -216,6 +217,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         ui.post(poll)
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayWatch, ui)
         tellRefresh()   // it may have changed while the app was away
+        countClips()
         if (!link.started) {
             // the adapter was let go in the background: it takes a few seconds to come back (onRadioUp then
             // tunes), and until then the menu says so instead of a black screen saying nothing
@@ -434,6 +436,20 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onSpectrumSpan() {
         if (mode == Mode.SWEEP) startSweep()   // the sweep moves to the new span
+    }
+
+    override fun onDvrTab() = countClips()
+
+    /** Count the DVR's clips again (MediaStore, off the UI thread) for the DVR tab: when the app comes back, the
+     * file app may have deleted some; when the tab opens; when a clip has been saved. */
+    private fun countClips() {
+        Thread({
+            val clips = try { engine.dvrClips(this) } catch (e: RuntimeException) {
+                engine.log("DVR: clips not counted ($e)")
+                null
+            }
+            if (clips != null) ui.post { if (!isDestroyed) menu.setDvrClips(clips) }
+        }, "DVR clips").start()
     }
 
     override fun onScan() {

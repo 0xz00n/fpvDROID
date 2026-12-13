@@ -60,9 +60,8 @@ class Settings(private val prefs: SharedPreferences) {
     // channel
     var channelMhz by pref("channel_mhz", 0)                 // 0: none picked yet
     var band by pref("band", 'R')
-    // Recording preferences are independent. Existing installs retain manual start and stop.
+    // dvr: Auto-record starts a clip when an analog picture locks and saves it when the picture fades
     var autoRecord by pref("auto_record", false)
-    var autoStop by pref("auto_stop", false)
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
     val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)

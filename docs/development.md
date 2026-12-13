@@ -197,10 +197,14 @@ change can be judged as it is made.
 ## Android analog DVR
 
 **Record** at the top right of the full-screen picture starts a video-only MP4 once NTSC or PAL has locked.
-The Recording tab stores Auto-record and Auto-stop independently, both off by default. The UI's status
+The DVR tab's Auto-record (off by default) starts and stops clips on the signal. The UI's status
 poll requires a second of continuous analog lock to auto-start. The renderer publishes a generation
-when a picture arrives or starts fading to its no-signal card, so a loss between polls still triggers
-Auto-stop. A manual stop or encoder failure suppresses another automatic attempt on the same feed.
+when a picture arrives or starts fading to its no-signal card, so a loss between polls still stops
+the clip. A manual stop or encoder failure suppresses another automatic attempt on the same feed. With
+Auto-record off, a clip runs from Record to Stop through any dropouts. The tab also counts the clips in
+Movies/fpvDROID (MediaStore; the app asks for no media permission, so only the clips this install made)
+when it opens, when the app comes back and after each save, and its Open shows the folder in the phone's
+file app (DocumentsUI by name, as other apps can also offer to view folders and the phone would ask which).
 Each clip has the decoder's lines at the camera's field cadence (about 59.94 or 50 pictures/s) and square
 pixels: across, the decoder's 720 samples a line are resampled to the width that gives the shape View → Aspect
 ratio has at clip start, so no player or editor needs to read an aspect from the file. (With the decoder's own
@@ -240,7 +244,8 @@ For a latency comparison, use the same camera, phone, screen refresh and Vsync s
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
 README's flashing-LED measurement after the phone warms up. The desktop screen tests exercise a stalled reader,
 partial fields, source changes and the input worker's sleep; the JVM menu test covers stopping admission when a
-scan begins. The start and stop of clips is `DvrControl.kt`, the Recording tab `RecordingPage.kt`.
+scan begins. The start and stop of clips is `DvrControl.kt`, the DVR tab `DvrPage.kt`, the clips' folder
+`DvrFolder.kt`.
 
 #### Recording bitrate suggestions
 
@@ -853,7 +858,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `RecordingPage` (its tab).
+  `DvrControl` (when it records), `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
+  `DvrFolder` (the clips' folder: counted, opened).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).
 - `web/` — the web version (`fpvdroid_web.cpp` + `site/`). `scripts/` — build and phone helpers.

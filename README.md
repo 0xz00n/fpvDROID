@@ -162,23 +162,24 @@ Tested using a 240fps recording, glass to screen latency using a flashing LED
 You can record NTSC or PAL on any analog band, including Raceband and Lowband. HDZero is currently live-view only.
 
 1. Open the channel's picture full screen. Once the picture locks, tap **Record** in the top right.
-2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery.
+2. Tap **Stop recording** to save the clip in **Movies/fpvDROID**. You can play it back in the gallery, or open the
+   folder from **Menu → DVR**.
 
 Each clip is a video-only MP4 of the received picture, including the camera's on-screen display.
 Changing channels or starting a scan saves the current clip.
 
-#### Recording settings
+#### DVR settings
 
-Open **Menu → Recording** to change how clips start and stop or how much storage they use.
+Open **Menu → DVR** to change how clips start and stop or how much storage they use, and to find them.
 
 | Setting | What it does | Default |
 |---|---|---|
-| Auto-record | Starts a clip after one second of stable analog video. | Off |
-| Auto-stop | Saves the clip when the picture starts fading to colour bars. | Off |
-| Bitrate | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the standard it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**), NTSC's and PAL's before that. **Custom bitrate...** lets you enter an exact target. | Balanced |
+| Auto-record | Starts a clip after one second of stable analog video, and saves it when the picture starts fading to colour bars. | Off |
+| Quality | Choose **Low**, **Balanced**, or **Best**. The menu shows each one's Mb/s for the preferred hardware encoder and the standard it is for: the feed's once one locks (**Balanced · NTSC 7 Mb/s**), NTSC's and PAL's before that. **Custom bitrate...** lets you enter an exact target. | Balanced |
+| Recordings | How many clips the app has made, their total size and length. **Open** shows the folder in the phone's file app. | |
 
-For a separate clip each time the signal returns, turn on both switches. To keep one clip open through a brief
-dropout, leave **Auto-stop** off. If you stop a clip by hand, **Auto-record** waits for a new feed.
+With **Auto-record** on, each time the signal returns starts a new clip. To keep one clip open through brief
+dropouts, leave it off and use **Record**. If you stop a clip by hand, **Auto-record** waits for a new feed.
 
 Recording uses the device's hardware HEVC (H.265) encoder first, with hardware H.264 as a fallback.
 Clips have square pixels, so every player and editor shows them at the **View → Aspect ratio** setting in
