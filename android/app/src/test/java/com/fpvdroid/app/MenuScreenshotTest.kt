@@ -173,7 +173,7 @@ class MenuScreenshotTest {
     /** The longer Stop recording label shares the Menu pill's style and has room for the status dot. */
     @Test @Config(qualifiers = PHONE)
     fun fullScreenRecording() = shoot("full_screen_recording", Tab.CHANNEL,
-        live.copy(recordStd = "NTSC", recording = true), 2400, 1080, tuned) {
+        live.copy(record = RecordState.Recording(AnalogStd.NTSC)), 2400, 1080, tuned) {
         it.close()
         layout(it, 2400, 1080)
     }

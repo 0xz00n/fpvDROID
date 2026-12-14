@@ -8,8 +8,10 @@ void FrameGate::frame(const Frame &f) {
       _left--;
       _hidden++;
     }
+    _shown.store(false, std::memory_order_relaxed);
     return;
   }
+  _shown.store(true, std::memory_order_relaxed);
   _out(f);
 }
 

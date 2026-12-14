@@ -440,6 +440,31 @@ static void gate_hides_the_strips_of_hidden_frames() {
   CHECK(strips == 2 && finished == 1);
 }
 
+// The keeper (the DVR) is offered the pictures shown, and only those: a hidden one is not the clip's either. With no
+// keeper given the decoders are given none.
+static void gate_offers_the_keeper_only_pictures_shown() {
+  int kept = 0;
+  FrameGate none([](const Frame &) {});
+  CHECK(!none.keeper());
+  FrameGate g([](const Frame &) {}, [&](const Frame &, PictureBuffer &) { kept++; });
+  const FrameSink in = g.sink();
+  const PictureKeeper keep = g.keeper();
+  const Frame f{nullptr, 720, 480, 0, 480};
+  PictureBuffer b;
+  in(f);
+  keep(f, b);
+  CHECK(kept == 1);
+  g.gap(1000);
+  for (int i = 0; i < FrameGate::kFrames; i++) {
+    in(f);
+    keep(f, b);
+  }
+  CHECK(kept == 1 && g.hidden() == FrameGate::kFrames);
+  in(f);
+  keep(f, b);
+  CHECK(kept == 2);
+}
+
 // ---------------------------------------------------------------------------------------- DecodeQueue
 
 static DemodBlock block(DecodeQueue &q, float tag, bool gap = false) {
@@ -1388,6 +1413,7 @@ int main(int argc, char **argv) {
   gate_hides_at_most_so_often();
   gate_switched_off_and_reset();
   gate_hides_the_strips_of_hidden_frames();
+  gate_offers_the_keeper_only_pictures_shown();
   queue_in_order();
   queue_full_loses_the_oldest_and_keeps_its_gap();
   queue_buffers_go_round();

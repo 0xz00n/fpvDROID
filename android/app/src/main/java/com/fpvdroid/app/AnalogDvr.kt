@@ -16,18 +16,25 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionException
 import kotlin.concurrent.thread
 
-/** JNI owns the picture pool for one clip. Only the input worker uses the last three surface operations. The
- * decoder's pictures go to the clip from the first [openSurface] that succeeds until [detach]. */
+/**
+ * One clip's pictures on the native side (native/jni/dvr.cpp): the decoder's pictures go to the clip from the first
+ * [open] that succeeds until [detach], or until the radio sends the picture elsewhere. Only the input worker calls
+ * [open], [run] and [close].
+ */
 internal object DvrInput {
-    external fun begin(height: Int): Long
+    /** A clip of pictures [lines] high (0: none could be made). */
+    external fun begin(lines: Int): Long
+    /** The clip takes no more pictures; its input worker draws out those queued. Again: nothing more. */
     external fun detach(handle: Long)
+    /** Detached, by [detach] or by the radio. */
+    external fun stopped(handle: Long): Boolean
+    /** The input worker's EGL context on the encoder's [surface] (its raster [width] x [height]); false: not usable. */
+    external fun open(handle: Long, surface: Surface, width: Int, height: Int): Boolean
+    /** The input worker: every picture into the encoder until the clip ends. 0: ended, -1: a graphics error. */
+    external fun run(handle: Long): Int
+    external fun close(handle: Long)
+    /** After both workers: the clip's native side let go. Returns the pictures dropped (the queue full). */
     external fun dispose(handle: Long): Int
-    external fun openSurface(handle: Long, surface: Surface, width: Int, height: Int): Boolean
-    /** 1 submitted, 0 empty, -1 graphics error, -2 the queue emptied after the video standard changed. */
-    external fun draw(handle: Long): Int
-    /** After a [draw] of 0: asleep until there may be something to draw, or [detach] (at most 0.1 s). */
-    external fun await(handle: Long)
-    external fun closeSurface(handle: Long)
     /** The calling thread out of the way of the radio's: nice 10, on the slow cores (kp::calm_thread). */
     external fun calmThread(what: String)
 }
@@ -67,24 +74,20 @@ internal fun <T> startDvrCandidate(candidates: List<DvrCandidate>, start: (DvrCa
     throw IllegalStateException("No hardware encoder could start for this feed and bitrate setting", lastError)
 }
 
-/** One foreground recording. The main thread starts/stops admission, the input worker submits complete
- * pictures, and a second worker drains the encoder to disk. A full codec surface can block its submitter:
- * draining on a separate thread lets the encoder keep returning output even during a slow swap.
+/** One foreground recording. The main thread starts and stops it, the input worker (native: [DvrInput.run]) puts
+ * the pictures into the encoder, and a second worker drains the encoder to disk. A full codec surface can block
+ * its submitter: draining on a separate thread lets the encoder keep returning output even during a slow swap.
  */
-internal class AnalogDvr(private val context: Context, private val pal: Boolean, private val wide: Boolean,
-                         private val policy: DvrBitrate) {
-    @Volatile private var stopAt = 0L
-    @Volatile private var abortInput = false
+internal class AnalogDvr(private val context: Context, private val std: AnalogStd, private val wide: Boolean,
+                         private val policy: DvrBitrate) : Clip {
+    @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
     private var handle = 0L
 
-    /** The completion and the returned stop action both run on the main thread. Detach synchronously before
-     * a retune or close can deliver another channel. The workers can then finish the queued pictures and MP4
-     * without holding up the radio. The handle stays valid until the input worker has released its EGL context.
-     */
-    fun start(done: (String) -> Unit): () -> Unit {
-        handle = DvrInput.begin(if (pal) 576 else 484)
+    /** On the main thread, as is [done]. The handle stays valid until both workers have returned. */
+    fun start(done: (String) -> Unit) {
+        handle = DvrInput.begin(std.lines)
         check(handle != 0L) { "DVR input is unavailable" }
         val main = Handler(Looper.getMainLooper())
         thread(name = "DVR output") {
@@ -102,15 +105,13 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 done(if (drops == 0) result else "$result ($drops DVR frames dropped)")
             }
         }
-        return ::stop
     }
 
-    private fun stop() {
-        if (stopAt == 0L && handle != 0L) {
-            DvrInput.detach(handle)
-            stopAt = SystemClock.elapsedRealtime()
-        }
+    override fun stop() {
+        if (handle != 0L) DvrInput.detach(handle)
     }
+
+    override val stopping: Boolean get() = handle != 0L && DvrInput.stopped(handle)
 
     private fun saveClip(): String {
         val resolver = context.contentResolver
@@ -139,7 +140,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
     private data class Started(val codec: MediaCodec, val surface: Surface, val output: DvrFormat, val input: Thread)
 
     private fun startEncoder(): Started {
-        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, pal, wide, policy)
+        val candidates = DvrEncoders.candidates(DvrEncoders.byFormat, std, wide, policy)
         return startDvrCandidate(candidates) { (output, encoder, bitrate) ->
             var codec: MediaCodec? = null
             var surface: Surface? = null
@@ -149,12 +150,8 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 surface = codec.createInputSurface()
                 codec.start()
-                // (ART gives a Java thread its own priority at its start, whatever its starter's: calm it again)
-                val input = startDvrInput({
-                    DvrInput.calmThread("DVR input")
-                    DvrInput.openSurface(handle, surface, output.width, output.height)
-                },
-                    { feed(codec) }, { DvrInput.closeSurface(handle) })
+                val input = startDvrInput({ DvrInput.open(handle, surface, output.width, output.height) },
+                    { feed(codec) }, { DvrInput.close(handle) })
                 Started(codec, surface, output, input)
             } catch (e: Exception) {
                 // Release this vendor instance before trying another. No samples have entered the MP4.
@@ -171,8 +168,10 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 val mux = MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
                 try { drain(codec, mux) } finally { mux.release() }
             } finally {
-                abortInput = true
-                // Disconnect a blocked surface before joining its worker, including on disk errors.
+                // The clip ends here, saved or not: no end of stream into a codec about to stop. Stopping it frees a
+                // swap blocked on its surface, including on disk errors, before its worker is joined.
+                abandoned = true
+                stop()
                 try { codec.stop() } finally { input.join() }
             }
         } finally {
@@ -182,21 +181,11 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
 
     private fun feed(codec: MediaCodec) {
         try {
-            while (!abortInput) {
-                val finishing = stopAt != 0L
-                when (DvrInput.draw(handle)) {
-                    1 -> continue
-                    -1 -> error("Cannot submit picture to encoder")
-                    -2 -> break
-                }
-                // Reading stopAt before draw means detach has finished and an empty queue is final.
-                if (finishing) break
-                DvrInput.await(handle)
-            }
-            if (!abortInput) {
-                eosAt = SystemClock.elapsedRealtime()
-                codec.signalEndOfInputStream()
-            }
+            val ended = DvrInput.run(handle)
+            if (abandoned) return
+            check(ended == 0) { "Cannot submit picture to encoder" }
+            eosAt = SystemClock.elapsedRealtime()
+            codec.signalEndOfInputStream()
         } catch (e: Exception) {
             inputError = e
         }
@@ -207,6 +196,7 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
         var track = -1
         var samples = 0
         var lastOutput = 0L
+        var stopAt = 0L
         while (true) {
             inputError?.let { throw it }
             val index = codec.dequeueOutputBuffer(info, 20_000)
@@ -223,8 +213,9 @@ internal class AnalogDvr(private val context: Context, private val pal: Boolean,
                 } finally { codec.releaseOutputBuffer(index, false) }
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             } else {
-                // Include a producer stuck submitting its last frame, before it could send EOS. Once Stop
-                // is requested, five seconds without output is a codec failure; release it and discard the file.
+                // Include a producer stuck submitting its last frame, before it could send EOS. Once the clip
+                // has stopped, five seconds without output is a codec failure; release it and discard the file.
+                if (stopAt == 0L && DvrInput.stopped(handle)) stopAt = SystemClock.elapsedRealtime()
                 val finishing = maxOf(stopAt, eosAt)
                 if (finishing > 0 && SystemClock.elapsedRealtime() - maxOf(finishing, lastOutput) > 5000)
                     error("Encoder timed out finishing the clip")

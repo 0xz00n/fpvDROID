@@ -42,8 +42,8 @@ class Screen {
   using Clock = std::chrono::steady_clock;
 
 public:
-  // Odd while the renderer has a picture, even when it turns to the colour bars. Counting transitions lets
-  // the UI notice a loss even if another picture arrives between two of its status polls.
+  // How many times the picture has come up or gone (to NO SIGNAL's colour bars, once a hold has run out): odd
+  // while there is a picture. Counted, so that the app sees a loss even when a picture is back by its next look.
   int64_t picture_generation() const { return _picture_generation.load(std::memory_order_relaxed); }
 
   Screen() : _th([this] { loop(); }) {}
@@ -495,7 +495,7 @@ private:
     float inset = 0, gain = 0, bright = 1;  // gain: the picture against NO SIGNAL; bright: the picture's own
     auto t_prev = Clock::now(), t_frame = t_prev;
     bool live = false;  // a frame within kStaleSeconds
-    int64_t generation = 0;  // only the render thread publishes transitions
+    bool shown = false;  // a picture is up, as _picture_generation last said
     bool held = false;  // a stale picture stays up, dimmed, instead of fading into NO SIGNAL (hold())
     // Where the fades are headed: a live picture all the way up; a stale one dimmed (never brightened) and, unless
     // it is held, gone into NO SIGNAL.
@@ -568,11 +568,11 @@ private:
       } else if (live && std::chrono::duration<double>(now - t_frame).count() >= kStaleSeconds) {
         live = false;
       }
-      // A deliberate hold keeps the old picture on screen. Publish its loss when the hold expires and
-      // the fade can actually begin. No lock or JNI callback on the decoder or display thread.
-      const bool has_picture = live || (held && (generation & 1));
-      if (has_picture != static_cast<bool>(generation & 1))
-        _picture_generation.store(++generation, std::memory_order_relaxed);
+      // (a held picture is still up: it goes when the hold runs out and the fade can begin)
+      if (const bool up = live || (held && shown); up != shown) {
+        shown = up;
+        _picture_generation.fetch_add(1, std::memory_order_relaxed);
+      }
       // ease the picture's way into the preview, and its fade, toward where they are headed: a live picture
       // comes up four times as fast as a stale one goes
       const float istep = dt / kInsetSeconds, gstep = dt / kFadeSeconds;

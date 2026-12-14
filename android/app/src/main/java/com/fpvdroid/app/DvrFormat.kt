@@ -76,13 +76,13 @@ data class DvrFormat(val width: Int, val height: Int, val fps: Int) {
         // are, and across the width that gives the camera's shape (its 720 samples resampled, dvr_resample.h). Every
         // decoded row first; some encoders take only a 480-line NTSC raster with a width of 16s: the outermost two rows
         // at each edge left out, the picture then 0.8 % narrow (4:3) or 0.4 % wide (16:9).
-        fun sizes(pal: Boolean, wide: Boolean) = when {
-            pal -> listOf(DvrFormat(if (wide) 1024 else 768, 576, 50))
-            wide -> listOf(DvrFormat(860, 484, 60), DvrFormat(864, 480, 60))
-            else -> listOf(DvrFormat(646, 484, 60), DvrFormat(640, 480, 60))
+        fun sizes(std: AnalogStd, wide: Boolean) = when (std) {
+            AnalogStd.PAL -> listOf(DvrFormat(if (wide) 1024 else 768, std.lines, std.fps))
+            AnalogStd.NTSC -> listOf(DvrFormat(if (wide) 860 else 646, std.lines, std.fps),
+                DvrFormat(if (wide) 864 else 640, 480, std.fps))
         }
 
-        val all = listOf(false, true).flatMap { pal -> listOf(false, true).flatMap { wide -> sizes(pal, wide) } }
+        val all = AnalogStd.entries.flatMap { std -> listOf(false, true).flatMap { wide -> sizes(std, wide) } }
     }
 }
 
@@ -94,17 +94,17 @@ internal object DvrEncoders {
 
     /** Try the exact raster then the NTSC crop within each codec family. Codec startup also walks
      * this list, since a vendor can advertise a format and still reject configure() or start(). */
-    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean, wide: Boolean,
+    fun candidates(formats: Map<DvrFormat, List<DvrEncoder>>, std: AnalogStd, wide: Boolean,
                    policy: DvrBitrate): List<DvrCandidate> =
-        types.flatMap { mime -> DvrFormat.sizes(pal, wide).flatMap { size ->
+        types.flatMap { mime -> DvrFormat.sizes(std, wide).flatMap { size ->
             formats[size].orEmpty().filter { it.mime == mime }.mapNotNull { encoder ->
                 policy.target(size, encoder)?.let { DvrCandidate(size, encoder, it) }
             }
         } }
 
-    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, pal: Boolean?, wide: Boolean, policy: DvrBitrate) =
-        (pal == true || candidates(formats, false, wide, policy).isNotEmpty()) &&
-        (pal == false || candidates(formats, true, wide, policy).isNotEmpty())
+    /** A clip can be made in [std] (null: in either standard). */
+    fun supports(formats: Map<DvrFormat, List<DvrEncoder>>, std: AnalogStd?, wide: Boolean, policy: DvrBitrate) =
+        (std?.let { listOf(it) } ?: AnalogStd.entries).all { candidates(formats, it, wide, policy).isNotEmpty() }
 
     val byFormat: Map<DvrFormat, List<DvrEncoder>> by lazy {
         val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter {

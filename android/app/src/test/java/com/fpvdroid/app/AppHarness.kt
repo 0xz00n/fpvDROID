@@ -68,6 +68,7 @@ abstract class AppHarness {
     @Before
     fun harnessUp() {
         Engine.standIn = fake
+        Recorder.standIn = fake
         app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().clear().commit()
         ShadowUsbManager.reset()
         RecordingUsbManager.requests.clear()
@@ -80,6 +81,7 @@ abstract class AppHarness {
         runCatching { drainWorkers(5000) }
         runCatching { drainPhoneState() }   // nor in the thread the phone's state is read on
         Engine.standIn = null
+        Recorder.standIn = null
     }
 
     // ------------------------------------------------------------------------------------------ the app

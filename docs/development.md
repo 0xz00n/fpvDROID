@@ -229,30 +229,36 @@ every decoded row is tried first; the 480-line NTSC fallback (640 × 480 or 864 
 encoders that ask for them) leaves out the outermost two rows at each edge, the picture then 0.8 % narrow or
 0.4 % wide. Each encoder candidate must support surface input, the raster, field rate and bitrate.
 
-The JNI sink posts each strip to the screen first. At the end of a field the decoder can exchange its
-completed RGBX allocation for a spare in a bounded queue. During the following field the decoder keeps
-the old picture readable for a strip-mode preview that needs its untouched rows. The encoder's input worker,
-in an EGL context of its own, uploads each picture from that allocation, draws it resized into the encoder's surface and
-gives the allocation back: the screen's thread does nothing for a clip. The clip-end log counts the pictures and
-the MiB uploaded. A full queue drops a recording picture immediately.
+The pictures are not copied on the decode thread. Each finished picture goes to the screen (the frame sink) and
+then, if it was shown, to the Radio's keeper (`PictureKeeper`, `video.h`; `keep_dvr_picture`, `jni/dvr.cpp`),
+which swaps the decoder's RGBX storage for a spare from a small ring (`render/dvr_queue.h`) and so keeps the
+picture. The decoder draws the next one into the spare; with strips, until it is whole, the lines below the newest
+strip come from the picture kept (`Frame::rest`). The input worker (`Session::run`, native), in an EGL context of
+its own, uploads each picture, draws it resized into the encoder's surface and gives the storage back: the
+screen's thread does nothing for a clip. The clip-end log counts the pictures and the MiB uploaded. A full ring
+drops a recording picture immediately.
 Capture timestamps preserve the gap on playback. A separate worker drains the codec and finalizes the
-pending MediaStore file in Movies/fpvDROID. Scanning, retuning, a standard change, disconnecting or
-leaving the app closes the clip. The debug IQ recording for `kp_replay` is separate.
+pending MediaStore file in Movies/fpvDROID. The radio's own calls that send the picture elsewhere (a scan,
+another channel, a sweep, a stream test, idle, the radio closed: disconnecting, or leaving the app) end the clip
+natively before they act (`end_dvr_clip`), and so does a change of standard. The debug IQ recording for
+`kp_replay` is separate.
 
 The pictures go to a clip from when its encoder's surface has opened, not from the tap on **Record**: the
 MediaStore file and the codec take a while to start, and pictures before then would only fill the queue and be
-counted as drops. The input worker sleeps until the decoder offers a picture or the clip is stopped (a semaphore:
+counted as drops. The input worker sleeps until the decoder keeps a picture or the clip is stopped (a semaphore:
 the decode thread's post never waits), at the latest a tenth of a second. Both workers run at nice 10 on the
-phone's slow cores (`kp::calm_thread`), out of the way of the decode, DSP and screen threads; MediaCodec's and
-MediaMuxer's threads, started by the output worker, inherit its cores. Not yet measured on a phone: what the
+phone's slow cores (`kp::calm_thread`), out of the way of the decode, DSP and screen threads; the input worker
+asks for them again each second, as the radio's threads do; MediaCodec's and MediaMuxer's threads, started by the
+output worker, inherit its cores. Not yet measured on a phone: what the
 upload, a 1.3 or 1.6 MiB picture 60 or 50 times a second, costs a slow core.
 
 For a latency comparison, use the same camera, phone, screen refresh and Vsync setting for the original build,
 the DVR build while idle, and a sustained recording. Compare top-line delay and dropped blocks, and repeat the
-README's flashing-LED measurement after the phone warms up. The desktop screen tests exercise a stalled reader,
-partial fields, source changes and the input worker's sleep; the JVM menu test covers stopping admission when a
-scan begins. The start and stop of clips is `DvrControl.kt`, the DVR tab `DvrPage.kt`, the clips' folder
-`DvrFolder.kt`.
+README's flashing-LED measurement after the phone warms up. The desktop tests exercise the ring (full, a change of
+standard, the input worker's sleep), the keeper after the sink with strips (`decoder_tests`) and the gate's
+hidden pictures (`radio_tests`); the JVM menu test covers the clip ending when a scan begins. The start and stop
+of clips is `DvrControl.kt`, made through `Recorder.kt` (`AnalogDvr.kt` on the phone), the DVR tab
+`DvrPage.kt`, the clips' folder `DvrFolder.kt`.
 
 #### Recording bitrate suggestions
 
@@ -1160,7 +1166,7 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   renderer off screen, to a picture file).
 - `android/` — the app (Kotlin, plain Views): `MainActivity` (the screen), `MenuView` + `Widgets` (the menu),
   `UsbLink` (the adapter's life: permission, USB 3 switch, open, watch over, reopen), `Settings`; the DVR:
-  `DvrControl` (when it records), `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
+  `DvrControl` (when it records), `Recorder` + `AnalogDvr` + `DvrFormat` (the encoder and the MP4), `DvrPage` (its tab),
   `DvrFolder` (the clips' folder: counted, opened).
 - `patches/` — Play RX's changes to wifi-sdr and devourer, applied to the submodules by the build
   (`native/cmake/patches.cmake`; by hand: `scripts/apply-patches.sh`).

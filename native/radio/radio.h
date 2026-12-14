@@ -53,7 +53,8 @@ class Radio {
 public:
   // frames: the watched channel's pictures, on the decode thread, past the FrameGate; in strips while
   // PictureOpts::strips is on (low latency: Frame::y0, y1). Their LineTimes say when the adapter took them.
-  explicit Radio(FrameSink frames);
+  // keep: offered each analog picture shown, after frames has had it (PictureKeeper: the DVR).
+  explicit Radio(FrameSink frames, PictureKeeper keep = {});
   ~Radio();
   Radio(const Radio &) = delete;
   Radio &operator=(const Radio &) = delete;

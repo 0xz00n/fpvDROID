@@ -178,7 +178,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         save.performClick()
         assertFalse(dialog.isShowing)
         assertEquals(8_750_000, savedSettings().dvrBitrate)
-        assertEquals(8_750_000, DvrFormat.sizes(false, false).first().mediaFormat("video/hevc", 8_750_000)
+        assertEquals(8_750_000, DvrFormat.sizes(AnalogStd.NTSC, false).first().mediaFormat("video/hevc", 8_750_000)
             .getInteger(android.media.MediaFormat.KEY_BIT_RATE))
         closeTheMenu()
         tapOn(pill("Record"))
@@ -194,7 +194,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun rejectedHevcEglSurfaceClosesBeforeAvcFeedsOnItsOwnThread() {
-        val output = DvrFormat.sizes(true, false).single()
+        val output = DvrFormat.sizes(AnalogStd.PAL, false).single()
         val candidates = listOf("video/hevc", "video/avc").map { mime ->
             DvrCandidate(output, DvrEncoder(mime, 1..12_000_000, mime), DEFAULT_DVR_BITRATE)
         }
@@ -219,32 +219,32 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
 
     @Test
     fun squareRasterAndCodecFallbackRespectTheRequestedRate() {
-        val (ntsc, cropped) = DvrFormat.sizes(false, false)
-        val pal = DvrFormat.sizes(true, false).single()
+        val (ntsc, cropped) = DvrFormat.sizes(AnalogStd.NTSC, false)
+        val pal = DvrFormat.sizes(AnalogStd.PAL, false).single()
         val avc = DvrEncoder("avc", 1..20_000_000, "video/avc")
         val hevc = DvrEncoder("hevc", 1..10_000_000, "video/hevc")
         val formats = mapOf(ntsc to listOf(avc, hevc), cropped to listOf(hevc), pal to listOf(avc))
         val balanced = DvrBitrate(DvrQuality.BALANCED, DEFAULT_DVR_BITRATE)
         assertEquals(listOf(DvrCandidate(ntsc, hevc, 7_000_000), DvrCandidate(cropped, hevc, 7_000_000),
-            DvrCandidate(ntsc, avc, 8_000_000)), DvrEncoders.candidates(formats, false, false, balanced))
+            DvrCandidate(ntsc, avc, 8_000_000)), DvrEncoders.candidates(formats, AnalogStd.NTSC, false, balanced))
         val best = balanced.copy(quality = DvrQuality.BEST)
-        assertEquals(10_000_000, DvrEncoders.candidates(formats, false, false, best).first().bitrate)
+        assertEquals(10_000_000, DvrEncoders.candidates(formats, AnalogStd.NTSC, false, best).first().bitrate)
         val custom = DvrBitrate(DvrQuality.CUSTOM, 12_000_000)
         assertEquals(listOf(DvrCandidate(ntsc, avc, custom.custom)),
-            DvrEncoders.candidates(formats, false, false, custom))
+            DvrEncoders.candidates(formats, AnalogStd.NTSC, false, custom))
         assertTrue(DvrEncoders.supports(formats, null, false, custom))
         assertFalse(DvrEncoders.supports(formats, null, false, custom.copy(custom = 21_000_000)))
         assertEquals(9_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
         // A 16:9 camera's clip is a raster of its own: no encoder for it, no recording offered.
-        assertTrue(DvrEncoders.candidates(formats, false, true, balanced).isEmpty())
-        assertFalse(DvrEncoders.supports(formats, false, true, balanced))
+        assertTrue(DvrEncoders.candidates(formats, AnalogStd.NTSC, true, balanced).isEmpty())
+        assertFalse(DvrEncoders.supports(formats, AnalogStd.NTSC, true, balanced))
 
         // Square pixels: every raster is the camera's shape (the decoder's picture over the rows it keeps), the
         // decoder's own rows within 0.2 %, the 480-line crop within 1 %; each has its bitrates.
         val any = DvrEncoder("any", 1..100_000_000, "video/hevc")
-        for (inPal in listOf(false, true)) for (wide in listOf(false, true)) {
-            val lines = if (inPal) 576 else 484
-            DvrFormat.sizes(inPal, wide).forEachIndexed { i, size ->
+        for (std in AnalogStd.entries) for (wide in listOf(false, true)) {
+            val lines = std.lines
+            DvrFormat.sizes(std, wide).forEachIndexed { i, size ->
                 val shape = (if (wide) 16.0 / 9 else 4.0 / 3) * lines / size.height
                 assertEquals("$size", shape, size.width.toDouble() / size.height, shape * if (i == 0) 0.002 else 0.01)
                 assertEquals("$size", if (i == 0) lines else lines - 4, size.height)

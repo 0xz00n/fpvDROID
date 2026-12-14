@@ -198,7 +198,7 @@ bool CoreKeeper::look() {
 #endif
 }
 
-void calm_thread(const char *what) {
+CoreKeeper calm_thread(const char *what) {
   const int tid = static_cast<int>(gettid());
   const int rc = setpriority(PRIO_PROCESS, tid, 10);
 #if defined(__linux__)
@@ -208,8 +208,9 @@ void calm_thread(const char *what) {
 #endif
   KP_LOGI("radio: %s thread %d nice 10: %s", what, tid, rc == 0 ? "ok" : "refused");
 #if defined(__linux__)
-  const CoreKeeper once(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
-  (void)once;
+  return CoreKeeper(what, cores_named(core_capacities(), "slow"), "the slow cores");  // its first look asks, and logs
+#else
+  return CoreKeeper();
 #endif
 }
 

@@ -134,7 +134,7 @@ FallbackPolicy::Stopped stopped_of(wsdr::RxGaveUp g) {
 }
 }  // namespace
 
-Radio::Radio(FrameSink frames) : _gate(std::move(frames)) {}
+Radio::Radio(FrameSink frames, PictureKeeper keep) : _gate(std::move(frames), std::move(keep)) {}
 
 Radio::~Radio() { close(); }
 
@@ -580,7 +580,7 @@ void Radio::note_faults(const wsdr::RxStatus &st) {
 void Radio::new_front_end(const Bank &b) {
   DecoderOpts o;
   _helps.fill(o);
-  _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, _gate.sink(), o, _picture.load());
+  _fe = std::make_shared<FrontEnd>(b.fs, b.shift_hz, _gate.sink(), o, _picture.load(), _gate.keeper());
   _fe_fs = b.fs;
   _fe_shift = b.shift_hz;
   _combiner.reset(b.fs);

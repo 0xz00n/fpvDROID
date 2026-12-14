@@ -1,13 +1,14 @@
 package com.fpvdroid.app
 
 import android.view.Surface
-import android.content.Context
 
 /**
  * What the app asks of its native side: the radio and the screen. In the app this is [Native]; a test, which
  * cannot load the library, puts a stand-in in [Engine.standIn] before the activity starts.
  */
 interface Engine {
+    // The calls that send the picture elsewhere end a DVR clip being made ([Clip.stopping]) before they do: close,
+    // scan, watch of another channel or as HDZero, idle, sweep, streamTest.
     fun init(logPath: String)
     /** USB 2 -> 3 switch on this fd: "requested" means the adapter is re-enumerating now. */
     fun usb3Switch(fd: Int): String
@@ -74,7 +75,10 @@ interface Engine {
      * from the adapter taking the picture's top / bottom line to the screen. "{}" or zeros: nothing measured.
      */
     fun latency(): String = "{}"
-    /** The renderer advances this on each transition between a picture (odd) and the colour bars (even). */
+    /**
+     * How many times the picture has come up on screen or gone (to the colour bars): odd while there is one. The
+     * DVR reads it as a [PictureFeed].
+     */
     fun pictureGeneration(): Long
     /**
      * The display's refresh rate, each time it changes: [latency] takes it where the display's own timing is out of
@@ -94,12 +98,6 @@ interface Engine {
     fun setCardLabel(label: String)
     /** Debug: save the next [seconds] of watched IQ as [prefix].cs16 + .json. */
     fun record(seconds: Double, prefix: String)
-    /** Start an analog MP4; the returned action closes input immediately, and [done] reports the file on the UI thread. */
-    fun startDvr(context: Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
-                 done: (String) -> Unit): () -> Unit
-    fun dvrFormats(): Map<DvrFormat, List<DvrEncoder>>
-    /** The clips in the DVR's folder that this app can see ([DvrFolder.clips]); off the UI thread. */
-    fun dvrClips(context: Context): DvrClips
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
@@ -178,11 +176,6 @@ object Native : Engine {
     external override fun setPreview(left: Int, top: Int, right: Int, bottom: Int, radius: Float)
     external override fun setCardLabel(label: String)
     external override fun record(seconds: Double, prefix: String)
-    override fun startDvr(context: Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
-                          done: (String) -> Unit) =
-        AnalogDvr(context.applicationContext, pal, wide, bitrate).start(done)
-    override fun dvrFormats() = DvrEncoders.byFormat
-    override fun dvrClips(context: Context) = DvrFolder.clips(context)
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
     external override fun redraw()

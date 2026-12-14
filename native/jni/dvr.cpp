@@ -1,6 +1,8 @@
-// Android DVR input. The activity owns a Session until both codec workers finish. Only the input worker
-// touches the codec EGL surface, in a context of its own: it uploads each picture the decoder handed over and
-// draws it into the encoder's surface. The screen's thread does nothing for it.
+// Android DVR input. The activity owns a Session until both codec workers finish. The decoder keeps each picture
+// shown in the session's queue (keep_dvr_picture, the Radio's PictureKeeper). The input worker, alone with the codec's
+// EGL surface in a context of its own, uploads each picture and draws it resized into the encoder (Session::run);
+// the screen's thread does nothing for it. A clip ends at detach: the app's Stop, or end_dvr_clip when the picture
+// goes elsewhere; or when the video standard changes (DvrQueue::changed). Either way its queue is drawn out first.
 #include "dvr.h"
 #include "dvr_queue.h"
 #include "dvr_resample.h"
@@ -12,14 +14,19 @@
 #include <android/native_window_jni.h>
 #include <jni.h>
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <mutex>
 
 namespace {
+using Clock = std::chrono::steady_clock;
+constexpr int kWidth = kp::DecoderOpts{}.width;  // the decoder's samples a line: every analog picture's width
+
 struct Session {
-  explicit Session(int h) : height(h), queue(720, h) {}
-  int height;
+  explicit Session(int h) : height(h), queue(kWidth, h) {}
+  const int height;
   kp::DvrQueue queue;
+  std::atomic<bool> detached{false};  // set under gate; no picture comes after it
   EGLDisplay display = EGL_NO_DISPLAY;
   EGLContext context = EGL_NO_CONTEXT;
   EGLSurface surface = EGL_NO_SURFACE;
@@ -27,12 +34,15 @@ struct Session {
   PFNEGLPRESENTATIONTIMEANDROIDPROC timestamp = nullptr;
   GLuint texture = 0;
   kp::DvrResample resample;
-  bool detached = false;  // under gate: stopped; a surface that opens after this takes no pictures
+  kp::CoreKeeper cores;  // the input worker's: on the slow cores (kp::calm_thread)
   unsigned uploaded = 0;
-  EGLint out_w = 0, out_h = 0;
   int64_t first_ns = -1, pts_ns = -1000;
 
-  bool open(JNIEnv *env, jobject target, int output_width, int output_height) {
+  // On the input worker: its EGL context on the encoder's surface, out_w x out_h. A raster of fewer lines than the
+  // decoder's (NTSC's 480, for encoders that take only multiples of 16) leaves out as many at the top as at the
+  // bottom. False: the surface cannot be drawn to (close_surface() lets go of what was made).
+  bool open(JNIEnv *env, jobject target, int out_w, int out_h) {
+    cores = kp::calm_thread("DVR input");  // (ART gives a Java thread its own priority at its start, whatever its starter's)
     window = ANativeWindow_fromSurface(env, target);
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (!window || d == EGL_NO_DISPLAY || !eglInitialize(d, nullptr, nullptr)) return false;
@@ -48,45 +58,52 @@ struct Session {
     if (surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT || !eglMakeCurrent(d, surface, surface, context))
       return false;
     timestamp = reinterpret_cast<PFNEGLPRESENTATIONTIMEANDROIDPROC>(eglGetProcAddress("eglPresentationTimeANDROID"));
-    if (!timestamp || !eglQuerySurface(d, surface, EGL_WIDTH, &out_w) ||
-        !eglQuerySurface(d, surface, EGL_HEIGHT, &out_h)) return false;
-    if (out_w != output_width || out_h != output_height || (out_h != height && !(height == 484 && out_h == 480)))
+    EGLint w = 0, h = 0;
+    if (!timestamp || !eglQuerySurface(d, surface, EGL_WIDTH, &w) || !eglQuerySurface(d, surface, EGL_HEIGHT, &h))
       return false;
-    // The 480-line NTSC raster leaves out the outermost two rows at each edge.
-    if (!resample.init(720, (height - out_h) / 2, out_w, out_h)) return false;
+    if (w != out_w || h != out_h || h < 1 || h > height || (height - h) % 2) return false;
+    if (!resample.init(kWidth, (height - h) / 2, w, h)) return false;
     glGenTextures(1, &texture);
     glBindTexture(GL_TEXTURE_2D, texture);  // stays bound: draw() uploads into it
-    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 720, height);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, kWidth, height);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    // Exercise the actual draw path before accepting the codec. Without a swap this trial does
-    // not queue a sample or introduce a blank first frame.
+    // The draw tried once before the codec is taken. Without a swap it queues no sample: no blank first picture.
     resample.draw();
     return glGetError() == GL_NO_ERROR;
   }
 
-  // The picture in front of the queue into the encoder, or 0 when there is none: -2 the queue emptied after the
-  // video standard changed, -1 a graphics error. The decoder's buffer stays this thread's until release();
-  // glTexSubImage2D has copied it out by the time it returns.
-  int draw() {
-    // The standard-change flag is published after the final old-format picture. Read it first
-    // so a transition racing an empty poll cannot hide that last picture.
-    const bool changed = queue.changed.load(std::memory_order_acquire);
-    const auto *p = queue.front();
-    if (!p) return changed ? -2 : 0;
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 720, height, GL_RGBA, GL_UNSIGNED_BYTE, p->rgbx->data());
-    ++uploaded;
-    resample.draw();
-    if (first_ns < 0) first_ns = p->captured_ns;
-    pts_ns = std::max<int64_t>(pts_ns + 1000, p->captured_ns - first_ns);
-    const bool ok = glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
-    queue.release();
-    return ok ? 1 : -1;
+  // On the input worker after open(): every picture the decoder keeps into the encoder, until the clip ends and its
+  // queue is drawn out. 0: the clip has ended; -1: a graphics error (the encoder took no more).
+  int run() {
+    for (auto look = Clock::now() + std::chrono::seconds(1);;) {
+      if (Clock::now() >= look) {  // the OS takes back the ask for the slow cores when it moves the app (CoreKeeper)
+        cores.look();
+        look = Clock::now() + std::chrono::seconds(1);
+      }
+      // Both read before the queue: once either is set no picture comes, so a queue empty after it is the end.
+      const bool ending = detached.load(std::memory_order_acquire) || queue.changed.load(std::memory_order_acquire);
+      if (const auto *p = queue.front()) {
+        if (!draw(*p)) return -1;
+        continue;
+      }
+      if (ending) return 0;
+      queue.wait_for(std::chrono::milliseconds(100));  // (a wake comes with each picture, and at the end)
+    }
   }
 
-  // The input worker after a draw() of 0: asleep until the decoder offers a picture or detach, at the latest a
-  // tenth of a second on (a feed that has stopped still finds the end of the clip).
-  void await() { queue.wait_until(std::chrono::steady_clock::now() + std::chrono::milliseconds(100)); }
+  // The picture into the encoder. It stays the queue's slot until release(): glTexSubImage2D has copied it out by
+  // the time it returns.
+  bool draw(const kp::DvrQueue::Picture &p) {
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kWidth, height, GL_RGBA, GL_UNSIGNED_BYTE, p.rgbx->data());
+    ++uploaded;
+    resample.draw();
+    if (first_ns < 0) first_ns = p.captured_ns;
+    pts_ns = std::max<int64_t>(pts_ns + 1000, p.captured_ns - first_ns);
+    const bool ok = glGetError() == GL_NO_ERROR && timestamp(display, surface, pts_ns) && eglSwapBuffers(display, surface);
+    queue.release();
+    return ok;
+  }
 
   void close_surface() {
     if (display != EGL_NO_DISPLAY) {
@@ -101,7 +118,7 @@ struct Session {
       eglReleaseThread();
     }
     if (window) ANativeWindow_release(window);
-    if (uploaded) KP_LOGI("DVR input: %u pictures, %.1f MiB uploaded", uploaded, uploaded * height * 720.0 * 4 / (1024 * 1024));
+    if (uploaded) KP_LOGI("DVR input: %u pictures, %.1f MiB uploaded", uploaded, uploaded * height * kWidth * 4.0 / (1024 * 1024));
     display = EGL_NO_DISPLAY;
     context = EGL_NO_CONTEXT;
     surface = EGL_NO_SURFACE;
@@ -110,54 +127,69 @@ struct Session {
   }
 };
 
-// Only attaching/detaching takes this mutex on a control thread. The decoder's try-lock can never hold
-// up live video. Detach waits out the last buffer exchange before the activity can dispose of this session.
-// A session is attached when its encoder's surface has opened, not at begin(): opening the MediaStore file and
-// starting the codec take a while, and pictures offered before then would only fill the queue and count as drops.
+// The sessions as the decode thread and the controls see them. A session is attached (active: it takes pictures)
+// once its encoder's surface has opened, not at begin(): opening the MediaStore file and starting the codec take a
+// while, and pictures kept before then would only fill the queue and count as drops. gate is taken only to attach
+// and to detach; the decoder only tries it, and a picture that finds it taken is not the clip's. Detach therefore
+// waits out the last keep() before the activity can dispose of the session.
 std::mutex gate;
 std::atomic<Session *> active{nullptr};
+Session *begun = nullptr;  // under gate: the session begun and not detached yet, attached or not
 Session *session(jlong handle) { return reinterpret_cast<Session *>(handle); }
+
+void detach(Session *s) {  // under gate
+  s->detached.store(true, std::memory_order_release);
+  if (active.load() == s) active.store(nullptr);
+  if (begun == s) begun = nullptr;
+  s->queue.wake();  // the input worker draws out what is queued without waiting out its sleep
+}
+}  // namespace
+
+void kp::keep_dvr_picture(const Frame &f, PictureBuffer &picture) {
+  if (!active.load(std::memory_order_relaxed)) return;  // not recording: no lock tried
+  std::unique_lock l(gate, std::try_to_lock);
+  if (!l.owns_lock()) return;
+  if (auto *s = active.load(std::memory_order_relaxed)) s->queue.keep(f, picture);
 }
 
-bool kp::dvr_recording() { return active.load(std::memory_order_relaxed) != nullptr; }
-
-void kp::offer_dvr(const Frame &f) {
-  std::unique_lock l(gate, std::try_to_lock);
-  if (l.owns_lock()) {
-    if (auto *s = active.load(std::memory_order_relaxed)) s->queue.offer(f);
-  }
+void kp::end_dvr_clip() {
+  std::lock_guard l(gate);
+  if (begun) detach(begun);
 }
 
 extern "C" {
 JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_DvrInput_begin(JNIEnv *, jobject, jint height) {
-  if (height != 484 && height != 576) return 0;
+  if (height < 1) return 0;
   try {
-    return reinterpret_cast<jlong>(new Session(height));
+    auto *s = new Session(height);
+    std::lock_guard l(gate);
+    if (begun) detach(begun);  // (one clip at a time: an earlier one not stopped yet ends here)
+    begun = s;
+    return reinterpret_cast<jlong>(s);
   } catch (const std::bad_alloc &) { return 0; }
 }
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_detach(JNIEnv *, jobject, jlong h) {
   std::lock_guard l(gate);
-  session(handle)->detached = true;
-  if (active.load() == session(handle)) active.store(nullptr);
-  session(handle)->queue.wake();  // a finishing worker drains what is queued without waiting out its sleep
+  detach(session(h));
 }
-JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_openSurface(JNIEnv *env, jobject, jlong h, jobject surface,
-                                                                     jint width, jint height) {
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_stopped(JNIEnv *, jobject, jlong h) {
+  return session(h)->detached.load(std::memory_order_acquire);
+}
+JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_DvrInput_open(JNIEnv *env, jobject, jlong h, jobject surface,
+                                                              jint width, jint height) {
   Session *s = session(h);
   if (!s->open(env, surface, width, height)) return false;
   std::lock_guard l(gate);
-  if (!s->detached && !active.load()) active.store(s);
+  if (!s->detached.load() && !active.load()) active.store(s);
   return true;
 }
-JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_draw(JNIEnv *, jobject, jlong h) { return session(h)->draw(); }
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_await(JNIEnv *, jobject, jlong h) { session(h)->await(); }
+JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_run(JNIEnv *, jobject, jlong h) { return session(h)->run(); }
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_close(JNIEnv *, jobject, jlong h) { session(h)->close_surface(); }
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_calmThread(JNIEnv *env, jobject, jstring what) {
+  // Asked once: what matters is what the threads this one starts (the codec's, the muxer's) take with them.
   const char *name = env->GetStringUTFChars(what, nullptr);
   kp::calm_thread(name ? name : "dvr");
   if (name) env->ReleaseStringUTFChars(what, name);
-}
-JNIEXPORT void JNICALL Java_com_fpvdroid_app_DvrInput_closeSurface(JNIEnv *, jobject, jlong h) {
-  session(h)->close_surface();
 }
 JNIEXPORT jint JNICALL Java_com_fpvdroid_app_DvrInput_dispose(JNIEnv *, jobject, jlong h) {
   std::unique_ptr<Session> s(session(h));  // detached, both workers have returned

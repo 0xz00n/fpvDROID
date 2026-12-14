@@ -152,10 +152,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_init(JNIEnv *env, jclass, js
   std::call_once(made, [] {
     forward_stderr();
     g_screen = std::make_unique<Screen>();
-    g_radio = std::make_unique<Radio>([](const Frame &f) {
-      g_screen->post(f);
-      if (dvr_recording()) offer_dvr(f);
-    });
+    g_radio = std::make_unique<Radio>([](const Frame &f) { g_screen->post(f); }, keep_dvr_picture);
   });
   KP_LOGI("fpvDROID native ready");
 }
@@ -182,8 +179,11 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_open(JNIEnv *env, jclass,
   }
 }
 
+// Each call below that sends the picture elsewhere ends a clip being recorded (end_dvr_clip) before it does, so
+// that no picture of what comes next goes into it.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_close(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> l(g_api);
+  end_dvr_clip();
   if (g_radio) g_radio->close();
   if (g_screen) g_screen->clear();
 }
@@ -194,6 +194,7 @@ JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_superspeed(JNIEnv *, jcl
 
 // hdzero: what a frequency is watched as (HDZero, else analog)
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdouble prefer_hz, jboolean hdzero) {
+  end_dvr_clip();
   if (g_radio) g_radio->scan(prefer_hz, hdzero ? Kind::Hdz : Kind::Analog);
   if (g_screen) g_screen->clear();
 }
@@ -201,17 +202,20 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jclass, jdoub
 // fresh: another channel (the old picture goes at once), not the same one again after a settings change
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jclass, jdouble hz, jboolean fresh,
                                                           jboolean hdzero) {
+  if (fresh || hdzero) end_dvr_clip();
   if (g_radio) g_radio->watch(hz, hdzero ? Kind::Hdz : Kind::Analog);
   if (fresh && g_screen) g_screen->clear();
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_idle(JNIEnv *, jclass) {
+  end_dvr_clip();
   if (g_radio) g_radio->idle();
 }
 
 // The Spectrum tab: no picture while it sweeps, so the preview shows the channel's card (as in a scan), not a
 // frame that looks live.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_sweep(JNIEnv *, jclass, jdouble lo_hz, jdouble hi_hz) {
+  end_dvr_clip();
   if (g_radio) g_radio->sweep(lo_hz, hi_hz);
   if (g_screen) g_screen->clear();
 }
@@ -222,6 +226,7 @@ JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_spectrum(JNIEnv *env, jcl
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_streamTest(JNIEnv *, jclass, jint rate_sel, jdouble seconds) {
+  end_dvr_clip();
   if (g_radio) g_radio->stream_test(rate_sel, seconds);
 }
 

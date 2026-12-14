@@ -3,6 +3,12 @@ package com.fpvdroid.app
 import org.json.JSONObject
 
 /**
+ * An analog picture's standard: its lines as the decoder draws them (PictureWindow::frame_lines: the height of its
+ * pictures) and its fields a second, each drawn as a picture.
+ */
+enum class AnalogStd(val lines: Int, val fps: Int) { NTSC(484, 60), PAL(576, 50) }
+
+/**
  * What the radio said at one status poll: the JSON of Radio::status_json (native/radio/radio.cpp), read once.
  * Its keys are named here and nowhere else in the app.
  *
@@ -18,6 +24,8 @@ class RadioStatus private constructor(s: JSONObject) {
         val locked = o.optBoolean("locked")
         // "NTSC" / "PAL"; "HDZero 720p60" / "HDZero 540p90 crop" / "HDZero 1080p30" (the VTX's mode)
         val std: String = o.optString("std")
+        /** [std] where it is an analog one. */
+        val analog: AnalogStd? = AnalogStd.entries.firstOrNull { it.name == std }
         // that standard's fields (analog) or that mode's frames (HDZero) a second: 59.94, 59.9991 (0: none)
         val rate = o.num("rate")
         val colour = o.optBoolean("colour")

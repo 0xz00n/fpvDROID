@@ -9,9 +9,9 @@ import android.widget.Toast
 /**
  * The menu's DVR tab, on [page]: Auto-record, the bitrate and the clips' folder (README's DVR settings). It changes
  * [Settings] itself; the clips are [DvrControl]'s. [standard]: the analog standard the menu's status last said a clip
- * would be recorded in ("PAL", "NTSC", or ""), for the bitrates the encoder can do for it.
+ * would be, or is, recorded in (null: none), for the bitrates the encoder can do for it.
  */
-internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> String) {
+internal class DvrPage(page: LinearLayout, private val s: Settings, private val standard: () -> AnalogStd?) {
     private val ctx = page.context
     private val bitrateButton = PillButton(ctx, s.dvrQuality.title).apply { setOnClickListener { chooseQuality() } }
     /** The hardware encoders by picture format, once the app has asked the phone (null: not yet). */
@@ -60,7 +60,7 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         val formats = formats
         val choices = DvrQuality.entries.filter { quality ->
             quality == DvrQuality.CUSTOM || formats == null ||
-                DvrEncoders.supports(formats, recordingPal(), s.wide, DvrBitrate(quality, s.dvrBitrate))
+                DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(quality, s.dvrBitrate))
         }
         val labels = choices.map { quality ->
             if (quality == DvrQuality.CUSTOM) "${quality.title}..." else
@@ -91,11 +91,10 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val rate = parseBitrateMbps(input.text.toString())
             val formats = formats
-            val pal = recordingPal()
             when {
                 rate == null -> input.error = "Enter a positive bitrate in Mb/s"
                 formats == null -> input.error = "Checking the hardware encoder"
-                !DvrEncoders.supports(formats, pal, s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
+                !DvrEncoders.supports(formats, standard(), s.wide, DvrBitrate(DvrQuality.CUSTOM, rate)) ->
                     input.error = "Unsupported bitrate for this video standard"
                 else -> {
                     saveQuality(DvrQuality.CUSTOM, rate)
@@ -105,17 +104,14 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
         }
     }
 
-    private fun recordingPal() = when (standard()) { "PAL" -> true; "NTSC" -> false; else -> null }
-
     // The first encoder's target and the standard it is for: the feed's once one locks; before that NTSC's and PAL's
     // (at the aspect set), one figure for both where they agree. A custom target is the same for either.
     private fun bitrateLabel(policy: DvrBitrate): String {
         val title = policy.quality.title
         if (policy.quality == DvrQuality.CUSTOM) return "$title · ${bitrateMbps(policy.custom)} Mb/s"
         val formats = formats ?: return title
-        val rates = (recordingPal()?.let { listOf(it) } ?: listOf(false, true)).mapNotNull { pal ->
-            val rate = DvrEncoders.candidates(formats, pal, s.wide, policy).firstOrNull()?.bitrate
-            rate?.let { (if (pal) "PAL" else "NTSC") to it }
+        val rates = (standard()?.let { listOf(it) } ?: AnalogStd.entries).mapNotNull { std ->
+            DvrEncoders.candidates(formats, std, s.wide, policy).firstOrNull()?.let { std.name to it.bitrate }
         }
         val figures = when {
             rates.isEmpty() -> return title

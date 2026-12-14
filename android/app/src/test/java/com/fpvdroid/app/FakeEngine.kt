@@ -22,24 +22,32 @@ import kotlin.math.abs
  * Called from the main thread (status, settings, tuning) and from UsbLink's worker (usb3Switch, open, close): every
  * method is synchronized, except that a held [open] waits outside the lock.
  */
-class FakeEngine : Engine {
+class FakeEngine : Engine, Recorder {
+    // ------------------------------------------------------------------------------------- the DVR's side
+    // (in one fake with the radio's: the radio's calls that send the picture elsewhere end the clip, as the native
+    // side does)
     var clipDone: ((String) -> Unit)? = null
-    var clipStopped = false
+    @Volatile var clipStopped = false
     var screenGeneration = 1L
     override fun pictureGeneration() = screenGeneration
     var clipWide = false
     var clipBitrate = 0
-    override fun dvrFormats() = DvrFormat.all
+    override fun formats() = DvrFormat.all
         .associateWith { listOf(DvrEncoder("test", 1_000_000..25_000_000, "video/hevc")) }
     var clips = DvrClips(0, 0, 0)
-    override fun dvrClips(context: android.content.Context) = clips
-    override fun startDvr(context: android.content.Context, pal: Boolean, wide: Boolean, bitrate: DvrBitrate,
-                          done: (String) -> Unit): () -> Unit {
+    override fun clips() = clips
+    override fun start(std: AnalogStd, wide: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip {
         clipWide = wide
-        clipBitrate = DvrEncoders.candidates(dvrFormats(), pal, wide, bitrate).first().bitrate
+        clipBitrate = DvrEncoders.candidates(formats(), std, wide, bitrate).first().bitrate
         clipStopped = false
         clipDone = done
-        return { clipStopped = true }
+        return object : Clip {
+            override fun stop() = endClip()
+            override val stopping get() = clipStopped
+        }
+    }
+    private fun endClip() {
+        if (clipDone != null) clipStopped = true
     }
     data class Call(val name: String, val args: List<Any?>) {
         override fun toString() = "$name(${args.joinToString()})"
@@ -212,6 +220,7 @@ class FakeEngine : Engine {
 
     @Synchronized override fun close() {
         rec("close")
+        endClip()
         isOpen = false
         mode = "idle"
     }
@@ -221,6 +230,7 @@ class FakeEngine : Engine {
     // (as analog, recorded as before; HDZero with "hdzero" after the rest)
     @Synchronized override fun scan(preferHz: Double, hdzero: Boolean) {
         if (hdzero) rec("scan", preferHz, "hdzero") else rec("scan", preferHz)
+        endClip()
         if (!isOpen) return
         resumeHz = if (preferHz > 0) preferHz else if (mode == "watch") watchHz else 0.0
         resumeHdz = if (preferHz > 0) hdzero else watchHdz
@@ -229,6 +239,7 @@ class FakeEngine : Engine {
 
     @Synchronized override fun watch(hz: Double, fresh: Boolean, hdzero: Boolean) {
         if (hdzero) rec("watch", hz, fresh, "hdzero") else rec("watch", hz, fresh)
+        if (fresh || hdzero) endClip()
         if (!isOpen) return
         watchHz = hz
         watchHdz = hdzero
@@ -237,6 +248,7 @@ class FakeEngine : Engine {
 
     @Synchronized override fun idle() {
         rec("idle")
+        endClip()
         if (isOpen) mode = "idle"
     }
 
@@ -253,6 +265,7 @@ class FakeEngine : Engine {
 
     @Synchronized override fun sweep(loHz: Double, hiHz: Double) {
         rec("sweep", loHz, hiHz)
+        endClip()
         if (!isOpen) return
         sweeps = 0
         mode = "sweep"
@@ -299,6 +312,7 @@ class FakeEngine : Engine {
 
     @Synchronized override fun streamTest(rateSel: Int, seconds: Double) {
         rec("streamTest", rateSel, seconds)
+        endClip()
         if (isOpen) mode = "test"
     }
 

@@ -58,10 +58,10 @@ data class MenuState(
     val sweeping: Boolean = false,
     /** What the Spectrum tab draws; null: nothing (it is not on screen, or there is no radio). */
     val spectrum: Spectrum? = null,
-    /** A locked analog standard enables Record. Once started, Stop stays available through a loss of sync. */
-    val recordStd: String = "",
-    val recording: Boolean = false,
-    val saving: Boolean = false,
+    /** The analog standard of the picture watched, once the decoder has locked to it; null: none (or HDZero). */
+    val analogStd: AnalogStd? = null,
+    /** The Record button (DvrControl): once a clip is started, Stop stays through a loss of sync. */
+    val record: RecordState = RecordState.Off,
 ) {
     /** No words for the status line: the app's name stands in their place. */
     val quiet: Boolean get() = detail.isEmpty() && action == null
@@ -230,7 +230,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
             Tab.VIEW -> buildViewPage()
             Tab.PICTURE -> buildPicturePage()
             Tab.SIGNAL -> buildSignalPage()
-            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.recordStd } }
+            Tab.DVR -> page().also { dvrPage = DvrPage(it, s) { state.record.std } }
         })
         for (p in pages) card.addView(p, LayoutParams(-1, -1))
         // along the top, the whole width: a line of the status's words, in from either end as far as the tabs' and
@@ -853,23 +853,28 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
     }
 
     // ------------------------------------------------------------------------------------------ state
-    fun render(new: MenuState) {
-        val standardChanged = new.recordStd != state.recordStd
-        state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
-        if (standardChanged && tab == Tab.DVR) dvrPage.sync()
-        statusLine.render(state, isOpen)
-        recordButton.visibility = if (!isOpen && (state.recordStd.isNotEmpty() || state.recording)) View.VISIBLE else View.GONE
-        val caption = when {
-            state.saving -> "Saving…"
-            state.recording -> "Stop recording"
+    private fun renderRecord(record: RecordState) {
+        recordButton.visibility = if (!isOpen && record != RecordState.Off) View.VISIBLE else View.GONE
+        val caption = when (record) {
+            is RecordState.Saving -> "Saving…"
+            is RecordState.Recording -> "Stop recording"
             else -> "Record"
         }
         if (recordButton.text != caption) {
             recordButton.text = caption
             recordButton.compoundDrawablePadding = dpi(6f)
-            recordButton.setCompoundDrawablesRelative(if (state.recording && !state.saving) recordingDot else null, null, null, null)
+            recordButton.setCompoundDrawablesRelative(if (record is RecordState.Recording) recordingDot else null, null, null, null)
         }
-        if (recordButton.isEnabled == state.saving) recordButton.isEnabled = !state.saving
+        val enabled = record !is RecordState.Saving
+        if (recordButton.isEnabled != enabled) recordButton.isEnabled = enabled
+    }
+
+    fun render(new: MenuState) {
+        val standardChanged = new.record.std != state.record.std
+        state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
+        if (standardChanged && tab == Tab.DVR) dvrPage.sync()
+        statusLine.render(state, isOpen)
+        renderRecord(state.record)
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 
