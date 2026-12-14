@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "datalink.h"
+#include "doubt.h"
 #include "mode.h"
 #include "resample.h"
 #include "symbol_kind.h"
@@ -28,7 +29,9 @@ struct Status {
   const Mode *mode = &k720p60;  // the VTX's mode, as its frames settled it (VtxMode; never null)
 };
 
-// Seconds spent per stage (hdz_replay --bench).
+// Seconds spent per stage (hdz_replay --bench). The front end's are of push and push_resampled; one fed by push_sync
+// and equalize, as the radio's two threads feed it, counts none: reading the clock twice a symbol on either side was
+// 3 to 5 % of each thread on an LG G7.
 struct Profile {
   double resample = 0, sync_fft = 0, equalize = 0, blocks = 0, colour = 0;
 };
@@ -46,13 +49,16 @@ struct EqIn {
   uint8_t ph;
   uint64_t sym;  // which symbol since the lock `band` is of
   float h2r[NC], h2i[NC], cnt[NC];
-  std::complex<float> band[NB];
+  union { std::complex<float> band[NB]; };  // (a union: EqIn())
   uint8_t ants;    // 1 or 2 (Symbol only)
   float dc;        // the samples' 0 Hz (the adapter's DC) as a carrier of the band, by the tuning and the carrier loop
   float noise[2];  // per antenna: power on the empty centre carriers, a running mean
   float h2r_b[NC], h2i_b[NC];
-  std::complex<float> band_b[NB];
-  EqIn() {}  // nothing zeroed: 8.5 kB (17 kB with two antennas), 25 600 a second
+  union { std::complex<float> band_b[NB]; };
+  // Nothing set: 8.5 kB (17 kB with two antennas), 25 600 a second. The bands are each a union's member because an
+  // array of std::complex is zeroed when it is made (its constructor's), and a union's member is not made at all: as
+  // plain members they were 14 kB of zeros for every symbol the sync side made, 3 to 6 % of its thread on an LG G7.
+  EqIn() {}
 };
 
 class FrontEnd {
@@ -67,7 +73,8 @@ class FrontEnd {
   // them: same count, lined up with the first's).
   // band: the wide (every mode but one) or the narrow (540p60), as band.h tells it.
   explicit FrontEnd(double offset_hz = -1.98e6, int avg_cycles = 8, int antennas = 1, Band band = Band::Wide);
-  // on_frame gets one byte per cell (thumb.stream_bits, XOR pattern applied), only for frames whose preamble and
+  // on_frame gets one byte per cell, its four stream bits (thumb.stream_bits, XOR pattern applied; doubt.h kCellBits)
+  // and above them whether they are to be doubted (kSignDoubt, kLevelDoubt; set_doubt), only for frames whose preamble and
   // whole picture were received while locked, and the VTX's mode (mode.h), which says how the cells make a
   // picture. The symbols after each frame's header say its mode; the frames go by the settled mode (mode.h VtxMode),
   // and one whose symbols say another is not delivered (a header a fade has cut short reads as 720p60). A fresh front
@@ -91,6 +98,10 @@ class FrontEnd {
   // left with its last; 0 (the default): the whole frame then. A frame started on schedule (its header not seen) comes
   // whole, and a frame given up or dropped after some of its strips leaves those on the screen. The equalizer's side.
   void set_strips(int rows) { strip_rows_ = rows; }
+  // Each cell's doubts (kSignDoubt, kLevelDoubt and the carrier's two) worked out and given with it (on), or none
+  // (the default: blocks.h Hide is what takes them, and they cost the equalizer about a fifth more). The equalizer's side,
+  // from the next picture symbol.
+  void set_doubt(bool on) { doubt_ = on; }
   void equalize(std::vector<EqIn> &&batch, const FrameFn &on_frame, std::vector<std::vector<EqIn>> &done);
   void equalize_gap() { eq_apply(EqIn::Unlock); }
   Status status() const;
@@ -102,7 +113,22 @@ class FrontEnd {
   using cf = std::complex<float>;
   void run(const FrameFn &on_frame);
   bool acquire();
+  // (prefix.cpp from here to acq_prefix)
+  // ofdm.cp_start's sums of `syms` symbols of samples from `at` on (prefix_sums): per place in the symbol period, every
+  // sample against the one N later (re, im), and the samples' power, summed
+  // (the sums first and 16-byte aligned, as cp_start's arrays on the stack were)
+  struct alignas(16) PrefixSums {
+    float re[T] = {}, im[T] = {};
+    double power = 0;
+    int syms = 0;
+    static constexpr uint64_t NONE = ~uint64_t(0);  // at: no samples
+    uint64_t at = NONE;
+    void add(const PrefixSums &next);  // with the sums of the symbols after these: the sums of both
+    bool search(double line, int &best_i, std::complex<double> &best_w) const;  // ofdm.cp_start's search
+  };
+  PrefixSums prefix_sums(uint64_t at, int syms) const;
   bool cp_start(uint64_t a, int syms, int &best_i, std::complex<double> &best_w) const;
+  bool acq_prefix(uint64_t a, int &best_i, std::complex<double> &best_w);  // acquire's cp_start, looked at first
   bool prefix_move(int &move) const;  // where the cyclic prefix puts the symbols' start from the window's (track)
   bool move_window(int move);
   void fresh_symbols();
@@ -111,7 +137,7 @@ class FrontEnd {
   // where the VTX's centre sits in the samples (Status::carrier_hz): what the resampler and the carrier loop take out,
   // and a carrier (the transmitter's centre is one carrier above ours: ofdm.K)
   double carrier_hz() const { return offset_hz_ + cfo_ + sp_; }
-  void equalize_in(const EqIn &in, const FrameFn &on_frame);
+  void equalize_in(const EqIn &in, const FrameFn &on_frame, bool timed);  // timed: its time goes to prof_
   // Symbol s equalized, into eq_ but for its scale. sec: the second antenna's band and sums and both antennas'
   // noise, or null; dc: EqIn::dc
   struct SecondIn {
@@ -123,8 +149,12 @@ class FrontEnd {
                      // half's 180 degrees)
     float err;       // of the cells every pilot phase carries: their squared error to the nearest point, summed ...
     SymbolKinds::Shares shares;  // ... and where they lie, which tells the symbol's kind
+    float t_own;     // the inner points' bound after the scale by the symbol's own power (own_share)
   };
   Equalized equalize_symbol(uint64_t s, const cf *band, const float *h2r, const float *h2i, const float *cnt, const SecondIn *sec, float dc);
+  // The share on the inner points by its own power of the symbol equalize_symbol left in eq_, for picture_cells, which
+  // asks for it of few symbols
+  float own_share(const Equalized &e) const;
   void count_unread(uint64_t s, const SymbolKinds::Shares &c);  // the equalizer's word to track(): s could not be read
   // What that symbol is to the frames: it may begin one (start_frame), say its mode, bring cells of its picture
   // (take_cells) and complete rows of it. Those of the frame's picture rows that are final with it and to be given:
@@ -134,9 +164,11 @@ class FrontEnd {
   };
   Rows frame_symbol(uint64_t s, int ph, const Equalized &e);
   void start_frame(uint64_t s, bool picture);  // a frame begins, at its header or on schedule
+  uint64_t own_span() const;                   // symbols after the frame's start within which a header is its own
   bool told_by_status();                       // the VTX's status packets name its mode
   void mode_changed();                         // the frames go by another mode (vtx_mode_'s) from now on
-  void take_cells(int ph, const float *scale);
+  template <bool DOUBT>
+  void take_cells(int ph, const float *scale, float err);  // DOUBT: with each cell's doubts (set_doubt)
   // sync side: a lock, an unlock or a move (n: its number), to the equalizer in order with the symbols
   void eq_event(EqIn::Kind k, uint32_t n = 0);
   void eq_apply(EqIn::Kind k, uint32_t n = 0);
@@ -144,6 +176,7 @@ class FrontEnd {
 
   static constexpr uint64_t RING = 1 << 19;  // samples kept: 19 ms (31 narrow), more than the 200 symbols acquire reads
   static constexpr int BACK = 8;             // the FFT window starts this many samples inside the prefix
+  static constexpr int ACQ_SYMS = 200;       // symbols a lock's cp_start averages (ofdm.symbols)
   static constexpr uint64_t NO_FRAME = 12800;  // symbols (0.5 s, 30 frames) locked without a picture: unlock
 
   const Band band_;
@@ -203,6 +236,7 @@ class FrontEnd {
   std::deque<std::vector<EqIn>> held_;      // equalize: the batches those are in
   bool gain_ok_ = false;                    // gain_ is of this run of symbols
   bool in_frame_ = false;
+  bool doubt_ = false;                      // set_doubt (in what was padding: the members after it stay where they were)
   uint64_t frame_start_ = 0;
   bool have_start_ = false;  // frame_start_ is of this lock
   VtxMode vtx_mode_;         // the VTX's mode, as its frames settle it: every frame is laid out by it
@@ -216,7 +250,7 @@ class FrontEnd {
   bool rhythm_ = false;
   bool have_odd_ = false;    // a header was seen off the frames' rhythm, and passed over ...
   uint64_t odd_start_ = 0;   // ... where its frame would have started (start_frame)
-  bool frame_sched_ = false;             // this frame was started on schedule
+  bool frame_sched_ = false;             // this frame was started on schedule, and its header has not shown since
   int frame_syms_ = 0, frame_bad_ = 0;  // its picture symbols so far, and those that are noise ...
   int frame_noise_ = 0;                  // ... and those that are noise alone (SymbolKinds::noise_alone)
   uint64_t told_packets_ = 0;           // the data link's packets when the VTX's status was last looked at
@@ -252,6 +286,11 @@ class FrontEnd {
   int read_run_ = 0;                     // ... and the symbols it has read in a row since
   uint64_t unread_from_ = 0;             // equalizer's side: the first symbol it says it cannot read
   std::atomic<uint32_t> moves_read_{0};  // the equalizer writes: the last move it read the symbols after; sync side reads
+  // acq_prefix: the sums of the last try's second half, the next try's first, when that try found no prefix
+  PrefixSums kept_;
+  // set_doubt: the carriers' noise, for their doubts (equalizer's side; after everything else, and empty until the
+  // doubts are first asked for: without them nothing is where it was not)
+  CarrierNoise carriers_;
 };
 
 }  // namespace hdz

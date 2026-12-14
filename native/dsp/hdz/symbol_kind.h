@@ -12,6 +12,7 @@
 // wherever it is sure: for the symbol's kind (picture) and, inside a frame, for its cells (picture_cells).
 #pragma once
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -24,10 +25,14 @@ namespace hdz {
 // of its cells on the inner points and how they lie (Shares).
 class SymbolKinds {
  public:
-  // What the equalizer measures of a symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol)
+  // Where in its frame a symbol is that picture_cells is asked about: before the frame's picture has begun (the
+  // header's kind before it), inside the picture, or at its end (the frame's last two symbols and the next frame's
+  // first, where the header's kind is around again).
+  enum class Place : uint8_t { Before, Inside, End };
+  // What the equalizer measures of every symbol, over the cells every pilot phase carries (FrontEnd::equalize_symbol;
+  // the share by the symbol's own power, which picture_cells alone weighs, it works out only when asked)
   struct Shares {
-    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale ...
-    float own;    // ... and by the symbol's own power, which a fast fall of the signal does not push up
+    float inner;  // the share on the 16QAM's inner points, by the equalizer's running scale
     float axes;   // how they lie: 2 x the share within 22.5 degrees of an axis, less 1 (below)
   };
   // How they lie, `axes`: of the cells every phase carries, 2 x the share whose z^4 has a real part over 0 (within 22.5
@@ -50,7 +55,7 @@ class SymbolKinds {
   // look: how many symbols have come after one when it is asked about (FrontEnd look_)
   explicit SymbolKinds(int look) : came_(size_t(look) + 3) { reset(); }
   void reset() {
-    std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN;
+    std::fill(std::begin(share_), std::end(share_), CLEAN), mid_ = CLEAN, since_ = 0;
     for (Came &c : came_) c.sym = NONE;
   }
   // Symbol `sym` as it came: its power over the band, both antennas'.
@@ -81,7 +86,7 @@ class SymbolKinds {
   // true starts 8772 by the line, 9672 with AXES_ON's 0.45, 10 079 with 0.2 (10 143 with 0.1, but from 0.1 to 0.2
   // the stretches above have 54 picture symbols to 15 of the header's kind); with the cells' check 9367.
   bool picture(uint64_t s, const Shares &c) {
-    share_[s % WIN] = c.inner;
+    share_[s % WIN] = c.inner, since_ += since_ < WIN;
     if (s % EVERY == 0) {
       float w[WIN];
       std::copy(std::begin(share_), std::end(share_), w);
@@ -105,7 +110,7 @@ class SymbolKinds {
   }
   // Whether symbol s, inside a frame (from the first symbol its picture's cells are taken from), brings picture cells:
   // first by how its cells lie (`axes`, above), then by the share's line as picture() left it for this symbol (asked
-  // after it) and, where `inside` the picture, faded_picture(). One symbol taken or left out wrongly moves the rest
+  // after it) and, inside the picture (`at`), faded_picture(). One symbol taken or left out wrongly moves the rest
   // of its frame's cells by a symbol, so more is asked here than of the symbol's kind, and the symbols around it,
   // picture symbols here, have their say.
   //
@@ -122,12 +127,32 @@ class SymbolKinds {
   // header's kind inside the pictures taken for picture symbols went from 135 to 10 and the picture symbols missed
   // from 21 to 13, and the frames with a slip in 540p90 crop from 5.0 .. 7.2 % to 0 .. 0.8 %, in 1080p30 from 1.8 ..
   // 2.7 % to none (docs/development.md, HDZero, "Stream slips").
-  bool picture_cells(uint64_t s, const Shares &c, bool inside) const {
+  //
+  // Before the frame's picture has begun (Place::Before) the symbol may be the header's last, which the rules above do
+  // not tell from a picture symbol: it has its own kind on one side only, so it is hardly louder than the symbols
+  // around it, and in noise its points are under AXES_ON and its share over the line as often as not. MEASURED on
+  // rec-221735 (1080p30) with noise added to 8 dB (EVM -9.5 dB), the symbol before each frame's picture: 1.07 x as loud
+  // as the symbols around it (one of its kind alone inside the picture 1.14; as recorded 1.09 and 1.20), axes +0.43 (a
+  // tenth under +0.27, a tenth over +0.54), its share over the line in 64 %; by the rules above it would bring picture
+  // cells in 223 of 416 frames, which moves all a frame's cells where the mode's pictures are taken from before that
+  // symbol (1080p30's and 540p90's: mode.h PictureStart). The picture's first symbol there: axes -0.23 (-0.32 ..
+  // -0.13). So before the picture, points on the axes over AXES_EDGE are the header's kind whatever the share and the
+  // loudness say: 4 of the 416 (at 10 dB 96 of 460 by the rules above, 2 so), and the picture's first symbol passed
+  // over in none. Not at the picture's end, though the header's kind is around there too: tried there as well, it cut
+  // the stream of 5 of 540p90 crop's 4192 frames short (rec-134602, as recorded and with noise at four levels: a
+  // picture symbol that a fade has turned is passed over by it) and gained none.
+  //
+  // own(): the share by the symbol's own power. Only the two rules that weigh how far over the line the share is ask
+  // for it (points on the axes of a symbol that is not loud: NEAR; a LOUDER symbol: FAR), so the front end works it
+  // out for those symbols alone (FrontEnd::own_share), not in the equalizer's loop for every symbol.
+  bool picture_cells(uint64_t s, const Shares &c, Place at, const std::invocable auto &own) const {
     if (c.axes < AXES_QAM) return true;
-    const float loud = loudness(s), over = std::min(c.inner, c.own) - line();
-    if (c.axes > AXES_ON && (over < NEAR || loud >= LOUD_AXES)) return false;
-    if (loud >= LOUDER && over < FAR) return false;
-    return c.inner >= line() || (inside && faded_picture(s, c.inner));
+    if (at == Place::Before && c.axes > AXES_EDGE) return false;
+    const float loud = loudness(s);
+    const bool on_axes = c.axes > AXES_ON;
+    if (on_axes && loud >= LOUD_AXES) return false;
+    if ((on_axes || loud >= LOUDER) && std::min(c.inner, own()) - line() < (on_axes ? NEAR : FAR)) return false;
+    return c.inner >= line() || (at == Place::Inside && faded_picture(s, c.inner));
   }
   // How loud symbol s came against the symbols around it: its power over the mean of the middle two of the four (two
   // each side); < 0: not known (one of the five did not come in this run, or those had no power)
@@ -142,6 +167,18 @@ class SymbolKinds {
   }
   // The line picture() puts the share against (as the last symbol given to it left it)
   float line() const { return std::clamp(1.5f * mid_ - CLEAN, MIN, MAX); }
+  // Whether the signal is clean enough to learn from where a frame's picture begins (mode.h PictureStart): the line
+  // worked out from this run's own symbols, and still near where a clean signal has it. MEASURED on four recordings of
+  // a Nano 90 (540p90 and 540p60, both antennas combined) with noise added: the line 0.10 to 0.13 clean (the synthetic
+  // transmitter's 0.126), up to 0.14 at 16 dB, 0.11 to 0.16 at 14 dB, 0.12 to 0.18 at 12 dB and 0.12 to 0.26 at 10 dB;
+  // and where the frames' pictures seemed to begin was wrong in none of 320 frames clean and at 16 dB, in one each at
+  // 14 and 12 dB (the recording whose line was highest) and in 17 of 296 at 10 dB, on the two recordings whose line
+  // stayed at 0.136 and over there. Until WIN symbols have come since reset(), the median is partly the CLEAN it put
+  // in, whatever the signal. MEASURED (the four recordings as if not measured, eight times in a row, noise from the
+  // first sample, three draws): on the one whose runs of symbols begin again in it (Wall), 16 or 17 frames of its 8 s
+  // began within WIN symbols of a reset at every level, and at 12 and 10 dB those taught the only wrong starts (3, at
+  // 21 and 26), where none of the 7691 frames that taught at those levels by their run's own line had one.
+  bool quiet() const { return since_ == WIN && line() < QUIET; }
   // Whether a symbol is noise alone: 0.43 of its cells on the inner points (samples that were zeros: all of them),
   // where a picture symbol at 5 dB, where the lock goes, has 0.37 (MEASURED: one in a hundred over 0.416).
   static constexpr bool noise_alone(float share) { return share > NOISE; }
@@ -162,12 +199,14 @@ class SymbolKinds {
 
  private:
   static constexpr float CLEAN = 0.258f, MIN = 0.1f, MAX = 0.3f, NOISE = 0.42f, LOUD = 1.08f;
+  static constexpr float QUIET = 0.14f;  // quiet(): the line under this
   // `axes` sure of 16QAM's cells (picture, picture_cells), and of points on the axes for the symbol's kind (picture)
   static constexpr float AXES_QAM = -0.15f, AXES_KIND = 0.2f;
   // picture_cells: `axes` sure of points on the axes for the cells; how far over the line a turned 16QAM
   // symbol's share is at least; loud enough to be of the header's kind with points on the axes, and without; how far
-  // over the line the share of such a loud symbol may be
+  // over the line the share of such a loud symbol may be; points on the axes before a frame's picture has begun
   static constexpr float AXES_ON = 0.45f, NEAR = 0.03f, LOUD_AXES = 1.1f, LOUDER = 1.15f, FAR = 0.1f;
+  static constexpr float AXES_EDGE = 0.1f;
   static constexpr int EVERY = 8;
   static constexpr uint64_t NONE = ~uint64_t(0);
   struct Came {
@@ -181,6 +220,7 @@ class SymbolKinds {
   }
 
   float share_[WIN], mid_;
+  int since_;  // symbols since reset(), up to WIN: the median is of this run's alone once there are WIN
   std::vector<Came> came_;  // by sym: the symbol asked about, the two before it and the `look` after it
 };
 

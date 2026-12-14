@@ -214,19 +214,8 @@ void calm_thread(const char *what) {
 }
 
 #if defined(__linux__)
-int fastest_core(bool *alone) {
-  int best = -1, as_fast = 0;
-  long best_khz = -1;
-  for (int c = 0; c < CPU_SETSIZE; c++) {
-    const long khz = core_value(c, "cpufreq/cpuinfo_max_freq");
-    if (khz < 0) continue;
-    if (khz > best_khz) best_khz = khz, best = c, as_fast = 0;
-    as_fast += khz == best_khz;
-  }
-  if (alone) *alone = as_fast == 1;
-  return best;
-}
-
+namespace {
+// The calling thread pinned to cpu alone, unless it already is: whether that changed anything. any_core undoes it.
 bool keep_on_core(int cpu) {
   if (cpu < 0) return false;
   cpu_set_t now;
@@ -243,15 +232,63 @@ void any_core() {
   for (int c = 0; c < CPU_SETSIZE; c++) CPU_SET(c, &all);
   sched_setaffinity(0, sizeof all, &all);
 }
+}  // namespace
 #else
 long core_value(int, const char *) { return -1; }
-int fastest_core(bool *alone) {
-  if (alone) *alone = false;
-  return -1;
-}
+namespace {
 bool keep_on_core(int) { return false; }
 void any_core() {}
+}  // namespace
 #endif
+
+PinRule PinRule::after(int mode, bool alone, double allowed) const {
+  PinRule r;  // (forced, or no such core: nothing is remembered, and the first look after it decides again)
+  if (mode >= 0 || !alone) {
+    r.pinned = mode > 0;
+  } else if (allowed < kFull) {
+    r.whole = 0;
+  } else {
+    r.whole = std::min(whole + 1, kBackLooks);
+    r.pinned = pinned || r.whole >= kBackLooks;
+  }
+  return r;
+}
+
+CorePin::CorePin(bool fast_cores) : _fast_cores(fast_cores) {
+#if defined(__linux__)
+  int as_fast = 0;  // the cores found so far with the highest top clock
+  for (int c = 0; c < CPU_SETSIZE; c++) {
+    const long khz = core_value(c, "cpufreq/cpuinfo_max_freq");
+    if (khz < 0) continue;
+    if (khz > _top_khz) _top_khz = khz, _fastest = c, as_fast = 0;
+    as_fast += khz == _top_khz;
+  }
+  _alone = as_fast == 1;
+#endif
+}
+
+bool CorePin::keep(int mode) {
+  // the clock the core may run at now, read only where the rule goes by it (a file read, ten times a second)
+  const long allowed_khz = mode < 0 && _alone && _top_khz > 0 ? core_value(_fastest, "cpufreq/scaling_max_freq") : -1;
+  const bool by_clock = allowed_khz > 0 && _mode < 0;  // ... at the look before too: not a turn of the debug switch
+  _mode = mode;
+  _rule = _rule.after(mode, _alone, allowed_khz > 0 ? static_cast<double>(allowed_khz) / _top_khz : 1);
+  const int want = _rule.pinned ? _fastest : -1;
+  if (want == _core) return _core < 0 ? _cores.look() : keep_on_core(_core);
+  // the clock made this change: say so (at a watch's first look only when it keeps the thread off the core)
+  if (by_clock && (_core != -2 || !_rule.pinned))
+    KP_LOGI("radio: HDZero front end thread %s cpu%d: the core may run at %.2f of its %.2f GHz",
+            _rule.pinned ? "back on" : _core == -2 ? "kept off" : "let off", _fastest, allowed_khz / 1e6,
+            _top_khz / 1e6);
+  _core = want;
+  if (_core < 0) {
+    any_core();
+    _cores = CoreKeeper("hdz front end", _fast_cores);  // a new one: the pin's end is not Android's doing
+  } else {
+    KP_LOGI("radio: HDZero front end thread pinned to cpu%d: %s", _core, keep_on_core(_core) ? "ok" : "not pinned");
+  }
+  return false;
+}
 
 bool thread_cost(ThreadCost *out) {
 #if defined(__linux__)

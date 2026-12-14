@@ -6,6 +6,10 @@
 
 #include "vec.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace hdz {
 
 static_assert(Resampler::TAPS % 8 == 0);
@@ -33,6 +37,17 @@ void mix(const int16_t *__restrict iq, const float *__restrict cr, const float *
   si += sa, sq += sb;
 }
 
+// (a0 + a1, a2 + a3, b0 + b1, b2 + b3): each vector's neighbours added. arm64 has an instruction for it, which Clang
+// does not make of the shuffles (three instructions there, and on a Cortex-A75 each one on four floats takes both
+// of its vector pipes for a cycle).
+inline f4 pair_sums(f4 a, f4 b) {
+#if defined(__aarch64__)
+  return vpaddq_f32(a, b);
+#else
+  return __builtin_shufflevector(a, b, 0, 2, 4, 6) + __builtin_shufflevector(a, b, 1, 3, 5, 7);
+#endif
+}
+
 }  // namespace
 
 void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b) {
@@ -55,7 +70,7 @@ void ramp(float *__restrict cr, float *__restrict ci, int n, double a, double b)
 // in proportion: UP 17, cutoff 8.12 MHz (kepyur's, bd401c4).
 Resampler::Resampler(double offset_hz, Band band)
     : up_(msps(band)),
-      h_(size_t(up_) * TAPS), re_(TAPS - 1 + BLOCK), im_(TAPS - 1 + BLOCK), osc_r_(BLOCK), osc_i_(BLOCK), cycles_per_sample_(-offset_hz / 40e6) {
+      h_(size_t(up_) * TAPS), work_(3 * STRIDE + BLOCK), cycles_per_sample_(-offset_hz / 40e6) {
   const int len = up_ * TAPS;
   const double fs = 40e6 * up_, fc = (band == Band::Narrow ? 8.12e6 : 12.9e6) / fs, beta = 4.0, mid = (len - 1) / 2.0;
   std::vector<double> p(len);
@@ -80,23 +95,28 @@ size_t Resampler::process(const int16_t *iq, size_t pairs, std::complex<float> *
 template <int UP>
 size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float> *out) {
   size_t n_out = 0;
+  float *const osc_r = &work_[OSC_R], *const osc_i = &work_[OSC_I], *const mix_r = &work_[RE], *const mix_i = &work_[IM];
   while (pairs) {
     // mix up to the next multiple of BLOCK (absolute), so any chunking of the input gives the same numbers
     const size_t at = n_ % BLOCK, m = std::min({pairs, size_t(BLOCK - at), size_t(TAPS - 1 + BLOCK - fill_)});
     if (at == 0) {  // a BLOCK begins: the oscillator for its inputs, from the exact phase (it does not drift)
-      ramp(osc_r_.data(), osc_i_.data(), BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
+      ramp(osc_r, osc_i, BLOCK, 2 * M_PI * std::fmod(cycles_per_sample_ * double(n_), 1.0), 2 * M_PI * cycles_per_sample_);
       if (n_) {  // and the mean of the one before into the offset
         const int k = std::min(++dc_blocks_, 64);
         mean_i_ += (double(sum_i_) / BLOCK - mean_i_) / k, mean_q_ += (double(sum_q_) / BLOCK - mean_q_) / k;
         sum_i_ = sum_q_ = 0, dc_blocks_ = k;
       }
     }
-    mix(iq, &osc_r_[at], &osc_i_[at], &re_[fill_], &im_[fill_], int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
+    mix(iq, osc_r + at, osc_i + at, mix_r + fill_, mix_i + fill_, int(m), float(mean_i_), float(mean_q_), sum_i_, sum_q_);
     fill_ += int(m), n_ += m, iq += 2 * m, pairs -= m;
-    // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch
-    for (; t_ / UP < fill_; t_ += DOWN) {
-      const int b = int(t_ / UP), ph = int(t_ % UP);
-      const float *h = &h_[size_t(ph) * TAPS], *xr = &re_[b - (TAPS - 1)], *xi = &im_[b - (TAPS - 1)];
+    // every output whose newest input has arrived: TAPS inputs ending there, through its polyphase branch. b: its
+    // newest input, ph: its branch (t_ = UP b + ph); the output after it is DOWN / UP inputs and DOWN % UP branches
+    // on, one input more where the branch wraps (so no division for each)
+    const float *const hs = h_.data();
+    const long fill = fill_;
+    long b = long(t_ / UP), ph = long(t_ % UP);
+    while (b < fill) {
+      const float *h = hs + ph * TAPS, *xr = mix_r + (b - (TAPS - 1)), *xi = mix_i + (b - (TAPS - 1));
       // four taps at a time (vec.h: as a plain loop of 32, Clang leaves it scalar), into two sums each so the
       // additions do not wait on one another
       f4 re = {}, im = {}, re2 = {}, im2 = {};
@@ -105,16 +125,28 @@ size_t Resampler::process_at(const int16_t *iq, size_t pairs, std::complex<float
         re += hk * load4(xr + k), im += hk * load4(xi + k);
         re2 += hk2 * load4(xr + k + 4), im2 += hk2 * load4(xi + k + 4);
       }
-      out[n_out++] = {sum4(re + re2), sum4(im + im2)};
+      // sum4 of each, (v0 + v1) + (v2 + v3), the two side by side: y[0] the real part's, y[1] the imaginary's
+      const f4 s = pair_sums(re + re2, im + im2), y = pair_sums(s, s);
+      __builtin_memcpy(static_cast<void *>(&out[n_out++]), &y, sizeof out[0]);
+      b += DOWN / UP, ph += DOWN % UP;
+      if (ph >= UP) ph -= UP, b++;
     }
+    t_ = int64_t(b) * UP + ph;
     if (fill_ == TAPS - 1 + BLOCK) {  // keep the last TAPS - 1 as history
-      std::copy(re_.end() - (TAPS - 1), re_.end(), re_.begin());
-      std::copy(im_.end() - (TAPS - 1), im_.end(), im_.begin());
+      std::copy(mix_r + BLOCK, mix_r + BLOCK + (TAPS - 1), mix_r);
+      std::copy(mix_i + BLOCK, mix_i + BLOCK + (TAPS - 1), mix_i);
       t_ -= int64_t(UP) * (fill_ - (TAPS - 1));
       fill_ = TAPS - 1;
     }
   }
   return n_out;
+}
+
+const int16_t *AntennaPrep::process_ahead(int16_t *b, size_t pairs) {
+  if (pairs < SKEW) return process(b, pairs), b;
+  std::copy(held_, held_ + 2 * SKEW, b - 2 * SKEW);
+  std::copy(b + 2 * (pairs - SKEW), b + 2 * pairs, held_);
+  return b - 2 * SKEW;
 }
 
 void AntennaPrep::process(int16_t *b, size_t pairs) {

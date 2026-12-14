@@ -33,7 +33,11 @@
 > by its half second without a picture. Measured in the same file, "Missing samples". When the prefix puts them
 > elsewhere, the window is moved there (`FrontEnd::move_window`: the carrier and the clock kept) where kepyur's locks
 > again over 200 symbols, which the next missing samples often fell among ("Moving the window after missing
-> samples").
+> samples"). A frame that says its mode by the run of the header's kind after its header (540p90 crop, 1080p30)
+> keeps the headers seen in its picture out, as its own (`FrontEnd::own_span`), where after a lock or a move, before
+> two headers whole frames apart showed the frames' rhythm, a header-like run in its picture began a frame of its own;
+> and a header late against the rhythm by no more than its mode's run of the header's kind is that frame's own, seen
+> late, and begins nothing, where two such had been taken for moved frames ("The frames' place after a break").
 >
 > The adapter's DC canceller leaves a notch at the samples' 0 Hz (the carriers 64–80 that kepyur's `frontend` check
 > counts apart, below), which turns a comb carrier within a carrier or so of it by up to 90 degrees against its
@@ -47,6 +51,15 @@
 > combined: one antenna and the scan's HDZero try kept it, on the data carriers of six of the eight R channels and in
 > the empty centre of the other two, and on an empty channel the front end locked onto it 560 times a second. Best's
 > selector still takes each antenna's own out first (`select.h`). Measured in the same file, "The adapter's offset".
+>
+> Blocks received badly can be hidden. With `FrontEnd::set_doubt` each cell's byte carries, above its four stream
+> bits, whether its less sure sign bit and its less sure level bit are in doubt (`doubt.h` `kSignDoubt`,
+> `kLevelDoubt`; and the same two with the noise of the cell's own carrier counted, `kSignDoubtCarrier`,
+> `kLevelDoubtCarrier`), and `decode_rows` with a `Hide` (`blocks.h`) counts, as it parses a block, what its doubted
+> bits would do to it if wrong, and shows a block they would damage much as it was last shown, from the cells the
+> `Hide` keeps of it: a luma block with its unit's colour for at most two frames in a row, a colour block by itself
+> for four, instead of drawing it for a frame from wrong bits. Without them both, the decoder is as it was. The
+> measurements are in fpvDROID's `docs/development.md`, HDZero, "Hiding blocks received badly".
 
 # kepyur-hd native decoder
 

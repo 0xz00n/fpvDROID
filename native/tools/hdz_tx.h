@@ -10,8 +10,10 @@
 //   a quarter of them in each symbol, stepping one quarter down the comb each symbol.
 // - Frames of the mode's length (dsp/hdz/mode.h; 720p60: 426 symbols, every 7th 427): 3 symbols, 13 of four points on
 //   the axes (the header the decoder finds the frame by), then more of the header's kind, as a real VTX sends them: 3
-//   (720p60, to symbol 18), 19 (1080p30, to 34), 39 (540p90 crop, to 54), 22 or 23 (540p90 and 540p60, to 37 or 38:
-//   540p90's to 37 in the first four frames after a long one, 540p60's in two frames of 60, each after a long one),
+//   (720p60, to symbol 18), 19 (1080p30, to 34; in stretches of frames the header of every fourth, the long one,
+//   comes a symbol late and its picture where it always does, so 18 after it: header_late), 39 (540p90 crop, to 54),
+//   22 or 23 (540p90 and 540p60, to 37 or 38: 540p90's to 37 in the first four frames after a long one, 540p60's in
+//   two frames of 60, each after a long one),
 //   and for 960x720p60, not measured, as many as its cells leave room for, in front as 540p90 crop's (header_end: to
 //   57; the decoder is told its picture may begin at 19, and must pass over the rest); then the picture: its cells on
 //   each symbol's data carriers from the highest down (tables.h DATA_CELL), XORed with the pattern, as 16QAM on levels
@@ -244,14 +246,25 @@ inline int header_end(const hdz::Mode &m, int frame) {
   if (&m == &hdz::k960x720p60) return 58;
   if (&m == &hdz::k540p90) return frame % m.long_every < 4 ? 38 : 39;  // (frame long_every - 1 is the long one)
   if (&m == &hdz::k540p60) return frame % 30 == 12 ? 38 : 39;  // (frames 12 and 42 of 60 come after a long one)
+  if (&m == &hdz::k1080p30) return 35;  // (34 from the header's start in a frame whose header is late: below)
   return m.picture_from;
 }
 
+// Whether frame number `frame`'s header comes a symbol late: the frame before's last cells in its symbol 3, the
+// header's 13 from 4 on, the picture where it is in every frame. A real 1080p30 VTX's does through stretches of
+// frames, in the long frame of each cycle of four (mode.h: 6 to 11 cycles with it, then 6 to 10 without, on one
+// recording): here through every other three cycles, the first three without.
+inline bool header_late(const hdz::Mode &m, int frame) {
+  return &m == &hdz::k1080p30 && frame % m.long_every == m.long_every - 1 && frame / (3 * m.long_every) % 2 == 1;
+}
+
 // Whether frame number `frame`'s symbol fsym carries cells of the picture stream; the others are of the header's
-// kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it).
-inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym) {
+// kind. sym: the symbol's number among all the transmitter has sent (540p90 crop's odd symbols go by it); late: the
+// frame's header comes a symbol late (header_late, or as Options::late has it).
+inline bool carries_cells(const hdz::Mode &m, int frame, int fsym, uint64_t sym, bool late) {
   const bool as_crop90 = &m == &hdz::k540p90crop || &m == &hdz::k540p60;
-  if (fsym <= hdz::TAIL_END) return as_crop90 || fsym == hdz::TAIL_END;  // the frame before's last cells
+  const int tail = hdz::TAIL_END + late;
+  if (fsym <= tail) return as_crop90 || fsym == tail;  // the frame before's last cells
   const int from = header_end(m, frame);
   if (fsym < from) return false;  // the header
   // the picture, less its odd symbols
@@ -335,7 +348,13 @@ struct Options {
   // down at about +-50 kHz: MEASURED on the owner's recordings of 2026-12-05), a high pass of one pole at this corner
   // (Hz); 0: none.
   double dc_notch_hz = 0;
+  // Symbols sent of the header's kind in place of picture symbols, by the frame's number and the symbol's in it: a
+  // header-like run inside a picture, as a fade's turned symbols read on the phone's recordings. They carry no cells:
+  // the frame's stream goes on after them, and its last cells, for which the frame has no room then, are not sent.
+  // Empty: none.
+  std::function<bool(int frame, int symbol)> header_kind;
   std::function<Picture(int frame)> picture;  // empty: test_card (of the mode)
+  std::function<bool(int frame)> late;        // the frames whose header comes a symbol late; empty: header_late
   uint64_t seed = 1;
 };
 
@@ -346,6 +365,8 @@ public:
 
   explicit Transmitter(Options o) : _o(std::move(o)), _rng(_o.seed), _h(size_t(kPhases + 1) * kTaps) {
     if (!_o.picture) _o.picture = [m = _o.mode](int f) { return test_card(f, *m); };
+    if (!_o.late) _o.late = [m = _o.mode](int f) { return header_late(*m, f); };
+    if (!_o.header_kind) _o.header_kind = [](int, int) { return false; };
     if (_o.status >= 0) _link.emplace(uint8_t(_o.status), uint8_t(_o.ratio));
     // windowed sinc, cut off at the OFDM's Nyquist (27 MS/s: 13.5 MHz): flat to the outermost carrier (11.7 MHz), 60
     // dB down from 15.3 MHz, where the images of the 27 MS/s samples start (Kaiser, beta 5.65); the narrow band's in
@@ -446,7 +467,7 @@ private:
     // until then the stream is still the frame before's: what its picture symbols had no room for goes in this
     // frame's first symbols.
     if (_fsym == header_end(m, _frame)) encode(_o.picture(_frame), m, _cells), _ncell = 0;
-    const bool cells = carries_cells(m, _frame, _fsym, _sym);
+    const bool cells = carries_cells(m, _frame, _fsym, _sym, _o.late(_frame)) && !_o.header_kind(_frame, _fsym);
     std::uniform_int_distribution<unsigned> bits16(0, 15);
     std::uniform_int_distribution<int> coin(0, 1);
     cf v[N] = {};

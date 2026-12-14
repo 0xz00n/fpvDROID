@@ -32,15 +32,6 @@ void calm_thread(const char *what);
 // cpufreq/scaling_cur_freq). -1: not readable (no such core or file, or not Linux).
 long core_value(int cpu, const char *leaf);
 
-// For HDZero's front-end thread (kepyur's radio/cores.h), which no core but a phone's fastest runs with room to spare
-// (dsp/hdz/README.md): the core with the highest top clock, -1 if none is readable; alone: whether no other core is as
-// fast (a Quest 3S has four alike). Android resets a thread's affinity whenever it moves the app between cpusets, so a
-// pin has to be put back, not set once: keep_on_core pins the calling thread to cpu unless it already is, alone, and
-// says whether it changed anything; any_core undoes it.
-int fastest_core(bool *alone = nullptr);
-bool keep_on_core(int cpu);
-void any_core();
-
 // A chip's cores by name, from each core's capacity (the kernel's cpu_capacity, else its top clock):
 //   fast     all but the slowest kind, where at least two are left: the cores a CoreKeeper keeps a thread on
 //   fastest  the one core faster than all the others (a Pixel 8 Pro's cpu8); none where several are as fast (an LG
@@ -113,6 +104,62 @@ class CoreKeeper {
  private:
   std::string _what, _why;
   KeepRule _rule;
+};
+
+// Whether an HDZero watch's front-end thread is pinned to the fastest core: decided again at every look its CorePin
+// (below) takes, ten a second, from the debug switch and from the clock that core may run at.
+//
+// The pin is for a phone with one core faster than all the others (a Pixel 8 Pro's cpu8): the one core with room to
+// spare for the front end (dsp/hdz/README.md). Android keeps the USB stream thread on that core too, 63 to 68 % of it
+// and mostly in the kernel, so pinned the two share it, the core 84 to 96 % busy. At its full 2.91 GHz that goes well
+// (0 to 96 banks lost in a run of a minute or less, about what unpinned runs lose). But the phone lowers the clock
+// the core is allowed (cpufreq's scaling_max_freq) as it warms, from a battery at about 32 C with its thermal status
+// still 0, and at 1.9 to 2.4 GHz the two do not always fit on it: two of five such runs pinned had a storm of lost
+// banks (2441 in 44 s; 6960 in a minute, 0 to 9 fps for 15 s at 1.9 GHz), where three unpinned on the phone as warm,
+// the front end on a mid core, lost 1 to 126 banks and held 60 fps (720p60, 2026-12-11; 1080p30 on 2026-12-09: 542
+// banks lost and 2 fps pinned, 151 and 29 fps unpinned). So the thread is pinned only while the core is allowed kFull
+// of its top clock or more: a step down to 2850 MHz keeps it, 2687 and under let it go. The pin goes at the first look
+// that finds less, and comes back when kBackLooks looks in a row have found the clock whole again: a phone on the edge
+// of throttling takes the clock away and gives it back by the second, and the thread should not change cores as
+// often. A change of pin is a change of the thread's affinity and nothing else: no queue, no decoder and nothing of
+// the stream is touched by it.
+struct PinRule {
+  static constexpr double kFull = 0.95;  // of the core's top clock (cpufreq's cpuinfo_max_freq)
+  static constexpr int kBackLooks = 50;  // 5 s
+  bool pinned = false;
+  int whole = kBackLooks - 1;  // looks in a row that found the clock whole (as made: the first look decides)
+
+  // The rule one look on. mode: the debug switch KP_HDZ_PIN (HdzWatch::Settings::pin: 1 always, 0 never, -1 by the
+  // clock); alone: one core is faster than all the others; allowed: the clock that core may run at now, as a share of
+  // its top clock (1 where it cannot be read: then as if nothing lowered it).
+  PinRule after(int mode, bool alone, double allowed) const;
+};
+
+// HDZero's front-end thread's place (kepyur's radio/cores.h). One core faster than the rest by its top clock (a
+// phone's X925, the only one with room for the front end: dsp/hdz/README.md): the thread is pinned to it for as long
+// as PinRule says. Otherwise, and while the rule has let it off, it is only kept off the slow cores (a CoreKeeper):
+// pinned to one of four alike (a Quest 3S), the thread stood still for milliseconds whenever that core was given to
+// something else. Made on the thread itself, which then calls keep() ten times a second: Android resets a thread's
+// affinity whenever it moves the app between cpusets, as often as every second (vivo X200 Pro), so a pin has to be
+// put back, not set once. Linux and Android only.
+class CorePin {
+ public:
+  explicit CorePin(bool fast_cores);  // fast_cores: as for a CoreKeeper (KP_FAST_CPUS)
+  // The calling thread where mode (as for PinRule::after) and the rule want it. When the clock moved it, the log says
+  // so: "let off cpu8", "back on cpu8", or at the first look "kept off cpu8". True: the thread had been moved off its
+  // core, or off the fast cores where it is not pinned, and was put back.
+  bool keep(int mode);
+  int core() const { return _core; }
+
+ private:
+  const bool _fast_cores;
+  bool _alone = false;  // no other core is as fast as _fastest
+  int _fastest = -1;    // the core with the highest top clock (-1: none readable)
+  long _top_khz = -1;   // its top clock (0 or less: the rule takes the clock it may run at for whole)
+  PinRule _rule;
+  int _mode = -1;     // the mode at the look before
+  int _core = -2;     // where the thread is kept: the fastest core, -1 not pinned, -2 not decided yet
+  CoreKeeper _cores;  // while it is not pinned: off the slow cores
 };
 
 // What the calling thread has cost since it started, by the OS's own count: its time on a core in its own code and

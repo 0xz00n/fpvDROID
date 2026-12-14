@@ -41,10 +41,12 @@ void DisplayTiming::detach() {
   _comp_timing = nullptr;
 }
 
-uint64_t DisplayTiming::next_frame_id() const {
+uint64_t DisplayTiming::frame_number() const {
   EGLuint64KHR id = 0;
-  return _frame_times && _next_id(_dpy, _surf, &id) ? id : 0;
+  return _next_id && _next_id(_dpy, _surf, &id) ? id : 0;
 }
+
+uint64_t DisplayTiming::next_frame_id() const { return _frame_times ? frame_number() : 0; }
 
 int64_t DisplayTiming::shown_at(uint64_t id) const {
   const EGLint what = EGL_DISPLAY_PRESENT_TIME_ANDROID;

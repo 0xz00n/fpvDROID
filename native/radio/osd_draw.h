@@ -27,8 +27,9 @@ public:
   // thread. False: too small (nothing is drawn).
   bool set_font(const uint32_t *argb, int w, int h);
   bool has_font() const;
-  // Into a w x h picture of RGBX bytes (HDZero's 960 x 720): the screen in osd. Only cells that are not empty, and of
-  // those only the glyph's pixels that are not transparent, are written.
+  // Into a w x h picture of RGBX bytes (HDZero's 960 x 720): the screen in osd. Only cells that are not empty are
+  // touched, and of those only the glyph's pixels that are not transparent change (the others are written back as
+  // they were: the picture must be the caller's alone while this runs).
   void draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h) const { draw(osd, rgbx, w, h, 0, h); }
   // ... into its lines y0 <= y < y1 only (a strip of a picture that comes in strips)
   void draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, int y1) const;

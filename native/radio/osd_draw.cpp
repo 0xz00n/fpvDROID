@@ -40,23 +40,46 @@ void OsdPainter::draw(const hdz::Osd &osd, uint8_t *rgbx, int w, int h, int y0, 
   const int oy = osd.rows == 18 ? 40 : 360 - osd.rows * kGlyphH / 2;
   const int from = std::max(y0, 0), to = std::min(y1, h);
   const int rows = std::min(osd.rows, int(hdz::Osd::ROWS)), cols = std::min(osd.cols, int(hdz::Osd::COLS));
-  for (int r = 0; r < rows; r++)
+  // the cells' edges in the picture: column c is pixels px[c] to px[c + 1], row r lines py[r] to py[r + 1]
+  int px[hdz::Osd::COLS + 1], py[hdz::Osd::ROWS + 1], wide = 0, tall = 0;
+  for (int c = 0; c <= cols; c++) px[c] = int((ox + c * kGlyphW) * sx);
+  for (int r = 0; r <= rows; r++) py[r] = int((oy + r * kGlyphH) * sy);
+  for (int c = 0; c < cols; c++) wide = std::max(wide, px[c + 1] - px[c]);
+  for (int r = 0; r < rows; r++) tall = std::max(tall, py[r + 1] - py[r]);
+  // A cell's pixel shows the glyph's pixel under its middle: which glyph column for the cell's d-th column (gx[d]),
+  // which glyph line for its d-th line (gy[d]). The same for every cell, so worked out once a call: with the two
+  // divisions done for every pixel a screen of characters took twice as long to draw.
+  uint8_t small[256];
+  std::vector<uint8_t> large;  // (for a picture several times the goggles' screen: none of HDZero's)
+  uint8_t *gx = small;
+  if (wide + tall > int(sizeof small)) large.resize(size_t(wide) + tall), gx = large.data();
+  uint8_t *gy = gx + wide;
+  for (int d = 0; d < wide; d++) gx[d] = uint8_t(std::min(kGlyphW - 1, int((d + 0.5f) / sx)));
+  for (int d = 0; d < tall; d++) gy[d] = uint8_t(std::min(kGlyphH - 1, int((d + 0.5f) / sy)));
+  for (int r = 0; r < rows; r++) {
+    const int ya = std::max(py[r], from), yb = std::min(py[r + 1], to);
+    if (ya >= yb) continue;  // a row outside these lines
     for (int c = 0; c < cols; c++) {
       const int v = osd.cell[r][c] & (kGlyphs - 1);
       if (v == 0) continue;
       const uint32_t *g = &font->px[size_t(v) * kGlyphH * kGlyphW];
-      // the cell's pixels in the picture, each from the glyph's pixel under its middle
-      const int px0 = int((ox + c * kGlyphW) * sx), px1 = int((ox + (c + 1) * kGlyphW) * sx);
-      const int py0 = int((oy + r * kGlyphH) * sy), py1 = int((oy + (r + 1) * kGlyphH) * sy);
-      for (int y = std::max(py0, from); y < std::min(py1, to); y++) {
-        const int gy = std::min(kGlyphH - 1, int((y - py0 + 0.5f) / sy));
-        uint8_t *row = rgbx + size_t(y) * w * 4;
-        for (int x = std::max(px0, 0); x < std::min(px1, w); x++) {
-          const uint32_t p = g[gy * kGlyphW + std::min(kGlyphW - 1, int((x - px0 + 0.5f) / sx))];
-          if (p) std::memcpy(row + 4 * x, &p, 4);
+      const int xa = std::max(px[c], 0), xb = std::min(px[c + 1], w);
+      if (xa >= xb) continue;
+      for (int y = ya; y < yb; y++) {
+        const uint32_t *line = g + gy[y - py[r]] * kGlyphW;
+        const uint8_t *col = gx + (xa - px[c]);
+        uint8_t *at = rgbx + (size_t(y) * w + xa) * 4, *const end = at + size_t(xb - xa) * 4;
+        // no branch on a pixel being transparent (as good as random along a glyph's line): the picture's own pixel
+        // is written back
+        for (; at != end; at += 4, col++) {
+          uint32_t p;
+          std::memcpy(&p, at, 4);
+          if (const uint32_t q = line[*col]) p = q;
+          std::memcpy(at, &p, 4);
         }
       }
     }
+  }
 }
 
 }  // namespace kp

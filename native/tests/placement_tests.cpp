@@ -209,6 +209,61 @@ static void fewer_cores_than_wanted() {
   CHECK(phone.quiet(rule, 5));
 }
 
+// HDZero's front-end thread's pin (PinRule), a look every 0.1 s: on the fastest core while that core may run at its
+// full clock, off it at the first look that finds the clock held back, back on once the clock has been whole for
+// kBackLooks looks in a row; the debug switch forces it either way, and where no core is faster than the others there
+// is no pin. The clocks are a Pixel 8 Pro's cpu8: 2914 MHz at the top, 2850, 2687 and 1885 as heat takes it down.
+static void the_front_ends_pin() {
+  const auto share = [](double mhz) { return mhz / 2914; };
+  const auto looks = [](PinRule r, int n, int mode, bool alone, double allowed) {
+    for (int i = 0; i < n; i++) r = r.after(mode, alone, allowed);
+    return r;
+  };
+  const int kBack = PinRule::kBackLooks;
+  // a watch begun on a cool phone: pinned with its first look, and for as long as the clock is whole
+  PinRule r = PinRule().after(-1, true, share(2914));
+  CHECK(r.pinned);
+  CHECK(looks(r, 1000, -1, true, share(2914)).pinned);
+  CHECK(looks(r, 1000, -1, true, share(2850)).pinned);  // a step down the core's table, 2 %: still whole
+  CHECK(PinRule::kFull > share(2687) && PinRule::kFull <= share(2850));
+  // the clock held back (the runs that lost the picture were at 1885 to 2363): off at that look
+  r = r.after(-1, true, share(1885));
+  CHECK(!r.pinned);
+  CHECK(!looks(PinRule().after(-1, true, 1), 1, -1, true, share(2687)).pinned);  // 8 % down is enough
+  // whole again: not before kBackLooks looks in a row
+  CHECK(!looks(r, kBack - 1, -1, true, share(2914)).pinned);
+  CHECK(looks(r, kBack, -1, true, share(2914)).pinned);
+  // a clock that comes and goes (a second whole, a look held back) never brings the pin back; nor does it flap
+  PinRule edge = r;
+  int changes = 0;
+  for (int i = 0; i < 3000; i++) {
+    const PinRule next = edge.after(-1, true, i % 11 == 10 ? share(2687) : share(2914));
+    changes += next.pinned != edge.pinned;
+    edge = next;
+  }
+  CHECK(!edge.pinned && changes == 0);
+  // ... and one that is whole five seconds in six changes the pin once each way in those six
+  edge = r, changes = 0;
+  for (int i = 0; i < 3000; i++) {
+    const PinRule next = edge.after(-1, true, i % 60 >= 50 ? share(2687) : share(2914));
+    changes += next.pinned != edge.pinned;
+    edge = next;
+  }
+  CHECK(changes >= 98 && changes <= 100);
+  // a watch begun on a warm phone: not pinned until the clock has been whole that long
+  r = PinRule().after(-1, true, share(1885));
+  CHECK(!r.pinned && !looks(r, kBack - 1, -1, true, 1).pinned && looks(r, kBack, -1, true, 1).pinned);
+  // a clock that cannot be read counts as whole (the caller gives 1), as before there was this rule
+  CHECK(PinRule().after(-1, true, 1).pinned);
+  // no core faster than the others: never by itself
+  CHECK(!looks(PinRule(), 100, -1, false, 1).pinned);
+  // forced: always, whatever the clock or the cores; never, likewise; and back to the rule, the first look decides
+  CHECK(looks(PinRule(), 3, 1, true, share(1885)).pinned && looks(PinRule(), 3, 1, false, share(1885)).pinned);
+  CHECK(!looks(PinRule(), 3, 0, true, 1).pinned && !looks(looks(PinRule(), 3, 1, true, 1), 1, 0, true, 1).pinned);
+  CHECK(looks(looks(PinRule(), 3, 0, true, 1), 1, -1, true, 1).pinned);
+  CHECK(!looks(looks(PinRule(), 3, 1, true, 1), 1, -1, true, share(1885)).pinned);
+}
+
 // HDZero's front end on a Pixel 8 Pro: kept on the fast cores, then pinned to the fastest by its own rule. The
 // keeper leaves the pin alone; when the rule lets go of the pin, a new keeper starts and nothing counts as put back.
 static void a_thread_pinned_on_purpose() {
@@ -392,6 +447,7 @@ int main() {
   a_trip_on_a_kernel_that_remembers();
   opened_while_not_in_front();
   fewer_cores_than_wanted();
+  the_front_ends_pin();
   a_thread_pinned_on_purpose();
   left_to_the_os();
   the_stream_thread_beside();

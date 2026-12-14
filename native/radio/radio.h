@@ -88,8 +88,8 @@ public:
   // The rate watch uses (1 = 40 MS/s, the default; 2 = 20 MS/s). A change also clears a 20 MS/s fallback, even
   // one that holds over reopens (FallbackPolicy::watch_rate_set); the same rate again changes nothing.
   bool set_watch_rate(int rate_sel);
-  // Gain: fixed, in dB (CCA off, IGI pinned). < 0 = chosen here (gain_control.h: the gain the chip idles at, and
-  // its least while a watched stream is clipped; for HDZero the gain that keeps the samples at its level,
+  // Gain: fixed, in dB (CCA off, IGI pinned). < 0 = chosen here (gain_control.h: 30 dB, or 15 or 0 while the
+  // watched stream would reach the receiver's ceiling; for HDZero the gain that keeps the samples at its level,
   // hdz_gain.h; the change is written to the chip while the stream runs, without a restart); the chip's own gain
   // control is never on (it steps on FM video and each step draws a black streak).
   bool set_gain(double db) { return _gain.set_by_hand(db); }
@@ -108,8 +108,12 @@ public:
   // whether it is drawn (on by default; without a font it is not). Any thread, at once.
   bool set_osd_font(const uint32_t *argb, int w, int h) { return _hdz_settings.osd.set_font(argb, w, h); }
   void set_osd_shown(bool on) { _hdz_settings.osd_shown = on; }
+  // HDZero: blocks received badly keep the picture before for a frame or two instead of flashing (on by default:
+  // HdzWatch::Settings::hide). Any thread, from the next picture rows.
+  void set_hdz_hide(bool on) { _hdz_settings.hide = on; }
   // Debug, HDZero (KP_HDZ_PIN): its front-end thread on the fastest core: 1 always, 0 never, -1 (the default) when
-  // one core is faster than all the others. Takes effect within 0.1 s.
+  // one core is faster than all the others and may run at its full clock (thread_placement.h PinRule). Takes effect
+  // within 0.1 s.
   void set_hdz_pin(int mode) { _hdz_settings.pin = mode; }
   // The decoder's picture switches (video.h), for the watch that is running and those after it. Takes effect
   // within a line of video (no retune). Any thread.
@@ -177,6 +181,7 @@ private:
     uint32_t gen;
     double fs, centre_hz, shift_hz;
     double t_sampled;  // when its last sample was taken (steady clock, s): it came in, less the adapter's shipping
+    double gain_db;    // the gain the chip took it at (wifi-sdr's stamp, BankMeta::gain_db; < 0: not known)
     // It is of the stream tuned to hz at `rate`: not one from before the retune, or the change of rate.
     bool tuned_to(double hz, double rate) const { return std::fabs(centre_hz + shift_hz - hz) <= 1e3 && fs == rate; }
   };
@@ -200,9 +205,11 @@ private:
   bool blocks_lost(const Bank &b, int64_t t_ms);
   void fall_back(double hz);
   void take_diversity(double fs);
-  void watch_laid_out(const Bank &b, bool repair, int64_t t_ms);
-  void watch_from_words(const Bank &b, int64_t t_ms);
-  void watch_gain(const GainControl::Looked &a, const GainControl::Looked *b, int64_t t_ms);
+  void watch_laid_out(const Bank &b, double at_db, bool repair, int64_t t_ms);
+  void watch_from_words(const Bank &b, double at_db, int64_t t_ms);
+  double repair_gain(double at_db) const;
+  void watch_gain(const Bank &b, const GainControl::Looked &a, const GainControl::Looked *lb, double at_db,
+                  int64_t t_ms);
   double write_watch_gain();
   std::vector<cf> &path_b(const Bank &b);
   void record_bank(const Bank &b);
@@ -308,6 +315,7 @@ private:
   // (path_b(), watch_laid_out()).
   std::vector<cf> _iq, _iqb;
   bool _iqb_fresh = false;    // _iqb is this bank's
+  StampedGain _stamps;  // the gain each watched bank was taken at
   // Blind spot repair: the adapter's DC filter undone, each path's samples by a stage of their own. Its setters
   // are for any thread, the rest is this thread's (blind_spot_repair.h).
   BlindSpotRepair _repair;

@@ -327,6 +327,19 @@ class MainActivityScenariosTest : AppHarness() {
     }
 
     @Test
+    fun theHdzeroHideSwitchReachesTheEngine() {
+        running()
+        assertEquals("on unless it was set", true, fake.hdzHide)
+        showTab("Picture")
+        click(control("HDZero hide bad blocks"))
+        assertEquals(false, fake.hdzHide)
+        assertFalse(savedSettings().hdzHide)
+        click(control("HDZero hide bad blocks"))
+        assertEquals(true, fake.hdzHide)
+        assertTrue(savedSettings().hdzHide)
+    }
+
+    @Test
     fun signalSettingsReachTheEngine() {
         running()
         showTab("Signal")

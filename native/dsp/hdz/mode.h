@@ -27,7 +27,15 @@
 // VTX's frames keep the camera's time, 30.0005 Hz, which no fixed cycle of symbols matches); its header's kind runs to
 // symbol 34 (some of 20 to 34 neither kind), so the picture starts at 35; inside it about 21 symbols of the header's
 // kind, as many as the picture leaves spare, placed unevenly; 1440 x 1080 (4:3, 90 units in 135 rows) in smaller
-// units: 54 cells, two brightness blocks of 19 and the colour's halves of 8 (720p60: 62, 22 and 9).
+// units: 54 cells, two brightness blocks of 19 and the colour's halves of 8 (720p60: 62, 22 and 9). Its headers and its
+// pictures keep that time each by itself (MEASURED on the same recording, 2026-12-11, frame by frame from how the
+// symbols' cells lie): through stretches of frames (8 cycles of four, then 10 without, 11 with, 10 without, 9 with, 6
+// without, 6 with) the header of the frame that is long by the pictures' count comes a symbol late, 853 symbols after
+// the header before it, the frame before's last cells in what is its symbol 3 by that count, and its picture where the
+// pictures' cycle has it: at symbol 34 from that header's start (35 of 239 frames, each of the 34 whose next frame
+// shows it the long one; on rec-214144, a weak signal, 10 of 79). So 1080p30's pictures are taken from 34, the earliest
+// they begin, as 540p90's are from 38 (PictureStart), and a frame the front end begins on schedule can have its header
+// end a symbol later (FrontEnd::start_frame).
 //
 // A frame's stream does not end with its own symbols (every mode; kepyur's decoder stopped at the last whole unit of
 // them and left the last row's last units out). Its picture symbols carry 406 symbols' cells in 720p60 (19 to 425,
@@ -136,7 +144,7 @@ struct Mode {
 inline constexpr Mode k720p60{"720p60", 426, 7, 17, true, 960, 720, 90, 60, kUnit62, Band::Wide, Aspect::Camera};
 inline constexpr Mode k540p90crop{"540p90 crop", 284, 11, 55, true, 720, 536, 67, 45, kUnit62, Band::Wide,
                                   Aspect::Standard};
-inline constexpr Mode k1080p30{"1080p30", 852, 4, 35, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
+inline constexpr Mode k1080p30{"1080p30", 852, 4, 34, true, 1440, 1080, 135, 90, kUnit54, Band::Wide, Aspect::Wide};
 inline constexpr Mode k960x720p60{"960x720p60", 426, 12, 19, false, 960, 720, 90, 60, kUnit56, Band::Wide,
                                   Aspect::Camera};
 inline constexpr Mode k540p90{"540p90", 284, 11, 38, true, 720, 536, 67, 45, kUnit66, Band::Wide, Aspect::Standard};
@@ -281,6 +289,11 @@ class VtxMode {
   // The frame under way has said its mode (by its symbol 26 or 50). One begun without its header is not read, and
   // never does.
   bool frame_said() const { return said_ != nullptr; }
+  // ... and said mode() itself, a mode whose run of the header's kind goes on past the symbols its reading begins with
+  // (540p90 crop, 1080p30): which a frame begun at a header-like run inside a picture never says, picture symbols
+  // following the run (it reads as 720p60: so a 720p60 frame's word proves no header, nor does that of a mode the
+  // symbols do not tell)
+  bool frame_says_long_header() const { return said_ == &mode() && mode().picture_from > ModeReader::SHORT_TO; }
   // The last frame read said mode(). Only then may frames be started on schedule, their header not seen: a 1080p30
   // frame is three of 540p90 crop's and two of 720p60's, so its headers fit their schedules too, and frames started
   // on those would be its picture's middle.
@@ -305,67 +318,107 @@ class VtxMode {
 // can take one of them, of the header's kind, for picture and move all the frame's cells: 540p90's and 540p60's
 // begin at 38 in some frames and at 39 in the others, so a frame that begins at 39 has its symbol 38 open (MEASURED
 // on a 540p90 recording with noise added to 10 dB, five draws of it, on v0.1.1: 7 to 12 frames of 85 moved so,
-// against 31 to 41 taken from symbol 19 and 14 to 27 from the median below; and since a symbol's kind is told by how
-// its cells lie, symbol_kind.h picture_cells, the frames that came as static: 14 to 21 of the 60 given, against half
-// to all of them from 19 and 17 to 59 from the median). Taken from a later symbol, every frame that begins earlier
-// loses that symbol's cells and has the rest moved, noise or not: from 39, 540p90's frames that begin at 38 (two or
-// four in its cycle of 11) came as static, 9 to 19 a second, and 540p60's two in 59; so the earliest start is the
-// floor, even where it is rare. A VTX whose pictures begin earlier than its mode's picture_from would have those
-// frames cut the same way. One whose picture_from was not measured (960x720p60) has its picture taken from there
-// (symbol 19) until five frames' pictures have begun, then from the median of where the last 15 began (one symbol
-// earlier took the header's last symbol in now and then). (It came for the synthetic transmitter at 8 dB: taken from
-// 19 throughout, 960x720p60's 39 symbols of the header's kind after its header, which the transmitter sends as 540p90
-// crop's are sent, gave a frame here and there whose cells were moved. That transmitter no longer shows it, since
-// picture_cells: no frame moved with or without the learning, at 8 and 10 dB, eight seeds; kp_hdz_rules_tests holds
-// the rule. What a floor that far under the pictures costs a real VTX's frames is the recording above taken from 19,
-// 0 to 5 of its 65 frames at 12 dB and half to all at 10; 540p90's other two recordings lost none to it down to 10
-// dB, and 540p60's one frame of 59 there in two draws of five.) A median serves a mode whose pictures begin at one
-// symbol only: one that begins at two by turns is cut in the frames that begin at the earlier, as 540p90 was when it
-// was learned. Nor do 15 frames tell such a start from noise: the earliest start that two of them shared took in the
-// header's last symbol, where noise most often starts a picture early, and moved frames of the synthetic 960x720p60
-// at 8 dB. So the cure for a mode whose pictures begin at more than one symbol is to measure it, as 540p90 and 540p60
-// were.
+// against 31 to 41 taken from symbol 19 and 14 to 27 from the median of the last frames' starts, as a start was
+// learned then; and since a symbol's kind is told by how its cells lie, symbol_kind.h picture_cells, the frames that
+// came as static: 14 to 21 of the 60 given, against half to all of them from 19 and 17 to 59 from that median; and
+// since a symbol before the frame's picture has begun whose points lie on the axes is the header's, symbol_kind.h
+// Place::Before: on a 1080p30 recording with noise added to 8 dB the header's last symbol was taken for picture in
+// half the frames without it, in 1 of 100 with it; on the three 540p90 recordings and 540p60's, each eight times in
+// a row with noise from the first sample, three draws, on main 7e85302: the same frames from 12 dB up and on two of
+// them at every level, and at 10 and 8 dB on the other two 0 to 8 fewer of about 680 static, none more). Taken from
+// a later symbol, every frame that begins earlier loses that symbol's cells and has the rest moved, noise or not:
+// from 39, 540p90's frames that begin at 38 (two or four in its cycle of 11) came as static, 9 to 19 a second, and
+// 540p60's two in 59; so the earliest start is the floor, even where it is rare. A VTX whose pictures begin earlier
+// than its mode's picture_from would have those frames cut the same way.
+//
+// One whose picture_from was not measured (960x720p60) has its pictures taken from there (symbol 19) while the front
+// end learns where they begin, and after that from the earliest symbol a share of its frames' pictures began at (one
+// frame in SHARE, two at least), once ENOUGH frames have taught. A VTX does not change its format in flight, so what
+// is learned is kept for as long as the mode stands, through fades and lost locks, and a frame teaches only when it
+// began at its header and the signal is clean (SymbolKinds::quiet). In noise a picture seems to begin early or late
+// (MEASURED on the 540p90 recording above: every frame's start told right clean and at 16 dB, one of 86 wrong at 14
+// dB, one of 81 at 12, 15 of 63 at 10, at ten symbols from 19 to 37), and noise is when the floor is wanted, not when
+// it can be found. The earliest start, the floor above, and not the commonest: learned as the median of the last 15
+// frames' starts, 540p90's settled at the later of its two, and 15 frames do not tell a start few frames have from
+// noise. An earlier start that shows later is taken as soon as it has its share; a later one only when the start it
+// has is down to half a share: a frame cut is the worse mistake. The counts are halved when FULL frames have taught,
+// which leaves the shares as they were.
+// (The synthetic transmitter's 960x720p60 has 39 symbols of the header's kind from 19 on. Noise alone takes none of
+// them for picture, at 8 and 10 dB, eight seeds; a dip over them does: kp_hdz_tests
+// a_start_learned_and_kept_through_noise. kp_hdz_rules_tests holds the rule.)
+//
+// MEASURED on 540p90 and 540p60 as if they had not been measured (picture_from 19, learned), on main 1b94654: each of
+// the four recordings eight times in a row with both antennas, 4 s clean, then 4 s with noise added, five draws. What
+// is learned is the measured floor: in every draw of the three 540p90 recordings as many frames of the noisy 4 s came
+// as static as from 38 (on the weakest, in the first draw, the same frames to the byte, clean and at 14, 12 and 10 dB).
+// On the weakest of them none of 348 at 12 dB and 0 to 6 at 10 dB, where from 19 with nothing learned 0 to 3 and 28 to
+// 49 did and from the median 123 and 123 to 127; on the other two 0 to 2 down to 10 dB, as from 38 and from 19, where
+// the median left 48 to 50 and 105 of about 340. Clean, no frame is cut (as many come as static as from 38 and from 19:
+// none, but 7 of Wall's 673), where the median cut 105 to 236 of 540p90's 680 and 16 of 540p60's 472. 540p60's start is
+// learned in its first 4.3 s of a clean signal (256 frames), and at 14 to 10 dB its frames come whole from 19 as from
+// 38, so these runs do not tell its floor. With the noise there from the first sample nothing is learned on the weakest
+// recording at 12 dB and under, and its frames are those taken from 19: 5 to 14 of 674 static at 12 dB, where from 38
+// has 0 to 1 and the median 233. So a watch begun in a weak signal has no floor until it has had some seconds of a
+// clean one.
 class PictureStart {
  public:
   explicit PictureStart(const Mode &m) { mode(m); }
   // The frames go by m from now on: what was learned of another mode goes.
-  void mode(const Mode &m) {
+  [[gnu::noinline]] void mode(const Mode &m) {
     first_ = from_ = m.picture_from;
     learn_ = !m.measured, n_ = 0;
+    std::fill(std::begin(began_), std::end(began_), uint16_t(0));
   }
-  void frame_begins() { run_ = 0; }  // a frame begins: its picture has not
-  // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. A frame begun on schedule
-  // (`header` false) may be a symbol off: where its picture begins is not learned from.
-  void symbol(int s, bool picture, bool header) {
+  // A frame begins, its picture has not: at its header, or on schedule (`header` false). Where the picture of one begun
+  // on schedule begins is not learned from: it may be a symbol off (and its header, should it show a symbol later,
+  // leaves it where it began: FrontEnd::start_frame).
+  void frame_begins(bool header) { run_ = 0, header_ = header; }
+  // The frame's symbol s (from the mode's picture_from on): a picture symbol or not. `quiet`: the signal is clean
+  // (SymbolKinds::quiet); where the picture of a frame begun at its header begins is learned from then only.
+  void symbol(int s, bool picture, bool quiet) {
     if (run_ >= 3) return;
     run_ = picture ? run_ + 1 : 0;
-    if (run_ == 3 && header && learn_) began(s - 2);
+    if (run_ == 3 && header_ && quiet && learn_) began(s - 2);
   }
   bool begun() const { return run_ >= 3; }  // the frame's picture has begun
   int from() const { return from_; }        // the first symbol of a frame its cells are taken from
 
+  static constexpr int SPAN = 64;          // symbols from picture_from on a start is counted at (later: as the last)
+  static constexpr unsigned ENOUGH = 256;  // frames learned from before the pictures are taken from a later symbol
+  static constexpr unsigned SHARE = 256;   // a start counts when a 256th of those frames began there (two at least)
+  static constexpr unsigned FULL = 4096;   // frames at which the counts are halved (the shares stay)
+  // The SPAN counts add up to the frames that have taught: once ENOUGH have, one of them has its share; and halved,
+  // they still add up to more than ENOUGH, so the ENOUGH-th frame comes once a mode
+  static_assert(SPAN <= SHARE && 2 * SPAN <= ENOUGH && FULL - SPAN > 2 * ENOUGH, "a start is found, first once a mode");
+
  private:
-  // (once a frame: kept out of the front end's per-symbol code, whose loops come out longer on arm64 with it inlined)
+  // (once a frame, and mode() once a mode: kept out of the front end's per-symbol code, whose loops come out longer on
+  // arm64 with them inlined)
   [[gnu::noinline]] void began(int at) {
-    began_[n_++ % KEPT] = int16_t(at);
-    if (n_ < 5) return;
-    int16_t w[KEPT];
-    const unsigned n = std::min(n_, KEPT);
-    std::copy(began_, began_ + n, w);
-    std::nth_element(w, w + n / 2, w + n);
-    from_ = std::max(first_, int(w[n / 2]));
+    began_[std::min(at - first_, SPAN - 1)]++;
+    if (++n_ == FULL) {
+      n_ = 0;
+      for (uint16_t &c : began_) c /= 2, n_ += c;
+    }
+    if (n_ < ENOUGH) return;
+    const unsigned least = std::max(2u, n_ / SHARE);
+    int i = 0;
+    while (began_[i] < least) i++;
+    // the first start learned, at the ENOUGH-th frame; after it an earlier one at once (a frame cut is static for
+    // certain), a later one only once the start it has is down to half a share
+    if (n_ == ENOUGH || first_ + i < from_ || began_[from_ - first_] < least / 2) from_ = first_ + i;
   }
 
-  static constexpr unsigned KEPT = 15;  // the frames' beginnings the median is taken over
-  // (in this order: 48 bytes, 4-aligned, which keeps FrontEnd's equalizer arrays after it at the offsets its per-carrier
-  // loops compile and were timed at: an 8-byte move made two of them longer on arm64)
-  int16_t began_[KEPT] = {};     // where the last frames' pictures began
+  // (148 bytes, 4-aligned: FrontEnd's equalizer arrays come after this, and its per-carrier loops are as long on arm64
+  // at these offsets as at those of the 48 bytes this was before; an 8-byte move once made two of them longer)
+  uint16_t began_[SPAN] = {};    // how many frames' pictures began at each symbol from first_ on
   bool learn_ = false;           // from_ is learned (a mode whose picture_from was not measured)
+  bool header_ = false;          // the frame under way began at its header (frame_begins): it may teach
   int first_ = 0, from_ = 0;     // the mode's picture_from, and where its pictures are taken from
   int run_ = 0;                  // the frame's picture symbols in a row from its picture_from, up to 3
-  unsigned n_ = 0;               // frames whose picture's beginning was noted
+  unsigned n_ = 0;               // frames that have taught (the counts' sum)
 };
-static_assert(sizeof(PictureStart) == 48 && alignof(PictureStart) == 4, "FrontEnd's arrays keep their places");
+static_assert(sizeof(PictureStart) == 148 && alignof(PictureStart) == 4, "FrontEnd's arrays keep their places");
 
 // The VTX's own word on its mode: the first byte of its status packet (the data link: Osd::status), as the goggles
 // read it (hdzero-goggle src/core/msp_displayport.c, camTypeDetect; the names after its video_resolution_t). A mode

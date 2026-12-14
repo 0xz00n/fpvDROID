@@ -36,10 +36,17 @@ class Resampler {
   const int up_;                             // the output's rate, MS/s (UP in the polyphase's terms)
   static constexpr int BLOCK = 4096;         // inputs per oscillator table; it is rebuilt at multiples of it
   std::vector<float> h_;                     // up_ x TAPS, branch-major, oldest input first
-  std::vector<float> re_, im_;               // mixed input: TAPS - 1 of history, then up to BLOCK new
-  int fill_ = TAPS - 1;                      // valid samples in re_ / im_
+  // The mixer's four arrays in one block, each a quarter of a 4096-byte page further into its page than the one
+  // before: the oscillator, exp(2 pi i cycles_per_sample n) for the inputs of this BLOCK (OSC_R, OSC_I), and the
+  // mixed input, TAPS - 1 of history, then up to BLOCK new (RE, IM; the new ones' place is what is set apart). As
+  // four vectors, which a phone's allocator starts at a page each, the mixer's stores would run TAPS - 1 floats
+  // ahead of its loads at the same place of other pages, and that measures slower (4K aliasing, by the
+  // measurement): on a Cortex-A75 the mixer takes 6.9 cycles an output so, 5.1 apart.
+  static constexpr int STRIDE = BLOCK + 256;
+  static constexpr int OSC_R = 0, OSC_I = STRIDE, RE = 2 * STRIDE - (TAPS - 1), IM = 3 * STRIDE - (TAPS - 1);
+  std::vector<float> work_;
+  int fill_ = TAPS - 1;                      // valid samples of the mixed input
   int64_t t_ = int64_t(up_) * (TAPS - 1);    // next output: up_ x (index of its newest input) + its phase
-  std::vector<float> osc_r_, osc_i_;         // mixer: exp(2 pi i cycles_per_sample n) for the inputs of this BLOCK
   double cycles_per_sample_;
   uint64_t n_ = 0;                           // input samples so far
   int32_t sum_i_ = 0, sum_q_ = 0;            // the input's offset: this BLOCK's inputs so far (4096 x 32768 fits)
@@ -53,6 +60,11 @@ class AntennaPrep {
   static constexpr int SKEW = 6;  // samples B leads A at 40 MS/s (wifi-sdr FINDINGS: 5.9)
   // In place, int16 I, Q pairs of antenna B. State carries across calls: any chunking gives the same output.
   void process(int16_t *b, size_t pairs);
+  // The same for a chunk with room for SKEW pairs ahead of it (b[-2 * SKEW] on): the pairs held go into that
+  // room and the chunk stays where it is. Returns where the delayed chunk, `pairs` pairs, begins: the room's start
+  // (b itself for a chunk shorter than SKEW pairs, which is moved as process() moves it). For a bank a time:
+  // process() moves all 32 KiB of it, 4 % of antenna B's thread on an LG G7.
+  const int16_t *process_ahead(int16_t *b, size_t pairs);
 
  private:
   int16_t held_[2 * SKEW] = {};  // B's last SKEW pairs, still to come out
