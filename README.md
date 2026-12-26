@@ -31,7 +31,7 @@ The app accepts any wifi adapter that reports Realtek's own USB ID for the chip 
 adapters do, or one of TP-Link's Archer T4U v3, T3U, T3U Plus and T5U Plus. The T5U Plus is untested so far, reports
 are welcome.
 
-I'd recommend the TP-Link Archer T4U if possible since its antennas are connected via ufl connectors so the antennas
+I'd recommend the TP-Link Archer T4U or T3U plus if possible since its antennas are connected via ufl connectors so the antennas
 can be upgraded fairly easily.
 
 ## Install
