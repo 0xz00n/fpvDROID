@@ -68,6 +68,7 @@ void a_rate_is_judged_as_auto_does() {
   SAME(row("Auto would have gone to 20 MS/s", {at40, at20}), (Cells{"after 21 s", "-"}));
   SAME(row("Auto would have gone to 20 MS/s", {rate(40), at20}), (Cells{"no", "-"}));
   SAME(row("Data received", {at40, at20}), (Cells{"99.99%", "99.99%"}));
+  SAME(row("Seconds with a picture", {rate(40, 0, 0, [](Test &t) { t.picture_s = 57; }), at20}), (Cells{"57", "0"}));
   SAME(row("Blocks lost", {at40, at20}), (Cells{"14 of 292968", "3 of 146484"}));
   SAME(row("Longest wait for a block", {at40, at20}), (Cells{"34 ms", "34 ms"}));
 }

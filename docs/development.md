@@ -196,8 +196,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   ([HDZero](#hdzero), hiding blocks received badly).
 - **Signal** — sample rate (Auto, 40 MS/s or 20; 20 for a USB link that cannot carry 40. Auto, the default, runs
   at 40 and falls back to 20 by itself when 40 keeps restarting or losing blocks past the first 10 s of watching (one
-  spell of lost blocks is let pass: `LostBlocksRule`, `native/radio/fallback_policy.h`; on a computer only a loss
-  that is kept up counts, `LossKeptUpRule` there, and the next channel tries 40 again, once),
+  spell of lost blocks is let pass, and so are any while there is no picture: `LostBlocksRule`,
+  `native/radio/fallback_policy.h`; on a computer only a loss that is kept up counts, `LossKeptUpRule` there, and the
+  next channel tries 40 again, once),
   and stops doing so for the session once 20 has locked up on that phone, where 20 is the worse of the two; 40
   never falls back), diversity (Combine, the default:
   both antennas combined, fit two, though a missing one drops out by itself, by the weights with the most signal for
@@ -236,15 +237,17 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   a block, what the receiver counted meanwhile), what happened when, with the phone's heat and clocks as each rate began
   and at the end, and the logs.
 
-  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks, or by restarts,
-  after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
+  40 MS/s is judged as Auto judges it (`RateEvidence`, Auto's own): by a second spell of lost blocks beside a picture, or by
+  restarts, after its first 10 s. That is no rule for 20, which has no slower rate to go to. Either rate fails if the stream ended
   for good though the adapter was there, if no block came, if more than 0.5 % of its blocks were lost (one with holes
   counts by its missing quarters; where the stream tells of no loss but fewer came than the time had, those are lost
   too) or if more than 5 % had old samples in them. Those two limits are a choice, not a measurement. What says nothing
   of the rate is kept out and said by itself: the adapter pulled or no longer answering, its port reset by Android, and
   the blocks that came but that one of the app's threads was too slow for, the DSP thread (`Bank::passed_over`) or those
   after it (`decode_dropped`). A rate that streamed for less than 30 s has not shown that it holds, and then no rate is
-  advised. No capture runs beside the check: it would load the phone that is being measured.
+  advised. The report has how many of its seconds had a picture (`picture_s`), as some phones drop blocks only without one.
+  An HDZero transmitter never has: the watch is an analog one. No capture runs beside the check: it would load the phone
+  that is being measured.
 
   The banks are decoded as in any watch, whether or not a transmitter is on, because the link depends on it: a phone
   clocks its cores by their work, and the thread that collects the adapter's transfers is slower with them. With the banks
@@ -419,6 +422,36 @@ pieces. Through its 20 MHz filter (`RxSettings::narrow` off) all of it is there,
 but for multiples of 5 MHz. The `Unfolder` finds the lines in that first (the sync and the porches are stretches of one
 angle a line apart), which leaves near black against near white to be told, 5 MHz apart, by the way the signal gets there
 and back. The subcarrier is past half the rate: black and white only.
+
+Each line is unfolded from its own sync tip, and all come out at one level (`Unfolder::look`, since 2026-12-26). Many
+transmitters' video inputs are AC-coupled, so their whole signal moves with the picture's brightness, by a sync depth and
+more within a field. The unfolder went by the average of the last 24 lines and had about 1 MHz of room under the tip: with
+such a signal it put the sync itself at the wrong multiple, took picture lines for the field sync's, or found no lines at
+all. Real recordings with such levels (NTSC, 20 MS/s, every fourth sample of them as USB 2 has it), before and after, with
+the same recordings at 20 MS/s beside them:
+
+| Recording | Lines locked before | After | At 20 MS/s | Samples at the wrong multiple, before and after |
+|---|---|---|---|---|
+| `lit-strong`, sky over ground | 81.3 % | 96.6 % | 96.6 % | 1.4 to 1.5 %, 0.6 % |
+| `lit-now-1`, the same camera | 92.0 % | 96.5 % | 96.6 % | 1.4 %, 0.6 % |
+| `led-7hz`, a light flashing in the picture | 91.0 % | 96.6 % | 96.4 % | 0.7 %, 0.6 % |
+
+The first had a dark band across the picture, some 80 of its 484 rows, which is gone. Recordings whose levels keep still, and
+the weak flight, came out as before or a little better, in about the same time.
+
+**Every second bank lost.** A link has to ship a bank in the 1.64 ms that the next one takes to fill. One that is a little too
+slow loses not a few banks but every second one: the chip skips a bank it cannot begin in time. A Samsung Galaxy A72 (USB 2
+only) takes 2.01 ms, 33 of the 40 MB/s, by its owner's log of v1.3.0 (2026-12-26): 305 of the 610 banks a second lost, none
+stale or with holes. Their clip of it shows it: half of the rows are refreshed in each field, 25.6 lines and a gap of as many
+by turns, across bars of black and bands of other brightness. Lost banks went into the unfolder's averages as samples of
+nothing, and field sync lines, a few among 24, were most of those that were left. Since then it goes by the lines that came,
+and by none of the field sync's. On a PAL recording with its levels made to jump once a field, as that transmitter's do, and
+every second bank dropped: 57 black rows a picture before, 2 after (the picture's own two), and brightness off by 33 of 255
+from row to row before, 3 after. The picture moves in steps, as each row is new only half of the time.
+
+Not explained: in that clip up to 4 % of the pixels in the first and the last quarter of each bank are short black or white
+dashes, 0.3 % in the middle. The same loss made from recordings has none of that, so they come with the samples. An IQ capture
+from such a phone would show how.
 
 Measured against the same signal's own frequency at 40 MS/s (samples at the wrong multiple): 0.1 % on two camera
 recordings with noise added to 10 dB; 0.2 % on a clean PAL one with an OSD, 2.8 % on that with noise added to 10 dB; 6 % in a

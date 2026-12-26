@@ -36,6 +36,7 @@ struct Stream {
   bool over = false;
   int holes = 0;       // quarters of each bank that are holes
   double pace = 1;     // so much of the rate comes, with nothing missing in the numbers
+  bool picture = true;
 
   explicit Stream(double seconds, double fs = k20, FallbackRule rule = FallbackRule::Phone) : _fs(fs) {
     test.start(fs, seconds, counts, kBegin - StreamTest::kSettleMs - 200, rule);
@@ -53,7 +54,7 @@ struct Stream {
   void bank(uint32_t passed_over = 0) {
     BankOrder::Step step = _order.next(_seq, _gen);
     step.port_reset = step.restarted && _reset;
-    const StreamTest::Says says = test.bank(step, holes, passed_over, t);
+    const StreamTest::Says says = test.bank(step, holes, passed_over, t, picture);
     if (says == StreamTest::Says::First) test.count_from(counts);
     over = says == StreamTest::Says::Over;
   }
@@ -90,7 +91,7 @@ static void nothing_lost() {
   CHECK(std::fabs(s.test.seconds() - 2) < 1e-9);
   CHECK(s.test.expected() == 4883 && s.test.banks() >= 4880 && s.test.lost() == 0);
   CHECK(s.said("\"rate_msps\":20,\"tuned\":true,"));
-  CHECK(s.said("\"lost\":0,\"reset_lost\":0,\"bad_seconds\":0,\"auto_leaves_s\":-1,"));
+  CHECK(s.said("\"lost\":0,\"reset_lost\":0,\"bad_seconds\":0,\"picture_s\":2,\"auto_leaves_s\":-1,"));
   CHECK(s.said("\"seq_gaps\":0,\"missing\":0,\"stream_runs\":1,\"longest_ms\":1,") && s.said("\"usb_core\":1,\"done\":true}"));
   // the next one begins anew
   s.test.start(k40, 1, {}, s.t);
@@ -229,6 +230,22 @@ static void when_auto_would_leave() {
   }
 }
 
+// Without a picture Auto stays, whatever is lost short of a heavy loss, and the count says how long there was one.
+static void without_a_picture() {
+  for (const bool picture : {true, false}) {
+    Stream s(40, k40);
+    s.picture = picture;
+    s.run(12000);
+    for (int i = 0; i < 40; i++) s.run(500), s.run(1, true);  // five banks every half second
+    CHECK((s.test.auto_leaves_s() > 0) == picture && s.test.bad_seconds() >= 19);
+    CHECK(s.said(picture ? "\"picture_s\":32," : "\"picture_s\":0,"));
+    s.picture = true;
+    s.run(5000);
+    CHECK((s.test.auto_leaves_s() > 0) == picture);
+    CHECK(s.said(picture ? "\"picture_s\":37," : "\"picture_s\":5,"));
+  }
+}
+
 // By a computer's rule it is for a loss that is kept up, and not for the spells that a phone's goes by; after a port
 // reset by the same rule as before it.
 static void when_a_computers_auto_would_leave() {
@@ -296,7 +313,7 @@ static void auto_and_a_watch_agree() {
       for (const int64_t end = s.t + ms; s.t < end;) {
         s.run(1);
         const int64_t t = s.t - 1 - Stream::kBegin;
-        if (left < 0 && p.poll_due(t) && p.blocks_lost(t, k40, lost, 0)) left = t;
+        if (left < 0 && p.poll_due(t) && p.blocks_lost(t, k40, lost, 0, true)) left = t;
       }
     };
     for (int i = 0; s.t < Stream::kBegin + 119000; i++) {
@@ -344,6 +361,7 @@ static const TestCase kCases[] = {
     KP_CASE(banks_with_holes),
     KP_CASE(a_stream_that_comes_too_slowly),
     KP_CASE(when_auto_would_leave),
+    KP_CASE(without_a_picture),
     KP_CASE(when_a_computers_auto_would_leave),
     KP_CASE(auto_and_a_watch_agree),
     KP_CASE(a_slow_phone),

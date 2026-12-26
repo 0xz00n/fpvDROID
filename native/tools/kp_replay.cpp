@@ -525,7 +525,7 @@ int main(int argc, char **argv) {
     size_t nn = n;
     if (as20) nn = adapter20.run(x.data(), n);
     fe.demod(x.data(), nn, block, cut);
-    block.holes = told;
+    block.holes.insert(block.holes.end(), told.begin(), told.end());  // (beside those of what was lost, on a USB 2 link's stream)
     const auto tb = std::chrono::steady_clock::now();
     fe.decode(block);
     t_demod += std::chrono::duration<double>(tb - ta).count();

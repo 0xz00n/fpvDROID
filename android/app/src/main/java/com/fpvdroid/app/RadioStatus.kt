@@ -96,6 +96,8 @@ class RadioStatus private constructor(s: JSONObject) {
         val restarts = o.optLong("restarts")
         /** How many of its seconds something was lost in, and the longest it waited for a block (ms). */
         val badSeconds = o.optInt("bad_seconds")
+        /** For so many seconds there was a picture. */
+        val pictureS = o.optInt("picture_s")
         val longestMs = o.optLong("longest_ms")
         /** Of the receiver's counts (wsdr::RxStatus), what the test added to them. */
         val stale = o.optLong("stale")

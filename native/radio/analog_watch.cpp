@@ -94,6 +94,11 @@ void AnalogWatch::decode_loop() {
 
 double AnalogWatch::load() const { return std::max(_load_demod.load(), _load_decode.load()); }
 
+bool AnalogWatch::picture() const {
+  std::lock_guard<std::mutex> l(_m);
+  return _video.picture();
+}
+
 AnalogWatch::Status AnalogWatch::status() const {
   Status s;
   s.load_demod = _load_demod, s.load_decode = _load_decode;
@@ -108,7 +113,7 @@ void AnalogWatch::Status::json(std::ostream &o) const {
   const auto num = [](double v) { return std::isfinite(v) ? v : 0.0; };
   const auto yes = [](bool b) { return b ? "true" : "false"; };
   o << ",\"decode_load\":" << num(load()) << ",\"demod_load\":" << num(load_demod);
-  o << ",\"video\":{\"locked\":" << yes(picture())
+  o << ",\"video\":{\"locked\":" << yes(video.picture())
     << ",\"holding\":" << yes(video.holding) << ",\"lock\":" << num(video.lock_recent) << ",\"std\":\"" << video.std_name
     << "\",\"rate\":" << num(video.std_field_hz) << ",\"fps\":" << num(fps)
     << ",\"acquisitions\":" << video.acquisitions << ",\"losses\":" << video.losses

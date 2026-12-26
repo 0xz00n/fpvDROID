@@ -54,7 +54,7 @@ static constexpr double kBusy = 0.9, kIdle = 0.6;
 // processing at `load`. True when a poll said to fall back.
 static bool poll(FP &p, int64_t t0, int64_t t1, double fs, uint64_t total, double load = kBusy) {
   for (int64_t t = t0; t <= t1; t += 50)
-    if (p.poll_due(t) && p.blocks_lost(t, fs, total, load)) return true;
+    if (p.poll_due(t) && p.blocks_lost(t, fs, total, load, /*picture=*/true)) return true;
   return false;
 }
 
@@ -318,7 +318,7 @@ static void late_busy_counts_the_current_watch() {
 // One poll at t: the receiver's count stands at `total`, the processing busy.
 static void count_at(FP &p, int64_t t, uint64_t total) {
   CHECK(p.poll_due(t));
-  CHECK(!p.blocks_lost(t, k40, total, kBusy));
+  CHECK(!p.blocks_lost(t, k40, total, kBusy, /*picture=*/true));
 }
 
 static void late_busy_leaves_out_a_streams_first_moments() {

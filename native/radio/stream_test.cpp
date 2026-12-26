@@ -29,7 +29,8 @@ void StreamTest::tuned(int64_t t_ms) {
   _from_ms = t_ms + kSettleMs;
 }
 
-StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms) {
+StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms,
+                                  bool picture) {
   if (t_ms < _from_ms) return Says::Nothing;
   if (_banks++ == 0) {
     _t0_ms = _last_ms = t_ms;
@@ -39,6 +40,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
   const int64_t before = _last_ms - _t0_ms, t = t_ms - _t0_ms;
   _last_ms = t_ms;
   _longest_ms = std::max(_longest_ms, t - before);
+  if (picture) _picture_ms += t - before;
   if (quarters > 0) lose(quarters / 4.0, t, t);
   _passed_over += passed_over;
   bool leaves = false;
@@ -57,7 +59,7 @@ StreamTest::Says StreamTest::bank(const BankOrder::Step &step, int quarters, uin
     _missing += n;
     lose(static_cast<double>(n), before, t);
   }
-  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing) == LostBlocksRule::Says::FallBack;
+  if (_auto.poll_due(t)) leaves |= _auto.lost(t, _missing, picture) == LostBlocksRule::Says::FallBack;
   if (leaves && _leaves_ms < 0 && _fs == RateEvidence::kFs) _leaves_ms = t;
   return t >= _for_ms ? Says::Over : Says::Nothing;
 }
@@ -95,7 +97,7 @@ StreamTest::Result StreamTest::result(const Counts &now, int64_t t_ms, int usb_c
   r.tuned = _tuned, r.done = done;
   r.banks = _banks, r.expected = expected();
   r.lost = static_cast<uint64_t>(std::ceil(lost())), r.reset_lost = static_cast<uint64_t>(std::ceil(_reset_lost));
-  r.bad_seconds = bad_seconds();
+  r.bad_seconds = bad_seconds(), r.picture_s = static_cast<int>(_picture_ms / 1000);
   r.auto_leaves_s = auto_leaves_s();
   r.gaps = _gaps, r.missing = _missing, r.runs = _runs;
   r.longest_ms = std::max(_longest_ms, done ? 0 : t_ms - (_banks ? _last_ms : _asked_ms));
@@ -113,7 +115,8 @@ std::string StreamTest::Result::json() const {
   o << "{\"rate_msps\":" << rate_msps << ",\"tuned\":" << (tuned ? "true" : "false")
     << ",\"seconds\":" << seconds << ",\"banks\":" << banks
     << ",\"expected\":" << expected << ",\"lost\":" << lost << ",\"reset_lost\":" << reset_lost
-    << ",\"bad_seconds\":" << bad_seconds << ",\"auto_leaves_s\":" << auto_leaves_s << ",\"seq_gaps\":" << gaps
+    << ",\"bad_seconds\":" << bad_seconds << ",\"picture_s\":" << picture_s
+    << ",\"auto_leaves_s\":" << auto_leaves_s << ",\"seq_gaps\":" << gaps
     << ",\"missing\":" << missing << ",\"stream_runs\":" << runs << ",\"longest_ms\":" << longest_ms
     << ",\"stale\":" << since.stale << ",\"holed\":" << since.holed
     << ",\"unwedged\":" << since.unwedged << ",\"restarts\":" << since.restarts

@@ -229,6 +229,7 @@ std::vector<std::string> usb_report_table(const std::vector<RateCheck> &rates) {
     return fill_in("%.2f%%", {std::floor(10000 * came) / 100});
   });
   row("Seconds with drops", [](const RateCheck &r) { return std::to_string(r.bad_seconds()); });
+  sum("Seconds with a picture", &Test::picture_s);
   row("Blocks lost",
       [](const RateCheck &r) { return std::to_string(r.lost()) + " of " + std::to_string(r.expected()); });
   row("Auto would have gone to 20 MS/s", [](const RateCheck &r) -> std::string {

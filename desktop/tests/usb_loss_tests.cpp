@@ -227,7 +227,8 @@ void it_is_the_rule_that_auto_goes_by() {
     for (int64_t t = 1200; t < 120'000; t += 200) {
       st.stream_dropped += lost(rng);
       bool leaves = restart(rng) && (st.restarts++, policy.stream_restarted(t, 40e6));
-      if (!leaves && policy.poll_due(t)) leaves = policy.blocks_lost(t, 40e6, static_cast<uint64_t>(st.stream_dropped), 0);
+      if (!leaves && policy.poll_due(t))
+        leaves = policy.blocks_lost(t, 40e6, static_cast<uint64_t>(st.stream_dropped), 0, /*picture=*/true);
       SAME(loss.update(st, true, false, t), leaves);
       if (leaves && ++fell) break;
     }

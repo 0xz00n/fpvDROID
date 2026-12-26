@@ -31,7 +31,7 @@ public:
     _lost = st.stream_dropped;
     if (behind) return false;
     const auto lost = static_cast<uint64_t>(_lost);
-    bool over = _evidence.lost(now_ms, lost) == LostBlocksRule::Says::FallBack;
+    bool over = _evidence.lost(now_ms, lost, st.video.locked) == LostBlocksRule::Says::FallBack;
     _since.poll(now_ms, lost, _evidence.age_ms(now_ms) >= RateEvidence::kGraceMs);
     bool bad = _since.bad_seconds() > 0;
     for (; _restarts < st.restarts; _restarts++) over |= _evidence.restarted(now_ms), bad = true;

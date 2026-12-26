@@ -37,8 +37,8 @@ class StreamTest {
   void tuned(int64_t t_ms);  // the radio goes to its rate
   // A bank has come at t_ms, that many quarters of it holes, and what it is to the one before. passed_over: so many of
   // those missing before it did come, but the app was behind and had no room for them: a slow phone's, and none of what is
-  // said lost.
-  Says bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms);
+  // said lost. picture: the decoder has one.
+  Says bank(const BankOrder::Step &step, int quarters, uint32_t passed_over, int64_t t_ms, bool picture);
   // The counts at its first bank: what the retune cost is none of the test's. (Where no bank comes, start()'s stay.)
   void count_from(const Counts &now) { _before = now; }
 
@@ -56,7 +56,7 @@ class StreamTest {
     double rate_msps = 0, seconds = 0;
     bool tuned = false, done = false;
     uint64_t banks = 0, expected = 0, lost = 0, reset_lost = 0;  // (the banks lost rounded up)
-    int bad_seconds = 0;
+    int bad_seconds = 0, picture_s = 0;  // seconds with something lost, and with a picture
     double auto_leaves_s = -1;
     uint64_t gaps = 0, missing = 0, runs = 0;  // holes in the banks' numbers, the banks lost in them; the stream's runs
     int64_t longest_ms = 0;                    // the longest time without a bank, the wait under way with it
@@ -80,6 +80,7 @@ class StreamTest {
   uint64_t _passed_over = 0;         // ... and those the app had no room for, which are not
   uint64_t _runs = 0;                // the stream's
   int64_t _longest_ms = 0;           // the longest time without a bank
+  int64_t _picture_ms = 0;           // so long there was a picture: some phones' links lose banks only without one
   double _told = 0, _reset_lost = 0;  // banks lost that the stream told of, by its numbers, its holes or its starting over
   std::vector<float> _told_in;       // ... in each second
   RateEvidence _auto;                // what Auto would hold against the stream, by the time after the first bank

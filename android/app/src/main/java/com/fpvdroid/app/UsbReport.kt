@@ -57,6 +57,7 @@ internal class UsbReport(private val words: String, private val rates: List<Rate
             row("Measured") { "%.1f s".format(Locale.US, it.seconds) },
             row("Data received") { received(it) },
             row("Seconds with drops") { it.badSeconds.toString() },
+            sum("Seconds with a picture") { it.pictureS.toLong() },
             row("Blocks lost") { "${it.lost} of ${it.expected}" },
             row("Auto would have gone to 20 MS/s") { r ->
                 r.autoLeavesS?.let { "after %.0f s".format(Locale.US, it) } ?: if (r.msps == 40) "no" else "-"

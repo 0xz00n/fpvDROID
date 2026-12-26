@@ -130,14 +130,15 @@ void a_stream_test() {
   s.test.emplace();
   s.test->rate_msps = 40, s.test->seconds = 12.5, s.test->tuned = true, s.test->done = true;
   s.test->banks = 60000, s.test->expected = 60100, s.test->lost = 100, s.test->reset_lost = 40, s.test->bad_seconds = 3;
+  s.test->picture_s = 8;
   s.test->auto_leaves_s = 11, s.test->gaps = 9, s.test->longest_ms = 34, s.test->usb_core = 2;
   s.test->since = {1, 2, 3, 4, 5, 6}, s.test->passed_over = 10;
   const auto t = status_of(s).test;
   CHECK(t.has_value());
   if (!t) return;
   CHECK(t->done && t->tuned && t->rate_msps == 40 && t->seconds == 12.5 && t->banks == 60000 && t->expected == 60100 &&
-        t->lost == 100 && t->reset_lost == 40 && t->bad_seconds == 3 && t->auto_leaves_s == 11 && t->seq_gaps == 9 &&
-        t->longest_ms == 34 && t->usb_core == 2);
+        t->lost == 100 && t->reset_lost == 40 && t->bad_seconds == 3 && t->picture_s == 8 && t->auto_leaves_s == 11 &&
+        t->seq_gaps == 9 && t->longest_ms == 34 && t->usb_core == 2);
   CHECK(t->stale == 1 && t->holed == 2 && t->unwedged == 3 && t->restarts == 4 && t->port_resets == 5 &&
         t->app_dropped == 16);
   CHECK(t->json.starts_with("{\"rate_msps\":40,\"tuned\":true,"));

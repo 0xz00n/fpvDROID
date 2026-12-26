@@ -49,6 +49,7 @@ struct RadioStatus {
     double auto_leaves_s = -1;  // when a watch on Auto would have left 40 MS/s for 20 (-1: not, or this is not 40)
     int64_t seq_gaps = 0, restarts = 0;
     int bad_seconds = 0;     // how many of its seconds something was lost in
+    int64_t picture_s = 0;   // for so many seconds there was a picture
     int64_t longest_ms = 0;  // the longest it waited for a block
     int64_t stale = 0, holed = 0, unwedged = 0, port_resets = 0;  // of the receiver's counts (wsdr::RxStatus)
     int64_t app_dropped = 0;  // blocks that came, but that one of the app's threads was too slow for

@@ -131,6 +131,9 @@ struct DecoderStats {
   // Lines with samples of theirs lost on the way (Demodulated::cut, holes): not drawn, their rows as the picture before had
   // them
   uint64_t lines_lost = 0;
+  // There is a picture. Most lines find their hsync, or the signal is too weak for that and the decoder holds its grid by
+  // the fold of the lines (holding; lock_recent is then the few lines that still find theirs).
+  bool picture() const { return !acquiring && (lock_recent > 0.5f || holding); }
   // The picture's black and white points as it is drawn, and the camera's range as learned (the same, once it is
   // eased in and while Auto levels is on).
   BlackWhite levels_drawn, camera_range;

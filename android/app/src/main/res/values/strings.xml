@@ -227,7 +227,7 @@
     <!-- beside the button: the app's version and the commit it was built from: "fpvDROID 1.1.0 · 0327da54" -->
     <string name="app_version" translatable="false">fpvDROID %1$s · %2$s</string>
     <string name="usb_check">USB check</string>
-    <string name="usb_check_detail">Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report</string>
+    <string name="usb_check_detail">Tests the USB link for two minutes, at 40 and then 20 MS/s, and saves a report to send with a bug report. Turn the VTX on first</string>
     <!-- the button (while the check runs it says Stop) -->
     <string name="usb_check_start">Start</string>
     <!-- "40 MS/s: 23 of 60 s" -->

@@ -152,6 +152,104 @@ static void under_black_stays_black() {
   CHECK(w < 1);
 }
 
+// A transmitter whose whole signal moves with the picture's brightness (its video input is AC-coupled), or once a field: on
+// USB 3 the decoder follows its levels line by line, and here it is the unfolder that has to, for the multiples go by them.
+// (By the average of the lines before, the lock was at 0.4 to 0.95 with these, and real recordings had dark bands across them.)
+// The lines come out all at one level, with nothing left for the decoder to follow.
+struct Move {
+  const char *name;
+  double (*by)(double, double);  // MHz, by the seconds into a field and its length
+};
+static constexpr Move kMoves[] = {
+    {"up at each field", [](double t, double) { return 1.7 * std::exp(-t / 4e-3); }},
+    {"down at each field", [](double t, double) { return -1.7 * std::exp(-t / 4e-3); }},
+    {"slides", [](double t, double field) { return -1.9 * (t < 0.45 * field ? t / field / 0.45 : (1 - t / field) / 0.55); }},
+};
+static Folded moving(const Tv &tv, const Move &m, double cnr) {
+  const double field = tv.line_us * 1e-6 * tv.per_field / 2, pulses = tv.line_us * 1e-6 * (tv.eq + tv.broad / 2.0);
+  return folded(moved(steps(0.8, tv), [&](double t) { return m.by(std::fmod(t + field - pulses, field), field); }), 1.9, cnr);
+}
+static void levels_that_move() {
+  for (const Tv *tv : kBothTv)
+    for (const Move &m : kMoves)
+      for (const double cnr : {25.0, 12.0}) {
+        const Folded f = moving(*tv, m, cnr);
+        size_t frames = 0;
+        FrontEnd fe(Unfolder::kFs, 1.9e6, [&](const Frame &fr) { frames += fr.finished(); });
+        for (size_t i = 0; i < f.x.size(); i += 8192) fe.feed(&f.x[i], std::min<size_t>(8192, f.x.size() - i));
+        const DecoderStats st = fe.stats();
+        const bool ok = !st.acquiring && st.lock_recent > 0.95f && st.losses == 0 && st.rephases == 0 && st.level_jumps < 5 &&
+                        static_cast<double>(frames) > tv->fields(0.8 - 0.2);
+        if (shown(ok))
+          std::printf("%s, %s, %.0f dB: %zu frames, lock %.2f, %llu losses, %llu re-phases, %llu level jumps\n", tv->std.name,
+                      m.name, cnr, frames, st.lock_recent, static_cast<unsigned long long>(st.losses),
+                      static_cast<unsigned long long>(st.rephases), static_cast<unsigned long long>(st.level_jumps));
+        CHECK(ok);
+      }
+}
+
+// The same over a link that has time for every second bank only (a Galaxy A72's: 2.0 ms a bank, and one comes every 1.6). The
+// lines that do come are drawn as ever, and the rest keep the picture before: no bars of black at the banks' ends. (What is
+// lost was averaged in as samples of nothing.)
+static void every_second_bank_lost() {
+  constexpr size_t kBank = 8192;
+  for (const Tv *tv : kBothTv)
+    for (const Move &m : kMoves) {
+      const Folded f = moving(*tv, m, 25);
+      size_t frames = 0, black = 0;
+      FrontEnd fe(Unfolder::kFs, 1.9e6, [&](const Frame &fr) {
+        if (!fr.finished() || ++frames <= 20) return;  // (a row waits up to ten fields for its first line)
+        for (int y = 4; y < fr.height - 4; y++) {  // (the picture is as bright in every line)
+          const uint8_t *row = fr.data + static_cast<size_t>(y) * fr.width * 4;
+          double sum = 0;
+          for (int x = 0; x < fr.width; x++) sum += row[4 * x + 1];
+          black += sum < 40.0 * fr.width;
+        }
+      });
+      Demodulated b;
+      for (size_t k = 0; (k + 1) * kBank <= f.x.size(); k += 2) {
+        fe.demod(&f.x[k * kBank], kBank, b, {.lost = k ? kBank * kUp : 0});
+        fe.decode(b);
+      }
+      const DecoderStats st = fe.stats();
+      const bool ok = st.picture() && st.lock_recent > 0.95f && st.losses == 0 && st.rephases == 0 && st.level_jumps < 5 &&
+                      static_cast<double>(frames) > tv->fields(0.8 - 0.25) && black == 0;
+      if (shown(ok))
+        std::printf("%s, %s: %zu frames, %zu black rows, lock %.2f, %llu losses, %llu re-phases, %llu level jumps\n",
+                    tv->std.name, m.name, frames, black, st.lock_recent, static_cast<unsigned long long>(st.losses),
+                    static_cast<unsigned long long>(st.rephases), static_cast<unsigned long long>(st.level_jumps));
+      CHECK(ok);
+    }
+}
+
+// The lines elsewhere from one moment on, as after a switch of cameras, with or without a bare carrier between: they are
+// looked for anew. (Where a smooth picture has the porch's place it is as level as a broad pulse. So all lines were taken for
+// the field sync's, which the lines are not followed by, and the wrong place was kept for good.)
+static void lines_elsewhere_are_found() {
+  for (const Tv *tv : kBothTv)
+    for (const double carrier_s : {0.0, 0.1})
+      for (const double off_us : {17.0, 40.0}) {
+        const auto smooth = [&](double seconds) {  // (brighter from left to right)
+          return soft(video(seconds, on_the_grid, [](Signal &g, int64_t, double start) {
+            for (int k = 0; k < 50; k++) g.put(start + (11 + k) * kUs, start + (12 + k) * kUs, 0.8f + 0.056f * static_cast<float>(k));
+          }, *tv, Edges::exact));
+        };
+        Signal s = smooth(0.2);
+        s.d.insert(s.d.end(), static_cast<size_t>(carrier_s * kFs + off_us * kUs), kGrey);
+        const size_t again = s.d.size() / kUp;
+        const Signal after = smooth(0.3);
+        s.d.insert(s.d.end(), after.d.begin(), after.d.end());
+        const Folded f = folded(s, 1.9, 25);
+        const Out o = unfold(f.x);
+        const double w = wrong(o.d, f, again + static_cast<size_t>(0.1 * Unfolder::kFs), any);
+        const bool ok = o.st.locked && o.st.found == 2 && w < 1;
+        if (shown(ok))
+          std::printf("%s, %.0f us off after %.1f s of carrier: found %llu, wrong %.1f %%\n", tv->std.name, off_us, carrier_s,
+                      static_cast<unsigned long long>(o.st.found), w);
+        CHECK(ok);
+      }
+}
+
 // Noise by itself, and a bare carrier in it, are no lines.
 static void no_lines_where_there_are_none() {
   Noise noise{5};
@@ -289,7 +387,8 @@ static void a_front_end_makes_pictures_of_it() {
 
 static const TestCase kCases[] = {
     KP_CASE(every_level_comes_back),    KP_CASE(noise_costs_few),          KP_CASE(an_osds_strokes_stay_white),
-    KP_CASE(under_black_stays_black),   KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
+    KP_CASE(under_black_stays_black),   KP_CASE(levels_that_move),         KP_CASE(every_second_bank_lost),
+    KP_CASE(lines_elsewhere_are_found), KP_CASE(no_lines_where_there_are_none), KP_CASE(the_blocks_do_not_matter),
     KP_CASE(lost_samples_are_a_hole),   KP_CASE(no_sample_is_left_out),    KP_CASE(a_hole_costs_the_same_anywhere),
     KP_CASE(a_front_end_takes_three_rates), KP_CASE(a_front_end_makes_pictures_of_it),
 };

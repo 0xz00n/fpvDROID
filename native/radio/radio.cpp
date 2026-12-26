@@ -576,7 +576,7 @@ bool Radio::blocks_lost(const Bank &b, int64_t t_ms) {
     // the DSP thread, or the watch's busiest thread after it
     load = std::max({_load, _hdz ? _hdz->load() : 0, _analog ? _analog->load() : 0});
   }
-  return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load);
+  return _fb.blocks_lost(t_ms, b.fs, _rx->status().drops, load, _analog && _analog->picture());
 }
 
 // The watch does not hold up at 40 MS/s (FallbackPolicy has it at 20 MS/s from here on): the bank in hand is
@@ -793,7 +793,7 @@ void Radio::count_test(const Bank &b, const BankOrder::Step &step) {
     std::lock_guard<std::mutex> l(_m);
     // (not over a mode call made since this bank's mode was read: as at the end of a scan)
     if (_mode_epoch != _epoch_seen) return;
-    says = _test.bank(step, b.holes.quarters(), b.passed_over, t);
+    says = _test.bank(step, b.holes.quarters(), b.passed_over, t, _analog && _analog->picture());
   }
   if (says == StreamTest::Says::Nothing) return;
   const wsdr::RxStatus rs = _rx->status();

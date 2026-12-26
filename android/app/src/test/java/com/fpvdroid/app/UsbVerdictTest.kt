@@ -81,6 +81,19 @@ class UsbVerdictTest {
             str(R.string.usb_check_neither), words(rate(40) { put("stale", 100_000) }, rate(20) { put("stale", 10_000) }))
     }
 
+    // A few drops without a picture, which Auto lets pass (LostBlocksRule), are no reason to leave 40; many are, picture or not:
+    // an HDZero transmitter has none in this check. The first is a Galaxy Tab S8+'s with the transmitter off (2026-12-26);
+    // with it on, the same link lost nothing.
+    @Test
+    fun dropsWithoutAPicture() {
+        val none: JSONObject.() -> Unit = { put("picture_s", 0) }
+        val few = rate(40, badSeconds = 56, lost = 202, also = none)
+        assertEquals("40 MS/s: drops in 56 of 60 s. 20 MS/s: no drops in 60 s. The USB link carries 40 MS/s.", words(few, rate(20, also = none)))
+        assertEquals(listOf("0", "60"), figures("Seconds with a picture", few, rate(20)))
+        assertEquals("40 MS/s: drops in 60 of 60 s. 20 MS/s: no drops in 60 s. " + str(R.string.usb_check_use_20),
+            words(rate(40, badSeconds = 60, lost = 60_000) { none(); put("auto_leaves_s", 10.2) }, rate(20, also = none)))
+    }
+
     @Test
     fun aLinkThatHoldsUpAtNeither() {
         val auto: JSONObject.() -> Unit = { put("auto_leaves_s", 10.0) }

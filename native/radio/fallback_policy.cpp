@@ -26,10 +26,12 @@ bool RateEvidence::poll_due(int64_t now_ms) {
   return true;
 }
 
-LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total) {
+LostBlocksRule::Says RateEvidence::lost(int64_t now_ms, uint64_t lost_total, bool picture) {
   using Says = LostBlocksRule::Says;
-  if (_rule == FallbackRule::Phone) return _spells.poll(now_ms, lost_total, past_grace(now_ms));
-  return _kept_up.poll(now_ms, lost_total, past_grace(now_ms)) ? Says::FallBack : Says::Nothing;
+  const bool acting = past_grace(now_ms);
+  if (_rule == FallbackRule::Computer) return _kept_up.poll(now_ms, lost_total, acting) ? Says::FallBack : Says::Nothing;
+  if (picture) _picture_ms = now_ms;
+  return _spells.poll(now_ms, lost_total, acting, _picture_ms >= 0 && now_ms - _picture_ms <= kPictureMs);
 }
 
 bool FallbackPolicy::active() const {
@@ -146,7 +148,7 @@ bool FallbackPolicy::poll_due(int64_t now_ms) {
   return _evidence.poll_due(now_ms);
 }
 
-bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load) {
+bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total, double load, bool picture) {
   std::lock_guard<std::mutex> l(_m);
   if (_first_ms < 0) _first_ms = now_ms;
   // the blocks lost since the poll before are the host's doing only if it is busy (the stream's first poll: none)
@@ -159,7 +161,7 @@ bool FallbackPolicy::blocks_lost(int64_t now_ms, double fs, uint64_t lost_total,
   while (now_ms - _marks.front().ms > kWindowMs) _marks.pop_front();
   if (!counts(fs)) return false;
   using Says = LostBlocksRule::Says;
-  const Says says = _evidence.lost(now_ms, lost_total);
+  const Says says = _evidence.lost(now_ms, lost_total, picture);
   if (says != Says::FallBack && _evidence.age_ms(now_ms) >= kHoldsMs) _in_a_row = 0;
   if (says == Says::Nothing) return false;
   const bool fall = says == Says::FallBack;

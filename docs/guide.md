@@ -107,7 +107,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 
 | Setting | What it does | Default |
 |---|---|---|
-| SDR sample rate | 40 MS/s hears more of the channel, 20 is easier on the USB link. Auto runs at 40 and switches to 20 if 40 keeps dropping out. Set to 40, it stays at 40 whatever happens | Auto |
+| SDR sample rate | 40 MS/s hears more of the channel, 20 is easier on the USB link. Auto runs at 40 and switches to 20 if 40 keeps dropping out while there is a picture. Set to 40, it stays at 40 whatever happens | Auto |
 | Diversity | Combine adds the two antennas together, so a fade on one is covered by the other. Best uses whichever is cleaner at the moment, for less processing | Combine |
 | Tune beside the channel | Keeps the adapter's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs 40 MS/s | On |
 | Blind spot repair | Clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the channel | On |
@@ -121,10 +121,10 @@ delay. `5% over 21 ms` there means that one part of the picture in twenty took l
 These save things worth sending with a bug report, to **Download/fpvDROID**:
 
 - **USB check**: whether your phone's USB link carries the adapter's data. It takes two minutes, at 40 and then 20 MS/s.
-  The transmitter can be on or off. Keep the app on the screen. It then says how many of the seconds had drops and what to
-  try, and saves a report with the logs in it. If the adapter drops off, it waits for it to come back. If it does not, the
-  report says so. It also says if the phone, not the link, is too slow. A warm phone does worse, so run it right after the
-  trouble showed.
+  Turn the VTX on first: some phones drop data only while there is no picture. Keep the app on the screen. It then says how
+  many of the seconds had drops and what to try, and saves a report with the logs in it. If the adapter drops off, it waits
+  for it to come back. If it does not, the report says so. It also says if the phone, not the link, is too slow. A warm phone
+  does worse, so run it right after the trouble showed.
 - **Logs**: the app's log and Android's log of it, as one text file.
 - **IQ capture**: 2, 5 or 10 seconds of the channel as the adapter sends it, from both antennas, in a .zip with the
   logs. They are big: about 100 to 200 MB a second at 40 MS/s.

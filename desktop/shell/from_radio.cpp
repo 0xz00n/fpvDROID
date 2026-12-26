@@ -41,7 +41,7 @@ std::optional<RadioStatus::Stopped> stopped_by(Radio::Stopped s) {
 
 RadioStatus::Video video_of(const AnalogWatch::Status &s) {
   RadioStatus::Video v;
-  v.locked = s.picture();
+  v.locked = s.video.picture();
   v.lock = number(s.video.lock_recent);
   v.std = s.video.std_name;
   v.video_std = video_std_named(v.std);
@@ -78,7 +78,7 @@ RadioStatus::Test test_of(const StreamTest::Result &r) {
   t.lost = count(r.lost), t.reset_lost = count(r.reset_lost);
   t.auto_leaves_s = r.auto_leaves_s;
   t.seq_gaps = count(r.gaps), t.restarts = count(r.since.restarts);
-  t.bad_seconds = r.bad_seconds;
+  t.bad_seconds = r.bad_seconds, t.picture_s = r.picture_s;
   t.longest_ms = r.longest_ms;
   t.stale = count(r.since.stale), t.holed = count(r.since.holed);
   t.unwedged = count(r.since.unwedged), t.port_resets = count(r.since.port_resets);
