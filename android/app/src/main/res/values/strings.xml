@@ -43,6 +43,7 @@
 
     <!-- ======================================================================== shared by several tabs -->
     <string name="choice_auto">Auto</string>
+    <string name="choice_off">Off</string>
     <string name="system_analog">Analog</string>
     <string name="system_hdzero" translatable="false">HDZero</string>
     <string name="system_dji" translatable="false">DJI</string>
@@ -159,7 +160,9 @@
     <string name="smooth_lines">Smooth lines</string>
     <string name="smooth_lines_detail">A steady picture with clean diagonals instead of stair steps</string>
     <string name="hold_torn">Hide static rows</string>
-    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame. Off saves processing</string>
+    <string name="hold_torn_detail">Image rows destroyed by interference show the previous frame, for this many frames at most. Off saves processing</string>
+    <string name="hold_torn_1">1 frame</string>
+    <string name="hold_torn_2">2 frames</string>
     <string name="auto_levels">Auto levels</string>
     <string name="auto_levels_detail">Adjust the white/black point based on the video feed, increases contrast without clipping</string>
     <string name="noise_filter">Noise filter</string>

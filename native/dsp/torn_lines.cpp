@@ -18,6 +18,12 @@ void TornLines::set_std(const VideoStd &s) {
   forget();
 }
 
+void TornLines::set_frames(int most) {
+  const bool was_on = on();
+  _most = most;
+  if (on() != was_on) forget();
+}
+
 void TornLines::forget() {
   std::fill(_noise.begin(), _noise.end(), LineNoise{});
   for (std::vector<Row> &rows : _rows) std::fill(rows.begin(), rows.end(), Row{});
@@ -123,7 +129,7 @@ bool TornLines::hold_row(int field, int64_t k, int lag) {
   _leak += (torn ? 256 : 0) - (_leak >> 8);
   _torn += torn;
   Row &row = _rows[field][r];
-  if ((torn || after || beside >= kBurstBegin) && row.shown && row.held < kHoldMax &&
+  if ((torn || after || beside >= kBurstBegin) && row.shown && row.held < _most &&
       (_leak < kBurstLines * 256 || noise.whole)) {
     row.held++;
     _held++;

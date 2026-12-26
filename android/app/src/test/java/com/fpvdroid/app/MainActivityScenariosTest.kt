@@ -30,7 +30,7 @@ class MainActivityScenariosTest : AppHarness() {
 
     /** The picture switches of a fresh install: all of them on, and the picture in strips (Vsync off). */
     private val asInstalled =
-        PictureOpts(comb = true, smoothLines = true, holdTorn = true, strips = true, autoLevels = true,
+        PictureOpts(comb = true, smoothLines = true, holdFrames = 2, strips = true, autoLevels = true,
             noiseFilter = true, weakSignal = true)
 
     private fun running() {
@@ -345,7 +345,7 @@ class MainActivityScenariosTest : AppHarness() {
         running()
         showTab(R.string.tab_picture)
         assertTrue("on unless it was set", savedSettings().comb)
-        assertTrue("on unless it was set", savedSettings().holdTorn)
+        assertEquals("on unless it was set", 2, savedSettings().holdFrames)
         assertTrue("on unless it was set", savedSettings().autoLevels)
         assertTrue("on unless it was set", savedSettings().noiseFilter)
         assertTrue("on unless it was set", savedSettings().weakSignal)
@@ -360,32 +360,34 @@ class MainActivityScenariosTest : AppHarness() {
         assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false)))
         assertFalse(savedSettings().smoothLines)
 
-        fake.clearCalls()
-        click(control(R.string.hold_torn))      // off
-        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false)))
-        assertFalse(savedSettings().holdTorn)
+        for (frames in listOf(1, 2, 0)) {   // one frame, two again, off
+            fake.clearCalls()
+            pick(control(R.string.hold_torn) as Segmented, frames, 3)
+            assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdFrames = frames)))
+            assertEquals(frames, savedSettings().holdFrames)
+        }
 
         fake.clearCalls()
         click(control(R.string.auto_levels))    // off
-        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdFrames = 0,
             autoLevels = false)))
         assertFalse(savedSettings().autoLevels)
 
         fake.clearCalls()
         click(control(R.string.noise_filter))   // off
-        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdFrames = 0,
             autoLevels = false, noiseFilter = false)))
         assertFalse(savedSettings().noiseFilter)
 
         fake.clearCalls()
         click(control(R.string.weak_signal))    // off
-        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdTorn = false,
+        assertChanges(call("setPicture", asInstalled.copy(comb = false, smoothLines = false, holdFrames = 0,
             autoLevels = false, noiseFilter = false, weakSignal = false)))
         assertFalse(savedSettings().weakSignal)
 
         fake.clearCalls()
         click(control(R.string.comb_filter))    // on again
-        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdTorn = false, autoLevels = false,
+        assertChanges(call("setPicture", asInstalled.copy(smoothLines = false, holdFrames = 0, autoLevels = false,
             noiseFilter = false, weakSignal = false)))
     }
 
@@ -502,6 +504,21 @@ class MainActivityScenariosTest : AppHarness() {
         fake.diversity = "off"
         advance(500)
         assertNull(antennas())
+    }
+
+    /** Hide static rows was a switch: on held a row for two frames at most, which is one of its choices now. */
+    @Test
+    fun aSavedHoldSwitchBecomesTwoFramesOrOff() {
+        fun saved(holdTorn: Boolean? = null): Int {
+            val p = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+            p.edit().clear().apply { if (holdTorn != null) putBoolean("hold_torn", holdTorn) }.commit()
+            return Settings(app).holdFrames
+        }
+        assertEquals(2, saved())   // nothing saved: the default
+        assertEquals(2, saved(holdTorn = true))
+        assertEquals(0, saved(holdTorn = false))
+        Settings(app).holdFrames = 1   // and once chosen, the choice is what is read
+        assertEquals(1, Settings(app).holdFrames)
     }
 
     /** The sample rate was a switch, 40 or 20: 40 fell back to 20 when it kept dropping out, which is Auto now. */

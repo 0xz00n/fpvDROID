@@ -53,7 +53,8 @@ Settings all_changed() {
   s.fit = 2;
   s.scale = 0.85f;
   s.info_detail = InfoDetail::Minimal;
-  s.comb = s.smooth_lines = s.hold_torn = s.auto_levels = s.noise_filter = s.weak_signal = false;
+  s.comb = s.smooth_lines = s.auto_levels = s.noise_filter = s.weak_signal = false;
+  s.hold_frames = 1;
   s.vsync = true;
   s.osd = s.hdz_hide = false;
   s.sample_rate = RateChoice::R20;
@@ -108,6 +109,15 @@ void nonsense_gives_the_default_or_the_nearest() {
   want.dvr_keep_gb = 10000;
   want.info_detail = InfoDetail::Minimal;
   SAME(to_text(s), to_text(want));
+}
+
+// Hide static rows was a switch, "hold_torn", up to 1.3.1: on was two frames. What has been chosen since goes before it.
+void a_saved_hold_switch_becomes_two_frames_or_off() {
+  SAME(settings_from_text("{}").hold_frames, 2);
+  SAME(settings_from_text(R"({"hold_torn": true})").hold_frames, 2);
+  SAME(settings_from_text(R"({"hold_torn": false})").hold_frames, 0);
+  SAME(settings_from_text(R"({"hold_torn": false, "hold_frames": 1})").hold_frames, 1);
+  SAME(settings_from_text(R"({"hold_frames": 9})").hold_frames, 2);
 }
 
 // ---- the store ----
@@ -338,6 +348,7 @@ void the_keys_and_defaults_are_the_android_apps() {
         "Diversity.BEST "
         "else Diversity.COMBINE",
         "\"COMBINE\""}},
+      {"hold_frames", {"if (prefs.getBoolean(\"hold_torn\", true)) 2 else 0", "2"}},
       {"update_skipped", {"0", "\"\""}},  // a versionCode there, the version itself here
   };
   const auto desktop = Json::parse(to_text(Settings{}));
@@ -415,6 +426,7 @@ void the_keys_and_defaults_are_the_android_apps() {
 int main() {
   the_file_and_back();
   nonsense_gives_the_default_or_the_nearest();
+  a_saved_hold_switch_becomes_two_frames_or_off();
   a_store_keeps_them();
   keys_it_does_not_know_are_left_alone();
   a_damaged_file_is_kept_aside();

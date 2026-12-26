@@ -1,4 +1,4 @@
-// kp_torn_lines_tests: Hold torn lines (PictureOpts::hold_torn, torn_lines.h) (ctest: "torn_lines.*"). What the
+// kp_torn_lines_tests: Hold torn lines (PictureOpts::hold_frames, torn_lines.h) (ctest: "torn_lines.*"). What the
 // decoder shows of a signal made here with bursts of interference in it, of a clean one and of one with a dropout,
 // by itself and with the app's other picture switches; what a held row shows (the frames' part in it, deinterlace.h,
 // by itself as well); and the rule on lines made here: a busy picture with a clean
@@ -23,9 +23,9 @@
 #include "torn_lines.h"
 #include "video.h"
 
-// PictureOpts::hold_torn, by itself and with the app's other picture switches (the comb filter, smooth lines).
-constexpr PictureOpts kHoldAlone{.hold_torn = true}, kAppPicture{.comb = true, .smooth_lines = true},
-    kAppHolding{.comb = true, .smooth_lines = true, .hold_torn = true};
+// PictureOpts::hold_frames, by itself and with the app's other picture switches (the comb filter, smooth lines).
+constexpr PictureOpts kHoldAlone{.hold_frames = 2}, kAppPicture{.comb = true, .smooth_lines = true},
+    kAppHolding{.comb = true, .smooth_lines = true, .hold_frames = 2};
 
 // Interference strong enough to capture the discriminator: its output anywhere in its range (+-10 MHz at 20 MS/s),
 // a fresh value every sample.
@@ -221,10 +221,10 @@ static void a_clean_picture_is_never_held() {
   }
 }
 
-// A dropout of 0.2 s (interference in place of the signal): each row is held two frames in a row at most, so the
-// first two frames of it (four pictures, a field each) are the last one before it, and the rest is noise. Without the
-// switch none is. Once the signal is back, so is the picture.
-static void a_dropout_is_held_two_frames_at_most() {
+// A dropout of 0.2 s (interference in place of the signal): each row is held one frame or two in a row at most, as
+// set, so the first or the first two frames of it (two or four pictures, a field each) are the last one before it, and
+// the rest is noise. Without the switch none is. Once the signal is back, so is the picture.
+static void a_dropout_is_held_as_many_frames_as_set() {
   const Signal clean = still_stripes(0.9);
   Signal hit = clean;
   const double t0 = 0.4, t1 = 0.6;
@@ -238,14 +238,25 @@ static void a_dropout_is_held_two_frames_at_most() {
           n += rows_apart(ref, p, got[i - 1], base.smooth_lines) * 20 < static_cast<int>(p.px.size() / (720 * 4));
       return n;
     };
-    const std::vector<Picture> torn = frames_of(hit, base), held = frames_of(hit, holding);
-    const int in_torn = like_clean(torn, t0 + kT / kFs, t1), in_held = like_clean(held, t0 + kT / kFs, t1);
-    const int after = like_clean(held, t1 + 2 * kLockS, 0.9), pictures_after = like_clean(ref, t1 + 2 * kLockS, 0.9);
-    const bool ok = in_torn == 0 && in_held >= 2 && in_held <= 4 && after == pictures_after && after > 0;
-    CHECK(ok);
-    if (shown(ok))
-      std::fprintf(stderr, "  a dropout (comb %d, smooth %d): pictures in it like the clean one %d torn, %d held; after "
-                   "it %d of %d\n", base.comb, base.smooth_lines, in_torn, in_held, after, pictures_after);
+    const int in_torn = like_clean(frames_of(hit, base), t0 + kT / kFs, t1);
+    const int pictures_after = like_clean(ref, t1 + 2 * kLockS, 0.9);
+    int in_held[3] = {in_torn};
+    for (const int frames : {1, 2}) {
+      PictureOpts p = holding;
+      p.hold_frames = static_cast<uint8_t>(frames);
+      const std::vector<Picture> held = frames_of(hit, p);
+      in_held[frames] = like_clean(held, t0 + kT / kFs, t1);
+      const int after = like_clean(held, t1 + 2 * kLockS, 0.9);
+      // (the pictures the dropout begins in and the last one held may be noise in part)
+      const bool ok = in_torn == 0 && in_held[frames] >= 2 * frames - 2 && in_held[frames] <= 2 * frames &&
+                      after == pictures_after && after > 0;
+      CHECK(ok);
+      if (shown(ok))
+        std::fprintf(stderr, "  a dropout (comb %d, smooth %d): pictures in it like the clean one %d torn, %d held for "
+                     "%d frames at most; after it %d of %d\n", base.comb, base.smooth_lines, in_torn, in_held[frames],
+                     frames, after, pictures_after);
+    }
+    CHECK(in_held[2] == in_held[1] + 2);  // a frame more: two pictures
   }
 }
 
@@ -259,7 +270,10 @@ struct Rule {
   std::function<std::vector<uint8_t>(int)> noisy;  // the marks of line(row) (Demodulated::noisy); none: not known
   SampleRings R;                                   // the decoder's rings, and is piece i of a field's in them?
   std::function<bool(int)> in_rings = [](int) { return false; };
-  Rule() { torn.set_std(kNtsc); }
+  Rule() {
+    torn.set_std(kNtsc);
+    torn.set_frames(2);
+  }
   // A field (0 or 1) of the lines line(row): how many of its rows are held
   int field(int which, const std::function<std::vector<float>(int)> &line) {
     torn.begin_field();
@@ -390,6 +404,30 @@ static void many_torn_rows_are_a_weak_signals() {
                  (unsigned long long)torn_later, with_lost);
 }
 
+// Rows that stay lost are held for as many frames as is set, a frame being a field of either kind, and then drawn as
+// they are. Set lower or higher on the way, the new number counts from the first frame they were held.
+static void rows_are_held_as_long_as_is_set() {
+  Noise nz{0x4e1d};
+  const auto clean = [](int) { return a_line(kGrey); };
+  const auto lost = [&](int k) { return k >= 101 && k <= 103 ? hit(a_line(kGrey), 0, 64, nz) : a_line(kGrey); };
+  // the rows held in six fields of it: at most `most` frames, and `then` from the second frame on
+  const auto held = [&](int most, int then) {
+    Rule r;
+    for (int f = 0; f < 2; f++) r.field(f, clean);
+    std::vector<int> n;
+    for (int f = 0; f < 6; f++) {
+      r.torn.set_frames(f < 2 ? most : then);
+      n.push_back(r.field(f % 2, lost));
+    }
+    return n;
+  };
+  // (four: the clean row after them is held with them, and as it has been drawn it may be held anew)
+  CHECK((held(1, 1) == std::vector{4, 4, 0, 0, 1, 1}));
+  CHECK((held(2, 2) == std::vector{4, 4, 4, 4, 0, 0}));
+  CHECK((held(2, 1) == std::vector{4, 4, 0, 0, 1, 1}));
+  CHECK((held(1, 2) == std::vector{4, 4, 4, 4, 0, 0}));
+}
+
 // A line torn by interference, on a signal that is clean but for it, is grey (Decoder::colour): so its noise stays out of
 // what the others' colour is made with, the reference and the lines they are combed with. Bars of colour with every 60th
 // line or so torn, two at a time, the hsync after them gone too, and Hold torn lines off, so that all of it is drawn: how
@@ -433,11 +471,12 @@ static const TestCase kCases[] = {
     KP_CASE(a_held_row_is_the_last_picture_shown),
     KP_CASE(rows_not_drawn_stay_as_shown),
     KP_CASE(a_clean_picture_is_never_held),
-    KP_CASE(a_dropout_is_held_two_frames_at_most),
+    KP_CASE(a_dropout_is_held_as_many_frames_as_set),
     KP_CASE(a_busy_picture_with_a_clean_sync_is_not_torn),
     KP_CASE(either_ring_says_the_same),
     KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),
+    KP_CASE(rows_are_held_as_long_as_is_set),
     KP_CASE(a_torn_line_leaves_the_others_colours),
 };
 

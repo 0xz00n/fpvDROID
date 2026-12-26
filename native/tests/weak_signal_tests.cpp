@@ -902,7 +902,7 @@ static void a_signal_upside_down_is_the_same_picture() {
     const std::vector<cf> down = over(up);
     for (const auto &[hold_torn, follow] : {std::pair(false, false), std::pair(true, false), std::pair(true, true)}) {
       PictureOpts pic;
-      pic.hold_torn = hold_torn;
+      pic.hold_frames = hold_torn ? 2 : 0;
       pic.follow_carrier = follow;
       DecoderOpts in32;
       in32.half_floats = false;

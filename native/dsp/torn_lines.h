@@ -1,4 +1,4 @@
-// fpvDROID decoder: Hold torn lines (PictureOpts::hold_torn). Which lines a burst of interference has torn, and
+// fpvDROID decoder: Hold torn lines (PictureOpts::hold_frames). Which lines a burst of interference has torn, and
 // which rows of the picture are held for it: left as the picture before had them.
 //
 // A line torn by a burst of interference has, for a stretch of it, samples beyond anything the video reaches (more
@@ -6,9 +6,10 @@
 // such blocks of ~4.2 us (a few samples out in each, or known to the front end to be noise more than signal:
 // Demodulated::noisy); a line whose tip and back porch are both clean (each within a
 // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
-// gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to
-// kHoldMax frames in a row, while fewer than kBurstLines of the last few hundred rows were torn: more is a weak
-// signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever the count.
+// gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to as
+// many frames in a row as the setting says, while fewer than kBurstLines of the last few hundred rows were torn: more
+// is a weak signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever
+// the count.
 //
 // The decoder draws a held row beside the picture and not into it (Decoder::row_to_draw), so this keeps no pixels:
 // the rows of the picture before are the frames' own to keep (FieldFrames, deinterlace.h).
@@ -29,9 +30,10 @@ public:
   explicit TornLines(double fs);
   // The standard's rows; nothing is kept of what went before (forget).
   void set_std(const VideoStd &s);
-  // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
-  // (The switch has gone on or off: what was kept until then is not the picture's that comes.)
-  void forget();
+  // For how many frames in a row a row is held at most (PictureOpts::hold_frames; 0, as it is made: off). Gone on or
+  // off, nothing is kept: it is not the picture's that comes. Cheap to call for every line.
+  void set_frames(int most);
+  bool on() const { return _most > 0; }
   // The discriminator's output as it came, the next cnt samples of it (no more than the ring holds): those of b from
   // `from` on, the first being sample `at` of the stream. Every one while the switch is on, for line() to measure.
   // in_rings: they go into the decoder's own rings as they are (SampleRings::put_raw), and are read there.
@@ -51,7 +53,7 @@ public:
   uint64_t rows_held() const { return _held; }
 
 private:
-  static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3, kHoldMax = 2;
+  static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3;
   static constexpr int kBurstLines = 32;
   static constexpr double kBlockUs = 4.2;
   // The ring of the discriminator's output: a line is measured as it ends, a piece of samples already kept past it,
@@ -70,9 +72,12 @@ private:
     bool shown = false;
   };
 
+  // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
+  void forget();
   uint8_t run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
 
   double _fs;
+  int _most = 0;  // set_frames()
   int _block, _need;  // a block, in samples, and how many of them out of range make it a noisy one
   // The discriminator's output by sample index: samples [_from, _w) of it, the last kMask + 1 at most, while
   // _keeping: here, or with _in_rings in the decoder's rings. (_wrap: a line of it in one piece, where it runs over the

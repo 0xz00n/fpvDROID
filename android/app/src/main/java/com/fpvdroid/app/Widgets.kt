@@ -838,6 +838,9 @@ class SettingRow(ctx: Context, title: String, detail: String, val control: View)
     }
 }
 
+/** A setting's control (a [SettingRow]'s, a slider or a choice), [width] px wide and as high as they all are. */
+fun <T : View> T.sized(width: Int): T = apply { layoutParams = LinearLayout.LayoutParams(width, dpi(38f)) }
+
 /** A hairline between settings, starting [inset] px in. */
 fun divider(ctx: Context, inset: Int = 0) = View(ctx).apply {
     setBackgroundColor(Color.argb(18, 255, 255, 255))

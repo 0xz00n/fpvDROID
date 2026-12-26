@@ -828,8 +828,6 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
 
     private fun showGainRow() = showRows(!s.gainAuto, listOf(gainDivider, gainRow))
 
-    private fun <T : View> T.sized(width: Int): T = apply { layoutParams = LinearLayout.LayoutParams(width, dpi(38f)) }
-
     companion object {
         const val RAIL_DP = 204f
         /** The badge's distance (dp) from the preview's sides and from its top. */

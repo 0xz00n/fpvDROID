@@ -72,7 +72,7 @@ constexpr int kPllJitter = 40;
 static void lost_banks_keep_the_grid() {
   for (const Tv *tv : kBothStillTv)
     for (const PictureOpts p : {PictureOpts{}, PictureOpts{.comb = true}, PictureOpts{.strips = true},
-                                PictureOpts{.comb = true, .smooth_lines = true, .hold_torn = true}}) {
+                                PictureOpts{.comb = true, .smooth_lines = true, .hold_frames = 2}}) {
       const Signal s = still_stripes(1.0, *tv);
       const Watched clean_w = watched(s, p), lost = banks_lost(s, p, true), joined = banks_lost(s, p, false);
       // (with smooth lines a line made up may lie further off, by as much as its rows moved by that)
@@ -84,7 +84,7 @@ static void lost_banks_keep_the_grid() {
       if (shown(ok))
         std::fprintf(stderr, "  %s, comb %d strips %d smooth %d hold %d: told: %llu re-phases, %llu fields (clean %llu), "
                      "%llu lines lost, pictures %s; joined: %llu re-phases\n",
-                     tv->std.name, p.comb, p.strips, p.smooth_lines, p.hold_torn, (unsigned long long)lost.st.rephases,
+                     tv->std.name, p.comb, p.strips, p.smooth_lines, p.hold_frames, (unsigned long long)lost.st.rephases,
                      (unsigned long long)lost.st.fields, (unsigned long long)clean_w.st.fields,
                      (unsigned long long)lost.st.lines_lost, same ? "the same" : "NOT the same",
                      (unsigned long long)joined.st.rephases);

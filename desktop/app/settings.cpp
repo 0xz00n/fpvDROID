@@ -53,7 +53,7 @@ void each(S &s, V &&v) {
   // picture
   v.flag("luma_comb", s.comb);
   v.flag("smooth_lines", s.smooth_lines);
-  v.flag("hold_torn", s.hold_torn);
+  v.number("hold_frames", s.hold_frames, 0, 2);
   v.flag("auto_levels", s.auto_levels);
   v.flag("noise_filter", s.noise_filter);
   v.flag("weak_signal", s.weak_signal);
@@ -158,6 +158,7 @@ std::string to_text(const Settings &s, const Others &others) {
 
 Settings read(const Json &file) {
   Settings s;
+  if (!file["hold_torn"].flag(true)) s.hold_frames = 0;  // (a switch up to 1.3.1: on was 2 frames)
   Reader r(file);
   each(s, r);
   return s;

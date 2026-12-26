@@ -137,13 +137,13 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   camera, and neither adds delay. (The first and the last lines of the frame are black, 4 of NTSC's 484 at either edge
   and 2 of PAL's 576 at the top: cameras have picture there in one field and not in the next, which flickers.
   `native/dsp/video_std.h`) **Hide static rows** (on by default, no delay either;
-  `PictureOpts::hold_torn`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
-  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, two frames in
-  a row at most, while such lines are rare, so a weak signal's noise is still shown as it is; a line that is noise
-  from end to end (a dropout) is held the same way however many there are. The picture before is the other field's,
-  a 60th of a second old. A line with samples lost shows it too, with the switch off as well. Off saves its share of
-  the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay; `PictureOpts::auto_levels`,
-  `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
+  `PictureOpts::hold_frames`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
+  blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, one frame or
+  two in a row at most, as set (two by default), while such lines are rare, so a weak signal's noise is still shown
+  as it is; a line that is noise from end to end (a dropout) is held the same way however many there are. The picture
+  before is the other field's, a 60th of a second old. A line with samples lost shows it too, with this off as well.
+  Off saves its share of the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay;
+  `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean
   signal, as black and white, in place of black at blanking and white 2.5 sync depths above it (PAL: 2.33); the
   range only widens, and stays in use on a weak signal. Off, the standard's levels at once; on again, the range as
   learned, eased in over half a second. It costs 1 to 3 % of the decoding on a Pixel 8 Pro. **Noise filter** (on by
@@ -2364,7 +2364,7 @@ picture's delay.
 build/desktop/kp_gen rec/r4 --mhz 5769 --label R4 --cnr 12   # a synthetic transmitter: rec/r4.cs16 + .json
 build/desktop/kp_gen rec/cp --mhz 5764 --centre 5770 --dev 5 --cnr 35 --copy 5776 4   # + a copy at 5776, 4 dB under (--mirror DB: its mirror image)
 KP_SIM_FILE=rec/cp.cs16 build/desktop/kp_sim --scan   # "5776.2 MHz taken as a copy of 5764.2 MHz": one pilot found
-build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches
+build/desktop/kp_replay rec/r4.cs16 --comb --smooth --hold-torn   # the picture switches (--hold-frames 1: torn lines held for one frame, not two)
 build/desktop/kp_replay rec-1.cs16 --no-undc   # one of the app's own recordings as the chip gave it (its DC filter is undone by default, as in the app; --undc: for any other recording too)
 build/desktop/kp_replay rec-1_b.cs16   # its path B: rate and centre from rec-1.json; a carrier too weak for the scanner is taken where the app watched it
 KP_SIM_FILE=rec/r4.cs16 build/desktop/kp_sim --scan --offset-tune --diversity   # the radio's switches, no hardware

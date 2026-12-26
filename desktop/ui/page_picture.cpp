@@ -17,30 +17,31 @@ void PicturePage::draw(Context &c, const Box &at) {
   }
   changed |= toggle(p, c, Txt::vsync, vsync, &Settings::vsync);
 
-  struct Switch {
-    Txt title, detail;
-    bool Settings::*what;
-  };
-  const auto section = [&](Txt title, bool *open, std::initializer_list<Switch> rows) {
+  const auto section = [&](Txt title, bool *open, const auto &rows) {
     p.line();
     if (!p.section(tr(title), open)) return;
     p.set_in(16);
-    for (const Switch &r : rows) {
-      p.line();
-      changed |= toggle(p, c, r.title, tr(r.detail), r.what);
-    }
+    rows();
     p.set_in(0);
   };
-  section(Txt::system_analog, &_analog,
-          {{Txt::comb_filter, Txt::comb_filter_detail, &Settings::comb},
-           {Txt::smooth_lines, Txt::smooth_lines_detail, &Settings::smooth_lines},
-           {Txt::hold_torn, Txt::hold_torn_detail, &Settings::hold_torn},
-           {Txt::auto_levels, Txt::auto_levels_detail, &Settings::auto_levels},
-           {Txt::noise_filter, Txt::noise_filter_detail, &Settings::noise_filter},
-           {Txt::weak_signal, Txt::weak_signal_detail, &Settings::weak_signal}});
-  section(Txt::system_hdzero, &_hdzero,
-          {{Txt::hdzero_osd, Txt::hdzero_osd_detail, &Settings::osd},
-           {Txt::hdzero_hide, Txt::hdzero_hide_detail, &Settings::hdz_hide}});
+  const auto row = [&](Txt title, Txt detail, bool Settings::*what) {
+    p.line();
+    changed |= toggle(p, c, title, tr(detail), what);
+  };
+  section(Txt::system_analog, &_analog, [&] {
+    row(Txt::comb_filter, Txt::comb_filter_detail, &Settings::comb);
+    row(Txt::smooth_lines, Txt::smooth_lines_detail, &Settings::smooth_lines);
+    p.line();
+    changed |= choice(p, c, Txt::hold_torn, tr(Txt::hold_torn_detail), 216,
+                      {tr(Txt::choice_off), tr(Txt::hold_torn_1), tr(Txt::hold_torn_2)}, &Settings::hold_frames);
+    row(Txt::auto_levels, Txt::auto_levels_detail, &Settings::auto_levels);
+    row(Txt::noise_filter, Txt::noise_filter_detail, &Settings::noise_filter);
+    row(Txt::weak_signal, Txt::weak_signal_detail, &Settings::weak_signal);
+  });
+  section(Txt::system_hdzero, &_hdzero, [&] {
+    row(Txt::hdzero_osd, Txt::hdzero_osd_detail, &Settings::osd);
+    row(Txt::hdzero_hide, Txt::hdzero_hide_detail, &Settings::hdz_hide);
+  });
   if (changed) c.on.picture();
 }
 

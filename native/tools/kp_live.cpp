@@ -6,7 +6,8 @@
 //   options: --offset-tune (hardware centre beside the pilot), --diversity (antennas A + B combined; their numbers
 //   printed every second), --best (the cleaner of A and B alone, the same numbers), --msps 20 (watch at 20 MS/s
 //   instead of 40), --no-fallback (a 40 MS/s watch stays at 40 however it holds: the app's 40, not its Auto),
-//   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference), --auto-levels (auto levels),
+//   --comb (comb filter), --smooth (lines), --hold-torn (lines torn by interference; --hold-frames N: for N
+//   frames in a row at most, 0 to 2, where --hold-torn is 2), --auto-levels (auto levels),
 //   --noise-filter (noise filter), --follow (weak signal recovery),
 //   --record SECONDS PREFIX (the watched stream as the app's IQ capture has it: PREFIX.pk48, .json and .seq)
 //   ... --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -framerate 60 -fflags nobuffer -i -
@@ -14,6 +15,7 @@
 //   KP_HDZ_PIN=1|0 puts HDZero's front-end thread on the fastest core always / never (radio.h set_hdz_pin)
 //   KP_HDZ_FLOATS=16|32: what HDZero's work on the samples and the blocks' inverse DCT count in (dsp/hdz/arithmetic.h;
 //   by default the machine's)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -55,7 +57,9 @@ int main(int argc, char **argv) {
     else if (k == "--no-fallback") may_fall_back = false;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
-    else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--hold-torn") pic.hold_frames = 2;  // (as the app comes)
+    else if (k == "--hold-frames" && i + 1 < argc)
+      pic.hold_frames = static_cast<uint8_t>(std::clamp(std::atoi(argv[++i]), 0, 2));
     else if (k == "--auto-levels") pic.auto_levels = true;
     else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "--follow") pic.follow_carrier = true;
@@ -67,7 +71,8 @@ int main(int argc, char **argv) {
           stderr,
           "usage: kp_live [--scan | --watch MHZ [--hdz] | --test RATE_SEL SECONDS | --sweep LO HI] [--frames] [-v]\n"
           "        [--offset-tune] [--diversity | --best] [--msps 20|40] [--no-fallback] [--comb] [--smooth]\n"
-          "        [--hold-torn] [--auto-levels] [--noise-filter] [--follow] [--strips] [--record SECONDS PREFIX]\n");
+          "        [--hold-torn | --hold-frames N] [--auto-levels] [--noise-filter] [--follow] [--strips]\n"
+          "        [--record SECONDS PREFIX]\n");
       return 2;
     }
   }

@@ -402,7 +402,7 @@ static void samples_lost_while_it_is_followed() {
 
 // A burst of interference (30 us, ten a field) in a weak signal is known to be one, for all that the discriminator's
 // output no longer shows it: the rows it tears for five blocks of torn_lines.h and more, three in ten of them, are
-// held (PictureOpts::hold_torn). And they are the same rows with the decoder some blocks behind demod(), as it is on
+// held (PictureOpts::hold_frames). And they are the same rows with the decoder some blocks behind demod(), as it is on
 // a thread of its own: what was found of a block goes with it.
 static void a_burst_is_known_by_the_block_it_is_in() {
   std::vector<cf> x = on_a_carrier(shapes(1.0), 5, kAbove);
@@ -413,7 +413,7 @@ static void a_burst_is_known_by_the_block_it_is_in() {
       x[i] = cf(static_cast<float>(r), static_cast<float>(q));
     }
   PictureOpts p = kFollowed;
-  p.hold_torn = true;
+  p.hold_frames = 2;
   uint64_t held[2] = {}, torn[2] = {}, marked = 0;
   for (const size_t behind : {0, 6}) {
     FrontEnd fe(kFs, kAbove * 1e6, [](const Frame &) {}, DecoderOpts{}, p);

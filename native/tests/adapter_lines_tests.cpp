@@ -160,7 +160,8 @@ static Faded fade(double cnr_db, double clock_db, bool told, uint64_t seed, doub
   DecoderOpts o;
   o.clock_hz = told ? kClock : 0;
   PictureOpts p;
-  p.comb = p.hold_torn = p.follow_carrier = true;
+  p.comb = p.follow_carrier = true;
+  p.hold_frames = 2;
   Faded r;
   double t = 0, rows = 0, white = 0;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {

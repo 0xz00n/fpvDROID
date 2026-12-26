@@ -35,7 +35,8 @@ struct Settings {
   float scale = 1;                      // kScaleMin..kScaleMax
   InfoDetail info_detail = InfoDetail::Full;
   // picture
-  bool comb = true, smooth_lines = true, hold_torn = true, auto_levels = true, noise_filter = true, weak_signal = true;
+  bool comb = true, smooth_lines = true, auto_levels = true, noise_filter = true, weak_signal = true;
+  int hold_frames = 2;                  // Hide static rows: for so many frames in a row at most (0: off, to 2)
   bool vsync = false;                   // each picture shown whole; off: in strips as it is decoded, torn
   bool osd = true, hdz_hide = true;
   // signal

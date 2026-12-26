@@ -132,8 +132,9 @@ interface Engine {
 
 /**
  * The decoder's picture switches (PictureOpts in native/dsp/video.h). [comb]: the picture's colour told from its
- * brightness by a comb over three lines (sharper, no rainbow fringes). [holdTorn]: a line torn by interference, or lost
- * in a dropout, shown as the picture before had it (two frames at most; a little more decode CPU).
+ * brightness by a comb over three lines (sharper, no rainbow fringes). [holdFrames]: a line torn by interference, or
+ * lost in a dropout, shown as the picture before had it, for 1 or 2 frames in a row at most (0: not at all; a little
+ * more decode CPU).
  * [noiseFilter]: a signal's noise taken out of the picture's level parts, colour and brightness (with the comb filter;
  * more decode CPU while the signal is noisy). [weakSignal]: a weak signal's carrier followed ahead of the discriminator
  * (native/dsp/carrier_track.h): shapes come out of the static, some fine detail goes (more CPU while the signal is
@@ -144,7 +145,7 @@ interface Engine {
  * picture (native/dsp/picture_levels.h); off, the standard's levels.
  */
 data class PictureOpts(
-    val comb: Boolean, val smoothLines: Boolean, val holdTorn: Boolean, val strips: Boolean, val autoLevels: Boolean,
+    val comb: Boolean, val smoothLines: Boolean, val holdFrames: Int, val strips: Boolean, val autoLevels: Boolean,
     val noiseFilter: Boolean, val weakSignal: Boolean,
 )
 
@@ -186,11 +187,11 @@ object Native : Engine {
     external override fun setOffsetTuning(on: Boolean): Boolean
     external override fun setBlindSpotRepair(on: Boolean)
     override fun setPicture(picture: PictureOpts) =
-        setPicture(picture.comb, picture.smoothLines, picture.holdTorn, picture.strips, picture.autoLevels,
+        setPicture(picture.comb, picture.smoothLines, picture.holdFrames, picture.strips, picture.autoLevels,
             picture.noiseFilter, picture.weakSignal)
     /** [setPicture] as JNI takes it. */
     private external fun setPicture(
-        comb: Boolean, smoothLines: Boolean, holdTorn: Boolean, strips: Boolean, autoLevels: Boolean,
+        comb: Boolean, smoothLines: Boolean, holdFrames: Int, strips: Boolean, autoLevels: Boolean,
         noiseFilter: Boolean, weakSignal: Boolean,
     )
     external override fun latency(): String

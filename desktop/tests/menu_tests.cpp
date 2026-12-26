@@ -567,7 +567,13 @@ void the_picture_tab() {
   SAME(d.took(), Calls{});
   turns(Txt::comb_filter, &Settings::comb);
   turns(Txt::smooth_lines, &Settings::smooth_lines);
-  turns(Txt::hold_torn, &Settings::hold_torn);
+  for (const int frames : {1, 0, 2}) {
+    Settings want = d.s();
+    want.hold_frames = frames;
+    CHECK(d.segment(Txt::hold_torn, frames, 3));
+    CHECK(d.s() == want);
+    SAME(d.took(), Calls{"picture"});
+  }
   turns(Txt::auto_levels, &Settings::auto_levels);
   turns(Txt::noise_filter, &Settings::noise_filter);
   turns(Txt::weak_signal, &Settings::weak_signal);

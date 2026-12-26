@@ -555,7 +555,12 @@ void switches(User &u) {
   } else {
     both_ways(Txt::comb_filter, &Settings::comb);
     both_ways(Txt::smooth_lines, &Settings::smooth_lines);
-    both_ways(Txt::hold_torn, &Settings::hold_torn);
+    for (const int frames : {0, 1, 2}) {
+      u.segment(Txt::hold_torn, frames, 3);
+      CHECK(u.settings().hold_frames == frames);
+      wait(0.3);
+      CHECK(u.state()->locked);
+    }
     both_ways(Txt::auto_levels, &Settings::auto_levels);
     both_ways(Txt::noise_filter, &Settings::noise_filter);
     both_ways(Txt::weak_signal, &Settings::weak_signal);

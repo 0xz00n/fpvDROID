@@ -114,7 +114,9 @@ class Settings(private val prefs: SharedPreferences) {
     // picture
     var comb by pref("luma_comb", true)                      // the comb filter ("luma_comb" is where installs have it)
     var smoothLines by pref("smooth_lines", true)
-    var holdTorn by pref("hold_torn", true)                  // analog lines torn by interference: the frame before's
+    // analog lines torn by interference: the frame before's, for so many frames in a row at most (0: off, to 2). Before,
+    // a switch ("hold_torn", on by default): on was 2
+    var holdFrames by pref("hold_frames", if (prefs.getBoolean("hold_torn", true)) 2 else 0)
     var autoLevels by pref("auto_levels", true)              // analog black and white at the camera's learned range
     var noiseFilter by pref("noise_filter", true)            // analog noise smoothed where the picture is level
     var weakSignal by pref("weak_signal", true)              // a weak analog signal's carrier followed
@@ -156,7 +158,7 @@ class Settings(private val prefs: SharedPreferences) {
     val aspect get() = if (widePicture) 16f / 9f else 4f / 3f
     /** The decoder's picture switches ([Engine.setPicture]): without Vsync the picture goes up in strips. */
     val picture get() =
-        PictureOpts(comb, smoothLines, holdTorn, strips = !vsync, autoLevels = autoLevels, noiseFilter = noiseFilter,
+        PictureOpts(comb, smoothLines, holdFrames, strips = !vsync, autoLevels = autoLevels, noiseFilter = noiseFilter,
             weakSignal = weakSignal)
     /** How the picture is laid out ([Engine.setView]): with goggles, at their own size and lined up with their lenses. */
     val view: ViewOpts get() {

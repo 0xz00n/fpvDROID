@@ -28,7 +28,7 @@ internal class DevOptions(page: LinearLayout, private val on: MenuView.Listener)
         Segmented(ctx, LENGTHS_S.map { res.getString(R.string.length_s, it.roundToInt()) }, LENGTHS_S.indexOf(seconds)) { i ->
             seconds = LENGTHS_S[i]
             showLength()
-        }.apply { layoutParams = LinearLayout.LayoutParams(toggle.dpi(184f), toggle.dpi(38f)) })
+        }.sized(toggle.dpi(184f)))
     private val againRow = SettingRow(ctx, res.getString(R.string.dev_capture_again),
         res.getString(R.string.dev_capture_again_detail, DevTools.PAUSE_S), Toggle(ctx, again) { again = it })
     private val captureButton = PillButton(ctx, res.getString(R.string.dev_capture_button)).apply {

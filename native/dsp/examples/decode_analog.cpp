@@ -13,7 +13,7 @@ int main(int argc, char **argv) {
   const double carrier_hz = argc > 1 ? std::atof(argv[1]) : 0;
   const auto on_frame = [](const kp::Frame &f) { std::fwrite(f.data, 4, size_t(f.width) * f.height, stdout); };
   kp::FrontEnd decoder(40e6, carrier_hz, on_frame, {.full_scale = 32768},
-                       {.comb = true, .smooth_lines = true, .hold_torn = true, .auto_levels = true, .noise_filter = true,
+                       {.comb = true, .smooth_lines = true, .hold_frames = 2, .auto_levels = true, .noise_filter = true,
                         .follow_carrier = true});
   std::vector<int16_t> iq(2 * 8192);
   std::vector<kp::cf> x(8192);

@@ -130,7 +130,7 @@ void NativeEngine::set_picture(const Settings &s) {
   PictureOpts p;
   p.comb = s.comb;
   p.smooth_lines = s.smooth_lines;
-  p.hold_torn = s.hold_torn;
+  p.hold_frames = static_cast<uint8_t>(s.hold_frames);
   p.auto_levels = s.auto_levels;
   p.noise_filter = s.noise_filter;
   p.follow_carrier = s.weak_signal;

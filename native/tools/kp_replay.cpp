@@ -2,15 +2,16 @@
 // or .sigmf-data + .sigmf-meta) and print lock numbers. The bench for lock robustness.
 //
 //   kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]
-//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]
-//             [--follow]
+//             [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn | --hold-frames N] [--auto-levels]
+//             [--noise-filter] [--follow]
 //             [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter] [--grid FILE] [-v]
 //             [--filter-in] [--no-filter-colour] [--demod-float]
 //             [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]
 //             [--fades N] [--fade-ms MS] [--fade-db DB]
 //             [--undc | --no-undc] [--undc-us US] [--undc-fixed] [--holes N [--hole-zeros] | --lose-banks N]
 //   --comb, --smooth, --hold-torn, --auto-levels, --noise-filter, --follow: the picture switches of video.h (comb
-//   filter, smooth lines, hold torn lines, auto levels, noise filter, weak signal recovery).
+//   filter, smooth lines, hold torn lines, auto levels, noise filter, weak signal recovery). --hold-frames N: torn lines
+//   held for N frames in a row at most, 0 to 2; --hold-torn is 2, as the app comes.
 //   --as20: a 40 MS/s recording as the adapter delivers it at 20 MS/s: through the chip's 20 MHz receive filter, then
 //   every other sample (Adapter20 below). So of the noise of --cnr and --fade, which is the 40 MS/s stream's, what that filter passes lands in it.
 //   --mix HZ: the recording shifted by HZ first (scanner edge tests). --fs HZ: for a recording without a .json: 40e6, 20e6
@@ -64,6 +65,7 @@
 //   (FrontEnd::reached; --joined: not, it takes what is in them for samples). --lose-banks N: the same banks lost
 //   whole, as the stream dropped them before, told to the decoder as --drop's are (--joined: not). Not with --as20.
 //   kp_replay REC.cs16 --frames | ffplay -f rawvideo -pixel_format rgb0 -video_size 720x484 -i -
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -239,15 +241,16 @@ int main(int argc, char **argv) {
     else if (k == "--woven") dec.fields = false;
     else if (k == "--comb") pic.comb = true;
     else if (k == "--smooth") pic.smooth_lines = true;
-    else if (k == "--hold-torn") pic.hold_torn = true;
+    else if (k == "--hold-torn") pic.hold_frames = 2;  // (as the app comes)
+    else if (k == "--hold-frames") pic.hold_frames = static_cast<uint8_t>(std::clamp(std::atoi(v()), 0, 2));
     else if (k == "--noise-filter") pic.noise_filter = true;
     else if (k == "--follow") pic.follow_carrier = true;
     else if (k == "-v") set_log_debug(true);
     else if (k[0] != '-') file = k;
     else {
       std::fprintf(stderr, "usage: kp_replay REC.cs16 [--offset HZ] [--start S] [--seconds S] [--cnr DB] [--fs HZ] [--mix HZ] [--flash MHZ]\n"
-                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn] [--auto-levels] [--noise-filter]\n"
-                           "       [--follow]\n"
+                           "       [--as20] [--frames] [--woven] [--comb] [--smooth] [--hold-torn | --hold-frames N] [--auto-levels]\n"
+                           "       [--noise-filter] [--follow]\n"
                            "       [--no-levels] [--no-flywheel] [--no-hold] [--no-coast] [--coast-s S] [--no-filter]\n"
                            "       [--filter-in] [--no-filter-colour] [--grid FILE] [-v]\n"
                            "       [--loop N] [--fade T:DB,T:DB,...] [--fade-every S] [--drop T:N,T:N,...] [--seq REC.seq] [--joined]\n"
@@ -567,7 +570,7 @@ int main(int argc, char **argv) {
   }
   std::fprintf(stderr, "cpu per second of IQ: demod %.0f ms, decode %.0f ms (demod in %s floats)\n",
                t_demod / (done / fs) * 1e3, t_decode / (done / fs) * 1e3, fe.takes_halves() ? "16-bit" : "32-bit");
-  if (pic.hold_torn)
+  if (pic.hold_frames)
     std::fprintf(stderr, "hold torn lines: rows torn %llu, rows held %llu\n", (unsigned long long)s.rows_torn,
                  (unsigned long long)s.rows_held);
   if (lost_holes)
