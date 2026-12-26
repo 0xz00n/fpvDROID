@@ -4,6 +4,9 @@ What the settings do, what the figures on the screen mean, and the finer points 
 [readme](../README.md) covers installing the app and getting a picture. For how it all works inside, see
 [development.md](development.md).
 
+The app for [Windows, Linux and macOS](desktop.md) has the same tabs and nearly all of these settings. Its own page says
+what is different there.
+
 - [Full screen figures](#full-screen-figures)
 - [Spectrum tab](#spectrum-tab)
 - [View tab](#view-tab)
@@ -226,9 +229,10 @@ there is something to report.
 
 Each time the app starts it asks GitHub whether a newer release is out, and says so over the menu if there is one:
 
-- **Update** downloads it in the phone's browser. Open the download to install it; your settings are kept.
+- **Update** downloads it in the phone's browser. Open the download to install it; your settings are kept. On a computer it
+  opens that release's page, where you download it.
 - **Skip this version** says no more of that one. The next release is told of again.
 - The cross closes it until the next start.
 
 It never comes up over the full screen picture, and without a network nothing is said. The question to GitHub is the only
-thing the app uses the network for, and nothing about you or the phone is in it.
+thing the app uses the network for, and nothing about you, the phone or the computer is in it.

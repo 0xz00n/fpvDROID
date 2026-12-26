@@ -25,8 +25,7 @@ has been tested so far, which is little: [What has been tested](#what-has-been-t
 - Windows 10 or 11 (64-bit, Intel or AMD), a Linux with glibc 2.38 or newer (Ubuntu 24.04, Debian 13, Fedora 39, or later),
   or a Mac with macOS 13 or later, with an Apple chip or an Intel one.
 
-Releases later than 1.3.0 have the desktop packages, on the
-[releases page](https://github.com/Auburn/fpvDROID/releases/latest) beside the APK. The
+The packages are on the [releases page](https://github.com/Auburn/fpvDROID/releases/latest) beside the APK, from 1.3.1 on. The
 [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest) has those of the newest changes, some
 minutes after each. There their names begin with `fpvdroid-main-` (`fpvdroid-main-linux-x64.deb`): use those in the steps
 below.
