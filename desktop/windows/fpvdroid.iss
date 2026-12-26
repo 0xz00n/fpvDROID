@@ -38,7 +38,7 @@ SolidCompression=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "adapter"; GroupDescription: "The adapter:"; Description: "Set up my adapter for fpvDROID. It then stops working for Wi-Fi, and so does every other adapter of its kind on this PC, until you give it back. Windows asks for your permission."; Check: AsksForAdapter
+Name: "adapter"; GroupDescription: "The adapter:"; Description: "Set up my adapter for fpvDROID. It then stops working for Wi-Fi, and so does every other adapter of its kind on this PC. You can reset the adapter back to the default Wi-Fi driver from within fpvDROID."; Check: AsksForAdapter
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
