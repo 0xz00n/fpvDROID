@@ -300,25 +300,16 @@ void process() {
   CHECK(GetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p));
   CHECK(p.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED);
   SAME(p.StateMask, ULONG{0});
-  // A wait of 1 ms is one of about that, not of a 15.6 ms tick
-  const auto wait_ms = [] {
-    const auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < 50; i++) Sleep(1);
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / 50;
-  };
-  const double ms = wait_ms();
-  std::printf("  Sleep(1): %.2f ms\n", ms);
-  if (ms >= 5) {
-    // Some Windows gives nobody shorter ones (GitHub's Windows Server 2025, 2026-12): asked here again, all of it
-    p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-    p.StateMask = 0;
-    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
-    timeBeginPeriod(1);
-    const double again = wait_ms();
-    timeEndPeriod(1);
-    std::printf("  ... and %.2f ms when the test asks for it\n", again);
-    CHECK(again >= 5);  // else it was to be had, and process_starts() did not get it
+  // Nor may Windows ignore how short its waits are to be. (Before Windows 11 there is no such setting, for the test either.)
+  if (!(p.ControlMask & PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION)) {
+    p.ControlMask |= PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    CHECK(!SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p));
   }
+  // Waits of 1 ms are asked for, once: Windows takes back what was asked for and no more (not documented; Windows 11 does).
+  // Their length is no test: GitHub's Windows Server 2025 has ticks of 15.6 ms most of the time, whoever asks.
+  SAME(timeEndPeriod(1), MMRESULT{TIMERR_NOERROR});
+  SAME(timeEndPeriod(1), MMRESULT{TIMERR_NOCANDO});
+  timeBeginPeriod(1);
   std::thread([] {
     present_thread_starts();
     const int now = GetThreadPriority(GetCurrentThread());
