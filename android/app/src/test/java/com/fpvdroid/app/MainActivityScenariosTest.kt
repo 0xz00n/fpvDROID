@@ -878,7 +878,7 @@ class MainActivityScenariosTest : AppHarness() {
         val rows = tilesShown().groupBy { tile(it).parent }.values.map { it.size }
         assertEquals(listOf(4, 4, 4), rows)   // four to a row, as an analog band's
         val tileHeight = tile("R1").height
-        assertTrue("$tileHeight", tileHeight >= menu.dpi(MenuView.TILE_MIN_DP) - 1)
+        assertTrue("$tileHeight", tileHeight >= menu.dpi(ChannelPage.TILE_MIN_DP) - 1)
 
         fake.clearCalls()
         pick(hdzBandPicker(), 1, 2)   // Lowband

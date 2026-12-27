@@ -153,6 +153,18 @@ class MenuScreenshotTest {
     @Test @Config(qualifiers = PHONE)
     fun channelLive() = shoot("channel_live", Tab.CHANNEL, live, 2400, 1080, tuned)
 
+    /** After a sweep that found a Wi-Fi network in use on R3 (chosen) and DJI on R6: their tiles have a dot. */
+    @Test @Config(qualifiers = PHONE)
+    fun channelSwept() = shoot("channel_swept", Tab.CHANNEL, live.copy(spectrum = sweptOver), 2400, 1080, { tuned(); channelMhz = 5732 })
+
+    /** ... and the longest there is to say, on a small screen. */
+    @Test @Config(qualifiers = SMALL)
+    fun smallChannelBlindSpot() = shoot("small_channel_blind_spot", Tab.CHANNEL, live.copy(spectrum = sweptOver), 1600, 720,
+        { hdzeroF4(); channelMhz = 5769 })
+
+    private val sweptOver = Spectrum(5635.0, 1.0, FloatArray(320), emptyList(), atMhz = 5700.0, sweeps = 1, signals = listOf(
+        Signal(5735.0, 5755.0, SignalKind.WIFI, "Wi-Fi 149"), Signal(5830.0, 5849.0, SignalKind.DJI, "DJI")))
+
     /** HDZero on the Channel tab: the band picker is its own, Raceband's twelve channels in three rows (F4 chosen). */
     @Test @Config(qualifiers = PHONE)
     fun channelHdzero() = shoot("channel_hdzero", Tab.CHANNEL, live, 2400, 1080, hdzeroF4)

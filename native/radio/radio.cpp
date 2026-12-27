@@ -225,7 +225,7 @@ void Radio::on_bank(const uint8_t *b, size_t n, const wsdr::BankMeta &m) {
 // DC point at the edge of its video's swing that way, one on the grid has to live with it in the middle.
 double Radio::offset_centre(double hz, double fs) {
   const double c0 = std::round(hz / 5e6) * 5e6;
-  if (fs < 40e6) return c0;
+  if (!room_beside(fs)) return c0;
   double best = c0, err = 1e18;
   for (int k = -3; k <= 3; k++) {
     const double c = c0 + k * 5e6, e = std::fabs(std::fabs(hz - c) - kOffsetAim40);

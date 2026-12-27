@@ -176,6 +176,8 @@ class RadioStatus private constructor(s: JSONObject) {
     val watchMsps = s.num("watch_msps")
     /** 40 MS/s kept dropping out: watching at 20. */
     val fallback = s.optBoolean("fallback")
+    /** An analog watch begun now on another channel would be tuned beside that, clear of the adapter's blind spot. */
+    val tunesBeside = s.optBoolean("tunes_beside")
     /** The gain is left to the app, and the one the adapter has now, dB (it goes down while the stream is clipped). */
     val gainAuto = s.optBoolean("gain_auto")
     val gainDb = s.num("gain_db")

@@ -275,6 +275,7 @@ void Menu::build(const AppState &state, const WindowInfo &window, int width, int
   Impl &i = *_i;
   i.tell_shown();
   Context c{state, window, i.store, i.on, i.store.get()};
+  i.channel.hear(state);
   const Status status = status_of(state, window);
   const float scale = core().scale, w = static_cast<float>(width), h = static_cast<float>(height);
   set_dialog_words(tr(Txt::cancel), tr(Txt::save));

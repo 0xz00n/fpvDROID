@@ -524,6 +524,8 @@ class FakeEngine : Engine, Recorder {
         o.put("stopped", if (wedged) "wedged" else if (usb2TooSlowMBs > 0) "usb2_too_slow" else if (dead) "other" else "")
         o.put("usb2_mb_s", usb2TooSlowMBs)
         o.put("offset_tuning", offset)
+        // (a phone's fallback holds for the channels after it too)
+        o.put("tunes_beside", offset && superspeed && watchRate.first == 1 && !fallback)
         o.put("centre_hz", 0)
         if (mode == "watch" && locked) o.put("snr_db", 27.0)
         if (mode == "scan") { o.put("scan_step", 3); o.put("scan_steps", 29) }

@@ -49,6 +49,15 @@ int FallbackPolicy::rate_for(int asked) const {
   return _fb != Fallback::None && asked == 1 ? 2 : asked;
 }
 
+int FallbackPolicy::rate_for_new(int asked) const {
+  std::lock_guard<std::mutex> l(_m);
+  return _fb != Fallback::None && !over_with_new_watch() && asked == 1 ? 2 : asked;
+}
+
+bool FallbackPolicy::over_with_new_watch() const {
+  return _rule == FallbackRule::Computer && _fb == Fallback::Evidence && _in_a_row < kInARow;
+}
+
 void FallbackPolicy::adapter_opened(const std::string &port) {
   std::lock_guard<std::mutex> l(_m);
   if (_rule == FallbackRule::Computer && port != _port) {
@@ -93,7 +102,7 @@ void FallbackPolicy::watch_begins(double hz, bool may_fall_back) {
   // (HDZero's watch and the stream test may not fall back: neither is the watch that did, nor goes on as it)
   const bool same = _watching && _may_fall_back && may_fall_back && std::fabs(hz - _hz) <= kSameHz;
   _hz = hz;
-  if (_rule != FallbackRule::Computer || same || _fb != Fallback::Evidence || _in_a_row >= kInARow) return;
+  if (same || !over_with_new_watch()) return;
   KP_LOGI("radio: a new watch: the fallback to 20 MS/s is over");
   _fb = Fallback::None;
 }

@@ -60,6 +60,9 @@ Radio::Status Radio::status() {
   st.gain_db = _gain.asked_db(), st.gain_auto = _gain.automatic();
   st.watch_hz = _watch_hz, st.watch_msps = watching ? wsdr::Receiver::rate_of(_req_rate) / 1e6 : 0;
   st.kind = _watch_kind, st.fallback = _fb.active();
+  // (the rate as begin_watch() has it)
+  const int rate = !_superspeed ? kFoldedSel : _watch_may_fall_back ? _fb.rate_for_new(_watch_rate) : _watch_rate;
+  st.tunes_beside = _offset && room_beside(wsdr::Receiver::rate_of(rate));
   if (_mode == Mode::Scan) st.scan_step = _step, st.scan_steps = _plan_n;
   if (watching && _watch_kind == Kind::Hdz) {
     st.hdz = _hdz ? _hdz->status() : HdzWatch::Status();
@@ -97,7 +100,8 @@ std::string Radio::Status::json() const {
     << ",\"watch_msps\":" << watch_msps
     << ",\"fallback\":" << (fallback ? "true" : "false") << ",\"stopped\":\"" << name(stopped)
     << "\",\"usb2_mb_s\":" << num(usb2_mb_s)
-    << ",\"offset_tuning\":" << (offset_tuning ? "true" : "false") << ",\"centre_hz\":" << num(centre_hz)
+    << ",\"offset_tuning\":" << (offset_tuning ? "true" : "false")
+    << ",\"tunes_beside\":" << (tunes_beside ? "true" : "false") << ",\"centre_hz\":" << num(centre_hz)
     << ",\"gain_db\":" << num(gain_db) << ",\"gain_auto\":" << (gain_auto ? "true" : "false");
   if (mode == Mode::Scan) o << ",\"scan_step\":" << scan_step << ",\"scan_steps\":" << scan_steps;
   // what the watch says of itself, in the same keys whichever system it decodes ("carrier_mhz": none while it is not

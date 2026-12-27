@@ -43,6 +43,8 @@ object Skin {
     val PANEL = Color.rgb(20, 22, 26)
     val ON_LIGHT = Color.rgb(16, 18, 22)   // text on a white control
     val WARN = Color.rgb(255, 182, 72)
+    val ACCENT_ON_LIGHT = Color.rgb(0, 150, 115)   // the two on a white control
+    val WARN_ON_LIGHT = Color.rgb(200, 118, 0)
     val ERROR = Color.rgb(255, 112, 112)
     val OVER_PICTURE = Color.argb(150, 10, 12, 15)   // a control's surface over the picture, and its edge
     val OVER_PICTURE_EDGE = Color.argb(70, 255, 255, 255)
@@ -688,67 +690,6 @@ fun barsFor(snrDb: Float) = when {
     snrDb >= 15 -> 2
     snrDb > 0 -> 1
     else -> 0
-}
-
-/** One channel in the picker: its name, its frequency, and signal bars when a scan found video on it. */
-class ChannelTile(ctx: Context) : View(ctx) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.MEDIUM; textSize = sp(19f) }
-    private val freq = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Skin.REGULAR; textSize = sp(11.5f) }
-    private val box = RectF()
-    private var sel = 0f
-    private var anim: ValueAnimator? = null
-
-    var channel: Channel? = null
-        set(v) { field = v; contentDescription = v?.let { context.getString(R.string.a11y_channel, it.name, it.mhz) }; invalidate() }
-    var bars = 0
-        set(v) { if (field != v) { field = v; invalidate() } }
-    var chosen = false
-        set(v) {
-            if (field == v) return
-            field = v
-            isSelected = v
-            anim?.cancel()
-            val to = if (v) 1f else 0f
-            if (!isLaidOut) { sel = to; invalidate(); return }
-            anim = ValueAnimator.ofFloat(sel, to).apply {
-                duration = 160
-                addUpdateListener { sel = it.animatedValue as Float; invalidate() }
-                start()
-            }
-        }
-
-    init { isClickable = true; isFocusable = true }
-
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(resolveSize(dpi(120f), w), resolveSize(dpi(60f), h))
-
-    override fun onDraw(c: Canvas) {
-        val ch = channel ?: return
-        val r = dp(14f)
-        val inset = dp(0.75f)
-        box.set(inset, inset, width - inset, height - inset)
-        paint.style = Paint.Style.FILL
-        paint.color = Skin.mix(if (isPressed) Skin.FILL_STRONG else Skin.FILL, Color.argb(235, 255, 255, 255), sel)
-        c.drawRoundRect(box, r, r, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1f)
-        paint.color = Skin.mix(Skin.STROKE, Color.TRANSPARENT, sel)
-        c.drawRoundRect(box, r, r, paint)
-        paint.style = Paint.Style.FILL
-        val left = dp(14f)
-        name.color = Skin.mix(Skin.TEXT, Skin.ON_LIGHT, sel)
-        freq.color = Skin.mix(Skin.TEXT_2, Color.argb(170, 16, 18, 22), sel)
-        val mid = height / 2f
-        c.drawText(ch.name, left, mid + dp(1f), name)
-        c.drawText("${ch.mhz}", left, mid + dp(17f), freq)
-        drawBars(c, paint, width - dp(13f), mid + dp(8f), dp(3.2f), bars,
-            Skin.mix(Skin.ACCENT, Color.rgb(0, 150, 115), sel), Skin.mix(Skin.FILL_STRONG, Color.argb(50, 0, 0, 0), sel))
-    }
-
-    override fun drawableStateChanged() {
-        super.drawableStateChanged()
-        invalidate()
-    }
 }
 
 /**

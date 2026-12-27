@@ -175,6 +175,7 @@ struct AppState {
   ClipsInfo clips;
   std::optional<ClipEncoder> encoder;  // none: it is still being looked for
   std::optional<WatchInfo> info;   // none: no watch
+  bool tunes_beside = true;        // analog, picked now on another channel, would be tuned beside that: tuned_beside()
   DevState dev;
   UsbCheckState usb_check;
   SetupNeeded setup = SetupNeeded::None;
@@ -186,6 +187,9 @@ struct AppState {
   std::string update;                // a newer release's version ("1.3.0"); "": none
   bool operator==(const AppState &) const = default;
   bool quiet() const { return detail.empty() && !action; }
+  // Analog on the channel at mhz is tuned beside it, clear of the adapter's blind spot, or would be. (A watch that has
+  // fallen back to 20 MS/s is on its channel; the next one may be back at 40.)
+  bool tuned_beside(int mhz) const { return tunes_beside && !(info && info->fell_back && info->mhz == mhz); }
   // The status has something to say over a picture with the menu away.
   bool say_over_picture() const { return !quiet() && tone != Tone::Live; }
 };

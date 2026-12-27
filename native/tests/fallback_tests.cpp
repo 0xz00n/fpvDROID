@@ -511,9 +511,10 @@ static void a_new_watch_tries_40_again() {
     int64_t t = 1000;
     const auto watch = [&](int i) {  // another channel each time; how long it stayed at 40 (0: it began at 20)
       t += 100000;
+      const int foretold = p.rate_for_new(1);
       p.watch_begins(5658e6 + 37e6 * (i % 2));
       const bool at_40 = p.rate_for(1) == 1;
-      CHECK(at_40 == !p.active());
+      CHECK(at_40 == !p.active() && p.rate_for(1) == foretold);
       p.watch_started(t);
       const int64_t stayed = at_40 ? stays_at_40(p, link, t) : 0;
       CHECK(!at_40 || (stayed >= kG && stayed <= 2 * kG && p.active() && p.rate_for(1) == 2));
@@ -553,7 +554,7 @@ static void a_new_watch_tries_40_again() {
   CHECK(stays_at_40(p, kCannot[0], 0) >= kG);
   for (const double hz : {5658e6, 5695e6, 5658e6}) {
     p.watch_begins(hz);
-    CHECK(p.active() && p.rate_for(1) == 2);
+    CHECK(p.active() && p.rate_for(1) == 2 && p.rate_for_new(1) == 2);
     p.watch_started(100000);
     p.watch_ended();  // (a scan)
   }
@@ -566,6 +567,7 @@ static void which_watch_is_new() {
     p.watch_begins(hz);
     p.watch_started(0);
     CHECK(stays_at_40(p, kCannot[0], 0) >= kG && p.active());
+    CHECK(p.rate_for(1) == 2 && p.rate_for_new(1) == 1 && p.rate_for_new(2) == 2);  // this one, and another
   };
   {  // the watch goes on at 20 MS/s for hours, by itself and through one setting after another
     FP p(kComputer);

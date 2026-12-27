@@ -88,6 +88,8 @@ struct RadioStatus {
   bool fallback = false;  // 40 MS/s kept dropping out: watching at 20
   // ... and this watch is one that does: HDZero stays at 40, and USB 2 is slower still, whatever `fallback` says
   bool fell_back() const { return fallback && watch_msps == 20; }
+  // An analog watch begun now on another channel would be tuned beside that, clear of the adapter's blind spot.
+  bool tunes_beside = false;
   bool gain_auto = false;
   double gain_db = 0;                 // the adapter's now
   std::optional<double> snr_db;       // none: not measured

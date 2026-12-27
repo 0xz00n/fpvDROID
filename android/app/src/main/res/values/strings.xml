@@ -69,6 +69,20 @@
     <string name="scan_progress">%1$d of %2$d</string>
     <string name="scan_found_nothing">No video found on any channel</string>
     <string name="scan_hint">Looks for video on every channel</string>
+    <!-- under the channels: what the star on some of them means, before a sweep and after one, and the dot -->
+    <string name="channel_best_adapter">Best for this adapter</string>
+    <string name="channel_best">Best</string>
+    <string name="channel_taken">Wi-Fi or digital video</string>
+    <!-- ... then this, until the Spectrum tab has swept the band -->
+    <string name="channel_sweep_hint">Sweep on the Spectrum tab to check for Wi-Fi and DJI too</string>
+    <!-- ... or what is in the way on the channel picked. %1$s: the channel ("R4"); %2$s: a signal ("Wi-Fi 149", "DJI") -->
+    <string name="channel_on_air">%1$s: %2$s is in use there</string>
+    <string name="channel_on_air_idle">%1$s: %2$s is there, idle now</string>
+    <string name="channel_clock_line">%1$s: close to the adapter\'s own clock signal at %2$d MHz</string>
+    <string name="channel_clock_line_hdzero">%1$s: the adapter\'s own clock signal is inside it, at %2$d MHz</string>
+    <!-- "blind spot": as in "Tune beside the channel" and "Blind spot repair" (Signal tab) -->
+    <string name="channel_blind_spot">%1$s: the receiver\'s blind spot is inside the picture</string>
+    <string name="channel_blind_spot_hdzero">%1$s: the receiver\'s blind spot is inside the HDZero signal</string>
     <!-- ======================================================================== over the full-screen picture -->
     <!-- The info section, in the black beside the picture: two columns or a line, each figure by itself. The channel's
          and the phone's:   R4   5769 MHz   +0.3 MHz   NTSC   [battery] 54%   36 °C   and the link's:   A 27 dB   B 24 dB

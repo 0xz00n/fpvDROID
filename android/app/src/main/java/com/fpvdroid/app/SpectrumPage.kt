@@ -93,10 +93,9 @@ internal class SpectrumPage(
      * samples), or one of HDZero's channels on its plan, on that channel.
      */
     private fun pick(spot: Spot) {
-        val hdz = spot.kind == SignalKind.HDZERO || spot.kind == SignalKind.HDZERO_NARROW ||
-            (spot.kind == null && spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
-        // HDZero's channel the signal is on: its block's middle as a sweep measures it, within HDZ_SNAP_MHZ
-        val ch = if (hdz) HdzBand.channelAt(spot.mhz, HDZ_SNAP_MHZ) else null
+        val hdz = spot.kind?.hdzero ?: (spot.digital && s.spectrumSystem == ChannelSystem.HDZERO)
+        // HDZero's channel the signal is on
+        val ch = if (hdz) HdzBand.channelAt(spot.mhz, HdzBand.SNAP_MHZ) else null
         when {
             ch != null -> s.choose(ch, ch.mhz.toDouble(), hdz = true)
             spot.digital -> {
@@ -170,7 +169,5 @@ internal class SpectrumPage(
     companion object {
         /** How long the tab says that a digital channel cannot be watched. */
         const val ANALOG_ONLY_MS = 3000L
-        /** An HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel. */
-        const val HDZ_SNAP_MHZ = 6.0
     }
 }

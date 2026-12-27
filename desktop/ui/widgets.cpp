@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 
 #include "core.h"
 #include "imgui_internal.h"  // ItemAdd, ButtonBehavior: a control of one's own in ImGui; keys with an owner
@@ -211,6 +212,16 @@ void bars(float right, float bottom, float unit, int lit, Colour on, Colour off)
     list()->AddRectFilled(v2(x1 - u, std::round(bottom - u * (1.4f + static_cast<float>(i)))), v2(x1, bottom),
                           i < lit ? on : off, std::max(1.f, std::floor(u * 0.3f)));
   }
+}
+void mark(float cx, float cy, float across, Mark m, float on_light) {
+  if (m == Mark::Dot) dot(cx, cy, across * 0.72f, skin::mix(skin::kWarn, skin::kWarnOnLight, on_light));
+  if (m != Mark::Star) return;
+  const float outer = dp_exact(across) / 2 * 1.08f, inner = dp_exact(across) / 2 * 0.48f;
+  for (int i = 0; i < 10; i++) {
+    const float a = std::numbers::pi_v<float> * (static_cast<float>(i) / 5 - 0.5f), d = i % 2 ? inner : outer;
+    list()->PathLineTo(v2(cx + d * std::cos(a), cy + d * std::sin(a)));
+  }
+  list()->PathFillConcave(skin::mix(skin::kAccent, skin::kAccentOnLight, on_light));
 }
 int bars_for(float snr_db) { return snr_db >= 35 ? 4 : snr_db >= 25 ? 3 : snr_db >= 15 ? 2 : snr_db > 0 ? 1 : 0; }
 
@@ -681,7 +692,7 @@ Slid edge(std::string_view id, const Box &at, float *width, float least, float m
 }
 
 bool channel_tile(std::string_view id, const Box &at, std::string_view name, std::string_view mhz, int signal,
-                  bool chosen) {
+                  bool chosen, Mark m) {
   const Touch t = touch(id, at);
   const float sel = core().move(t.id, chosen ? 1 : 0, 160);
   fill(at, skin::kTileRadius,
@@ -696,10 +707,15 @@ bool channel_tile(std::string_view id, const Box &at, std::string_view name, std
   const Type big{small ? 16.f : 19.f, true}, low{skin::kSmallSize};
   const float mid = std::round(at.cy());
   text_at(at.x + side, mid + dp(1), name, big, skin::mix(skin::kText, skin::kOnLight, sel));
+  // (the mark beside the name; in the smallest the bars are there, and it is over them)
+  if (at.w < dp(64)) mark(at.right() - side - dp(5), at.y + dp(10), 9, m, sel);
+  else
+    mark(at.x + side + text_width(name, big) + dp(at.w < dp(78) ? 9 : 12), mid + dp(1) - dp_exact(big.size) * 0.36f,
+         at.w < dp(78) ? 9 : 11, m, sel);
   text_at(at.x + side, mid + dp(small ? 14 : 17), mhz, low, skin::mix(skin::kText2, skin::rgba(16, 18, 22, 170), sel));
   // (in the smallest the bars are level with the name: the frequency takes all of its line)
   bars(at.right() - side + dp(1), mid + dp(at.w < dp(64) ? 1 : 8), at.w < dp(78) ? 2.4f : 3.2f, signal,
-       skin::mix(skin::kAccent, skin::rgba(0, 150, 115), sel),
+       skin::mix(skin::kAccent, skin::kAccentOnLight, sel),
        skin::mix(skin::kFillStrong, skin::rgba(0, 0, 0, 50), sel));
   if (t.focused) focus_ring(at, skin::kTileRadius);
   return t.clicked;

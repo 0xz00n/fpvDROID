@@ -302,6 +302,47 @@ static void a_new_watch_after_a_fallback() {
   }
 }
 
+// Whether the next watch, on another channel, will be tuned beside that is told before it begins: what the apps' marks
+// on the channels go by. In whatever mode, at either rate, after a fallback by either rule, and on USB 2.
+static void the_next_watchs_tuning_is_foretold() {
+  double hz = 5658e6;
+  // As the status has it, and then as the watch is tuned.
+  const auto next_is_beside = [&](Radio &r) {
+    const bool foretold = r.status_json().find("\"tunes_beside\":true") != std::string::npos;
+    hz = hz > 5900e6 ? 5658e6 : hz + 37e6;
+    r.watch(hz);
+    CHECK(within(2000, [&] { return tuned_to() == hz; }));
+    std::lock_guard<std::mutex> l(g_rx.m);
+    const bool beside = g_rx.set.centre > 0 && std::fabs(g_rx.set.centre - hz) > 3e6;
+    CHECK(foretold == beside);
+    return beside;
+  };
+  for (const FallbackRule rule : {FallbackRule::Phone, FallbackRule::Computer}) {
+    Radio r([](const Frame &) {}, {}, rule);
+    r.open(-1);
+    CHECK(!next_is_beside(r));
+    r.set_offset_tuning(true);
+    CHECK(next_is_beside(r) && next_is_beside(r));
+    r.set_watch_rate(2);
+    CHECK(!next_is_beside(r));
+    r.set_watch_rate(1);
+    CHECK(next_is_beside(r));
+    for (const int64_t end = now_ms() + 20000; rate_sel() == 1 && now_ms() < end; restart()) stream(100);
+    CHECK(rate_sel() == 2);
+    CHECK(next_is_beside(r) == (rule == FallbackRule::Computer));
+    r.scan();
+    CHECK(within(2000, [&] { return tuned_to() != hz; }));
+    CHECK(next_is_beside(r) == (rule == FallbackRule::Computer));
+    g_rx.usb2_ship_us = 3200;
+    r.open(-1);
+    g_rx.usb2_ship_us = 0;
+    CHECK(!next_is_beside(r));
+    r.sweep(5700e6, 5900e6);
+    CHECK(within(2000, [&] { return tuned_to() != hz; }));
+    CHECK(!next_is_beside(r));
+  }
+}
+
 // 40 MS/s never streamed: watches stay at 20 when the adapter is opened again, but by a computer's rules only in the USB
 // port where that was.
 static void a_link_that_never_streamed_is_left_with_its_port() {
@@ -399,6 +440,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_test_counts_its_own_faults),
     KP_CASE(a_test_goes_by_the_radios_rule),
     KP_CASE(a_new_watch_after_a_fallback),
+    KP_CASE(the_next_watchs_tuning_is_foretold),
     KP_CASE(a_link_that_never_streamed_is_left_with_its_port),
 #if defined(__linux__)
     KP_CASE(the_usbs_core_is_looked_for_while_open),

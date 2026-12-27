@@ -372,6 +372,17 @@ std::vector<Shot> shots() {
   add({"channel_no_adapter", no_adapter(), [](Settings &s) { s.channel_mhz = 0; }});
   add({"channel_looking", looking(), [](Settings &s) { s.channel_mhz = 5769; }});
   add({"channel_live", finds(), {on_tab(Tab::Channel)}});
+  AppState swept = finds();
+  swept.spectrum.emplace();
+  swept.spectrum->first_mhz = 5635, swept.spectrum->bin_mhz = 1, swept.spectrum->db.assign(320, 0.f);
+  swept.spectrum->at_mhz = 5700, swept.spectrum->sweeps = 1;
+  swept.spectrum->signals = {{5735, 5755, SignalKind::Wifi, "Wi-Fi 149", true}, {5830, 5849, SignalKind::Dji, "DJI", true}};
+  add({"channel_swept", swept, on_tab(Tab::Channel, [](Settings &s) { s.channel_mhz = 5732; })});
+  AppState centred = finds();
+  centred.tunes_beside = false;
+  add({"channel_at_20", centred, on_tab(Tab::Channel, [](Settings &s) {
+         s.channel_mhz = 5806, s.sample_rate = RateChoice::R20;
+       })});
   add({"channel_hdzero", live(true), [](Settings &s) { s.hdzero = s.hdz_wide = true, s.channel_mhz = 5769; }});
   add({"channel_scanning", scanning()});
   add({"channel_tooltip", finds(), on_tab(Tab::Channel), [](Stand &d) { d.point("R4"); }});

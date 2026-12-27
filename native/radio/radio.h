@@ -114,8 +114,10 @@ public:
   // nothing: the stream is only +-10 MHz wide, the video has to stay in its middle, and the centre stays the
   // grid point nearest the pilot (at most 2.5 MHz from it). Off by default.
   bool set_offset_tuning(bool on);
-  // The hardware centre off-centre tuning picks for a pilot at hz, streaming at fs.
+  // The hardware centre off-centre tuning picks for a pilot at hz, streaming at fs; and whether a stream at fs has the
+  // room for one beside the pilot.
   static double offset_centre(double hz, double fs);
+  static constexpr bool room_beside(double fs) { return fs >= 40e6; }
   // Two-antenna video (diversity.h). Takes effect at once (no retune; HDZero starts its decoder again, which locks
   // within a frame or two). Off by default.
   void set_diversity(Diversity d) { _diversity = d; }
@@ -208,6 +210,9 @@ public:
     double watch_msps = 0;  // (0: none is on)
     Kind kind = Kind::Analog;
     bool fallback = false;           // watches asked for at 40 MS/s run at 20 (FallbackPolicy)
+    // An analog watch begun now on another channel would have the hardware centre beside that (set_offset_tuning(), at a
+    // rate with the room for it): not on it, where the DC point is in the picture. Whatever the radio does meanwhile.
+    bool tunes_beside = false;
     std::optional<double> snr_db;    // none: not measured, or no watch is on
     double carrier_hz = 0;           // where its VTX is, as measured: an HDZero one's by its carrier loop, an analog
                                      // one's by the middle of its power (carrier_centre). 0: it is not

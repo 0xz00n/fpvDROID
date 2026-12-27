@@ -641,7 +641,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (st.tone == Tone.WARN || st.tone == Tone.ERROR)
             st.copy(stats = listOf(st.detail, link.cause).filter { it.isNotEmpty() }.joinToString("\n"))
         else st
-    }
+    }.copy(tunesBeside = settings.tunesBeside)
 
     private fun radioState(): MenuState {
         // a status that is not JSON at all (cut short, or something else) must not take the app down with it
@@ -711,7 +711,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val base = MenuState(radioReady = !testing, scanning = mode == Mode.SCAN, scanStep = st.scanStep,
             scanSteps = st.scanSteps, found = found, scanFoundNothing = noVideoFound, stats = stats,
             locked = mode == Mode.WATCH && locked, sweeping = mode == Mode.SWEEP,
-            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info)
+            videoStd = if (mode == Mode.WATCH && locked) v?.videoStd else null, info = info, tunesBeside = st.tunesBeside)
         return when (mode) {
             Mode.SCAN -> base.copy(tone = Tone.BUSY, headline = getString(R.string.status_scanning),
                 detail = getString(R.string.status_scanning_detail))

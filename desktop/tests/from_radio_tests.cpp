@@ -21,19 +21,19 @@ void a_radio_that_is_closed() {
   CHECK(st.mode == RadioStatus::Mode::Idle && !st.open && !st.usb3 && !st.stopped && !st.video.locked && !st.antennas &&
         !st.test && !st.snr_db && !st.carrier_mhz && !st.hdz_blocks && st.pilots.empty() && st.undecoded_mode.empty());
   SAME(st.banks + st.stream_dropped + st.queue_dropped + st.decode_dropped + st.restarts + st.late_busy, int64_t{0});
-  CHECK(!st.demod_busiest);
+  CHECK(!st.demod_busiest && !st.tunes_beside);
 }
 
 void the_adapter_and_its_stream() {
   Radio::Status s;
-  s.open = s.superspeed = s.fallback = s.gain_auto = true;
+  s.open = s.superspeed = s.fallback = s.gain_auto = s.tunes_beside = true;
   s.usb2_mb_s = 6.2;
   s.rx_state = "lost", s.rx_error = "pipe", s.last_fault = "x";
   s.banks = 12, s.queue_dropped = 1, s.stream_dropped = 2, s.decode_dropped = 3, s.restarts = 4, s.late_busy = 5;
   s.dsp_load = 0.4, s.analog.load_demod = 0.6, s.analog.load_decode = 0.5;
   s.watch_hz = 5769.2e6, s.watch_msps = 20, s.gain_db = 29.5;
   const RadioStatus st = status_of(s);
-  CHECK(st.open && st.usb3 && st.fallback && st.fell_back() && st.gain_auto && st.demod_busiest);
+  CHECK(st.open && st.usb3 && st.fallback && st.fell_back() && st.gain_auto && st.tunes_beside && st.demod_busiest);
   SAME(st.rx_state + st.rx_error + st.last_fault, "lostpipex");
   SAME(st.fault(), "pipe");  // what it says now, else what went wrong last
   s.rx_error = "";

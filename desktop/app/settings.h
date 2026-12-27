@@ -62,6 +62,9 @@ struct Settings {
   static constexpr float kScaleMin = 0.2f, kScaleMax = 1.5f, kGainMax = 45;
   static constexpr float kMenuMin = 380, kMenuMax = 640;
   float aspect() const { return (hdzero ? hdz_wide : wide) ? 16.f / 9 : 4.f / 3; }
+  // Analog is tuned beside its channel, by the settings alone: with an adapter plugged in, its link and what the radio has
+  // fallen back to have a say too (RadioStatus::tunes_beside).
+  bool tunes_beside() const { return offset_tune && sample_rate != RateChoice::R20; }
   bool operator==(const Settings &) const = default;
 };
 

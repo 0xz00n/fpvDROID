@@ -310,6 +310,7 @@ void SessionCore::look() {
   _look_at = _looked_at + kPollMs;
   if (!_link.running()) _check->poll();
   AppState a = _link.running() ? radio_state() : link_words(_link.status());
+  if (!_link.running()) a.tunes_beside = _settings.get().tunes_beside();
   _dvr.update(a.video_std, _mode == Mode::Watch);
   _dev->poll();  // whatever the adapter is doing: a capture is cut short by its closing
   show_view();   // the picture's shape, as the status just said it, on the system picked
@@ -397,6 +398,7 @@ AppState SessionCore::radio_state() {
   a.found = _found;
   a.scan_found_nothing = _nothing_found;
   a.sweeping = _mode == Mode::Sweep;
+  a.tunes_beside = st.tunes_beside;
   if (locked) a.video_std = st.video.video_std;
   // (on USB 2 with what that leaves out, and how to get USB 3)
   a.stats = (st.usb3 ? "" : tr(Txt::usb2_advice) + "\n") + figures_words(st, locked ? _engine.latency() : PictureDelay{});

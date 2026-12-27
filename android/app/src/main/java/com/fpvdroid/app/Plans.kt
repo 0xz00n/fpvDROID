@@ -52,6 +52,13 @@ enum class HdzBand(val title: String, val home: Char, val channels: List<Channel
         /** HDZero's own channel at [mhz], either band's, within [within] MHz (R7 at 5880 MHz, not F8), or null. */
         fun channelAt(mhz: Double, within: Double): Channel? =
             entries.flatMap { it.channels }.minByOrNull { abs(it.mhz - mhz) }?.takeIf { abs(it.mhz - mhz) < within }
+
+        /** An HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel. */
+        const val SNAP_MHZ = 6.0
+
+        /** HDZero's channel that [signal] is on; null: none, or it is no HDZero signal. */
+        fun channelOf(signal: Signal): Channel? =
+            if (signal.kind.hdzero) channelAt((signal.loMhz + signal.hiMhz) / 2, SNAP_MHZ) else null
     }
 }
 

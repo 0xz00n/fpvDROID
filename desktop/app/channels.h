@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include "settings.h"
@@ -100,10 +101,13 @@ HdzBand hdz_band_of(char band);                   // the one the band the settin
 char hdz_band_picked(HdzBand b, char band);       // the band to be on once b is picked: `band` if that is in it already
 const Plan &hdz_plan(HdzBand b);
 std::optional<Channel> hdz_channel_at(double mhz, double within);  // HDZero's own, either band's (R7 at 5880, not F8)
+// An HDZero block's middle, as a sweep measures it, this close to one of its channels is on that channel.
+inline constexpr double kHdzSnapMhz = 6.0;
 
 // ---- what is on the air ----
 const char *label(SignalKind k);                               // "HDZero narrow": before the channel's name
 std::optional<SignalKind> signal_kind(std::string_view code);  // the radio's code for it ("hdzero_narrow")
+constexpr bool is_hdzero(SignalKind k) { return k == SignalKind::Hdzero || k == SignalKind::HdzeroNarrow; }
 
 struct OnAir {
   Carrier carrier;
@@ -112,6 +116,43 @@ struct OnAir {
 // Where the tab puts each carrier, left to right; and the Wi-Fi networks to be seen in a span, likewise.
 std::vector<OnAir> on_air(const Spectrum &s, const Plan &plan, char band);
 std::vector<AirSignal> wifi_in(const Spectrum &s, const Span &span);
+
+// ---- how good a channel is to use ----
+// On its tile: nothing is known to be in its way; the adapter is, a little, or a Wi-Fi network that is idle; Wi-Fi in use or
+// digital video is. The Android app's ChannelRating.kt, where the rules are given their reasons.
+enum class Rating { Best, Fair, Taken };
+// The rules' limits, MHz. (channels_tests.cpp holds them against the Android app's.)
+inline constexpr int kClockMhz = 40, kClockReachMhz = 4, kClockReachHdzeroMhz = 11;
+inline constexpr int kTuningStepMhz = 5, kBlindSpotClearMhz = 2;
+inline constexpr double kAnalogHalfMhz = 9, kHdzeroHalfMhz = 13.5;  // a signal takes so much either side of its channel
+// What is in the way: Wi-Fi or digital video, in use, or a Wi-Fi network that is idle now; the line of the adapter's clock;
+// or its blind spot.
+struct ClockLine {
+  int mhz = 0;
+};
+struct BlindSpot {};
+using InTheWay = std::variant<AirSignal, ClockLine, BlindSpot>;
+// On the channel at mhz, watched as HDZero or analog, with `heard` on the air. None: nothing known. beside: analog is tuned
+// beside the channel (AppState::tuned_beside).
+std::optional<InTheWay> in_the_way(int mhz, bool hdzero, bool beside, const std::vector<AirSignal> &heard);
+Rating rating(const std::optional<InTheWay> &w);
+
+// What the last sweep recognised on the air, kept for the Channel tab: the radio is asked for it only while the Spectrum
+// tab shows. Good for kKeepS after the sweep's end: by then who was flying may have landed.
+class LastSweep {
+public:
+  static constexpr double kKeepS = 600;
+  // As it is at `now` (s). Kept once the sweep has been over all of it: until then the sweep before knows more. (Nor is it
+  // news while no sweep is under way: Spectrum::sweeps is 0 then too.)
+  void note(const Spectrum &s, double now);
+  // What was on the air by the last sweep; null: none lately that went over all of `channels`.
+  const std::vector<AirSignal> *over(const std::vector<Channel> &channels, double now) const;
+
+private:
+  std::vector<AirSignal> _signals;
+  double _from_mhz = 0, _to_mhz = 0;  // (nothing: no sweep yet)
+  double _at = 0;                     // when it was still being swept
+};
 
 // ---- tuning ----
 // The channel picked is `ch`; on none, the frequency itself (a transmitter off every channel). As HDZero, or not.

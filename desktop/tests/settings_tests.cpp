@@ -24,6 +24,7 @@
 #include "app/json.h"
 #include "app/state.h"
 #include "checks.h"
+#include "kotlin.h"
 
 using namespace kp::desk;
 namespace fs = std::filesystem;
@@ -292,8 +293,6 @@ void threads_change_them_at_once() {
 }
 
 // ---- against Settings.kt ----
-const char *kKotlin = "../android/app/src/main/java/com/fpvdroid/app/";
-
 // `var name by pref("key", default)`: the key and the default's words, their space folded.
 std::map<std::string, std::string> kotlin_prefs(const std::string &s) {
   std::map<std::string, std::string> all;
@@ -316,19 +315,8 @@ std::map<std::string, std::string> kotlin_prefs(const std::string &s) {
   return all;
 }
 
-// The words of `const val NAME = ...` in s.
-std::string kotlin_const(const std::string &s, const std::string &name) {
-  const std::string is = "val " + name + " = ";
-  const size_t at = s.find(is);
-  if (at == std::string::npos) return "(no " + name + ")";
-  std::string v = s.substr(at + is.size(), s.find_first_of("\r\n/", at) - at - is.size());
-  std::erase_if(v, [](char c) { return c == ' ' || c == '_' || c == 'f'; });
-  return v;
-}
-
 void the_keys_and_defaults_are_the_android_apps() {
-  const std::string kt = read_file(std::string(kKotlin) + "Settings.kt"),
-                    dvr = read_file(std::string(kKotlin) + "DvrFormat.kt");
+  const std::string kt = kotlin_file("Settings.kt"), dvr = kotlin_file("DvrFormat.kt");
   const auto prefs = kotlin_prefs(kt);
   CHECK(prefs.size() > 30);
   // What the desktop leaves out: it has no microphone in its clips, no goggles, no button for an IQ capture over the
@@ -414,7 +402,7 @@ void the_keys_and_defaults_are_the_android_apps() {
     names.push_back(kept_as([d](Settings &s) { s.diversity = d; }, "diversity_mode"));
   for (const auto d : {InfoDetail::None, InfoDetail::Minimal, InfoDetail::Full})
     names.push_back(kept_as([d](Settings &s) { s.info_detail = d; }, "info_detail"));
-  const std::string plans = read_file(std::string(kKotlin) + "Plans.kt");
+  const std::string plans = kotlin_file("Plans.kt");
   for (const auto c : {ChannelSystem::Analog, ChannelSystem::Dji, ChannelSystem::Hdzero})
     names.push_back(kept_as([c](Settings &s) { s.spectrum_system = c; }, "spectrum_marks"));
   for (const auto q : {DvrQuality::Low, DvrQuality::Balanced, DvrQuality::Best, DvrQuality::Custom})

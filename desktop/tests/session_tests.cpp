@@ -262,6 +262,40 @@ void on_usb2_hdzero_says_it_needs_usb3_and_analog_on_the_same_channel_is_watched
   SAME(b.engine.mode + "|" + b.state().detail, "watch|" + picture);
 }
 
+// What the marks on the channels go by, whatever the radio does meanwhile: a scan is no reason for others.
+void whether_analog_is_tuned_beside_its_channel_is_the_radios_to_say() {
+  Bench b;
+  b.start();  // no adapter: by the settings
+  CHECK(b.state().tuned_beside(5760));
+  b.settings.update([](Settings &s) { s.offset_tune = false; });
+  b.pass(300);
+  CHECK(!b.state().tuned_beside(5760));
+  b.settings.update([](Settings &s) { s.offset_tune = true; });
+
+  Bench on3;
+  on3.run();
+  const auto beside = [](Bench &x) {  // on the channel watched, and on another; and so in a scan and after it
+    x.pass(300);
+    return shown(x.state().tuned_beside(5760)) + " " + shown(x.state().tuned_beside(5800));
+  };
+  SAME(beside(on3), "true true");
+  on3.engine.msps = 20;  // fallen back: this watch alone ...
+  SAME(beside(on3), "false true");
+  on3.engine.fallback_lasts = true;  // ... or those after it too
+  SAME(beside(on3), "false false");
+  scan(on3);
+  SAME(beside(on3), "false false");
+  on3.engine.finish_scan({});
+  SAME(beside(on3), "false false");
+
+  Bench on2;
+  on2.engine.fast = false;
+  on2.run();
+  SAME(beside(on2), "false false");
+  scan(on2);
+  SAME(beside(on2), "false false");
+}
+
 void an_hdzero_picture_says_the_vtxs_mode_and_takes_the_shape_it_says() {
   Bench b;
   b.channel(5760, 'F', true);
@@ -773,6 +807,7 @@ int main() {
   the_system_picked_watches_the_channel_as_hdzero_and_back();
   a_scan_that_ends_on_hdzero_takes_it_and_what_it_found_is_tuned_as_it_is();
   on_usb2_hdzero_says_it_needs_usb3_and_analog_on_the_same_channel_is_watched();
+  whether_analog_is_tuned_beside_its_channel_is_the_radios_to_say();
   an_hdzero_picture_says_the_vtxs_mode_and_takes_the_shape_it_says();
   a_vtx_in_a_mode_not_decoded_is_named_instead_of_looked_for();
   blocks_lost_anywhere_are_counted_on_the_signal_tab();

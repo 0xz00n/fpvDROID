@@ -2,8 +2,10 @@
 #include "app/channels.h"
 
 #include <cmath>
+#include <cstdlib>
 
 #include "checks.h"
+#include "kotlin.h"
 
 using namespace kp::desk;
 
@@ -93,6 +95,125 @@ void where_a_signal_is_put() {
   SAME(dji.name(), "DJI CH3");
 }
 
+// The channels with a star, before any sweep: the ChannelRatingTest of the Android app has the same.
+void the_best_for_the_adapter() {
+  const auto best = [](const std::vector<Channel> &all, bool hdzero, bool beside = true) {
+    std::vector<Channel> v;
+    for (const Channel &c : all)
+      if (rating(in_the_way(c.mhz, hdzero, beside, {})) == Rating::Best) v.push_back(c);
+    return names(v);
+  };
+  SAME(best(channels('R'), false), "R1 R2 R3 R4 R5");
+  SAME(best(channels('F'), false), "F1 F3 F5 F7");
+  SAME(best(channels('A'), false), "A1 A2 A3 A4 A5 A6 A7 A8");
+  SAME(best(channels('L'), false), "L4 L5 L6 L7 L8");
+  SAME(best(channels(HdzBand::Raceband), true), "R2 R7 E1 F1 F2 F4");
+  SAME(best(channels(HdzBand::Lowband), true), "");  // (L5 is clear of the blind spot, but not of the clock)
+  // the clock's line in the way, MHz; or the blind spot; or nothing
+  const auto way = [](int mhz, bool hdzero, bool beside) -> std::string {
+    const auto w = in_the_way(mhz, hdzero, beside, {});
+    if (!w) return "";
+    if (const ClockLine *line = std::get_if<ClockLine>(&*w)) return std::to_string(line->mhz);
+    return std::holds_alternative<BlindSpot>(*w) ? "blind spot" : "a signal";
+  };
+  SAME(way(5510, true, true), "5520");
+  // on the channel (at 20 MS/s): the blind spot is in the picture, and shows least 2 MHz from the carrier
+  SAME(best(channels('R'), false, false), "R1 R3");
+  SAME(best(channels('F'), false, false), "");
+  SAME(best(channels('B'), false, false), "B1 B2 B6 B7");
+  SAME(best(channels('L'), false, false), "L4 L6");
+  SAME(best(channels(HdzBand::Raceband), true, false), "R2 R7 E1 F1 F2 F4");  // (HDZero is always on its channel)
+  SAME(way(5806, false, false), "blind spot");
+  SAME(way(5917, false, false), "5920");
+  SAME(way(5917, false, true), "5920");
+  SAME(way(5843, false, true), "5840");
+  SAME(way(5880, false, true), "5880");
+  SAME(way(5769, true, true), "blind spot");
+}
+
+// The limits those rules go by are the Android app's: read in its own files.
+void the_limits_are_the_android_apps() {
+  const std::string rating = kotlin_file("ChannelRating.kt"), plans = kotlin_file("Plans.kt");
+  const auto limit = [&](const std::string &kt, const char *name, double here) {
+    const std::string there = kotlin_const(kt, name);
+    if (std::strtod(there.c_str(), nullptr) != here) SAME(std::string(name) + " " + shown(here), name + (" " + there));
+    else g_checks++;
+  };
+  limit(rating, "CLOCK_MHZ", kClockMhz);
+  limit(rating, "CLOCK_REACH_MHZ", kClockReachMhz);
+  limit(rating, "CLOCK_REACH_HDZERO_MHZ", kClockReachHdzeroMhz);
+  limit(rating, "TUNING_STEP_MHZ", kTuningStepMhz);
+  limit(rating, "BLIND_SPOT_CLEAR_MHZ", kBlindSpotClearMhz);
+  limit(rating, "ANALOG_HALF_MHZ", kAnalogHalfMhz);
+  limit(rating, "HDZERO_HALF_MHZ", kHdzeroHalfMhz);
+  limit(rating, "KEEP_MS", LastSweep::kKeepS * 1000);
+  limit(plans, "SNAP_MHZ", kHdzSnapMhz);
+}
+
+void somebody_else_on_the_air() {
+  const AirSignal wifi{5735, 5755, SignalKind::Wifi, "Wi-Fi 149", true};
+  AirSignal idle = wifi;
+  idle.active = false;
+  const AirSignal hdz{5866.5, 5893.5, SignalKind::Hdzero, "HDZero", true};
+  const auto of = [](int mhz, bool hdzero, std::vector<AirSignal> heard) { return rating(in_the_way(mhz, hdzero, true, heard)); };
+  CHECK(of(5732, false, {wifi}) == Rating::Taken);  // R3 reaches into it
+  CHECK(of(5695, false, {wifi}) == Rating::Best);
+  CHECK(of(5769, false, {wifi}) == Rating::Best);   // R4: 14 MHz from its edge
+  CHECK(of(5732, false, {idle}) == Rating::Fair);
+  CHECK(of(5732, false, {idle, wifi}) == Rating::Taken);  // the one in use counts
+  CHECK(of(5880, false, {hdz}) == Rating::Taken);
+  CHECK(of(5740, true, {wifi}) == Rating::Taken);
+  SAME(std::get<AirSignal>(*in_the_way(5732, false, true, {idle, wifi})).active, true);
+}
+
+// HDZero is looked for on its own channel, and in the way on those next to it.
+void hdzero_beside_hdzero() {
+  const auto taken = [](const AirSignal &on) {
+    std::vector<Channel> v;
+    for (const Channel &c : channels(HdzBand::Raceband))
+      if (rating(in_the_way(c.mhz, true, true, {on})) == Rating::Taken) v.push_back(c);
+    return names(v);
+  };
+  const AirSignal on_r7{5866.5, 5893.5, SignalKind::Hdzero, "HDZero", true};
+  const AirSignal on_f1{5727, 5754.5, SignalKind::Hdzero, "HDZero", true};  // its middle 0.75 MHz out, as measured
+  const AirSignal narrow{5731.5, 5748.5, SignalKind::HdzeroNarrow, "HDZero narrow", true};
+  const AirSignal wifi{5735, 5755, SignalKind::Wifi, "Wi-Fi 149", true};
+  SAME(taken(on_r7), "");
+  SAME(taken(on_f1), "R3 F2");
+  SAME(taken(narrow), "R3 F2");
+  SAME(taken(wifi), "R3 F1 F2");  // anybody else's is in the way on all it reaches into
+  for (const AirSignal &on : {on_f1, narrow}) CHECK(rating(in_the_way(5740, true, true, {on})) == Rating::Best);
+}
+
+void what_the_last_sweep_is_good_for() {
+  LastSweep last;
+  const std::vector<Channel> &raceband = channels('R');
+  const auto known = [&](double now) { return last.over(raceband, now) && last.over(raceband, now)->size() == 1; };
+  CHECK(!last.over(raceband, 0));
+  Spectrum s;
+  s.first_mhz = 5635, s.bin_mhz = 1, s.db.assign(320, 0.f);
+  s.signals = {{5735, 5755, SignalKind::Wifi, "Wi-Fi 149", true}};
+  s.at_mhz = 5700, s.sweeps = 0;
+  last.note(s, 10);
+  CHECK(!last.over(raceband, 10));  // it has not been over the band yet
+  s.sweeps = 1;
+  last.note(s, 20);
+  CHECK(known(20));
+  CHECK(!last.over(channels('L'), 20));  // the low band was not swept
+  s.at_mhz = 0, s.sweeps = 0, s.signals.clear();
+  last.note(s, 400);  // the same shown again later
+  s.at_mhz = 5700;
+  last.note(s, 500);  // a new one, left before it had been over the band
+  CHECK(known(500));
+  CHECK(known(20 + LastSweep::kKeepS - 1) && !last.over(raceband, 20 + LastSweep::kKeepS));
+  // one look at a sweep is all a band's marks need: whichever span it is swept in has all of its channels
+  const auto in = [](const Span &span, const std::vector<Channel> &all) {
+    for (const Channel &c : all) CHECK(c.mhz > span.lo && c.mhz < span.hi);
+  };
+  for (const Band &b : kBands) in(span_of(b.letter), channels(b.letter));
+  for (const HdzBand b : {HdzBand::Raceband, HdzBand::Lowband}) in(hdz_plan(b).span, channels(b));
+}
+
 void what_picking_one_tunes() {
   const auto picks = [](Settings s, const Spot &spot) -> std::string {
     const Settings was = s;
@@ -146,5 +267,10 @@ int main() {
   where_a_signal_is_put();
   what_picking_one_tunes();
   what_is_on_the_air();
+  the_best_for_the_adapter();
+  the_limits_are_the_android_apps();
+  somebody_else_on_the_air();
+  hdzero_beside_hdzero();
+  what_the_last_sweep_is_good_for();
   return done("channels_tests");
 }

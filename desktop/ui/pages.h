@@ -111,8 +111,13 @@ struct Head {
 
 class ChannelPage {
 public:
+  // On every frame, whichever page is shown: what a sweep finds is kept for the channels' marks
+  void hear(const AppState &state);
   // high: of the page, also while a card takes some of `at`: what is at the page's foot stays where it is
   void draw(Context &c, const ui::Box &at, float high);
+
+private:
+  LastSweep _swept;
 };
 
 class SpectrumPage {

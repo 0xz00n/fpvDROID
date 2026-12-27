@@ -1,5 +1,6 @@
 // fpvDROID desktop: the menu's Channel tab: what the channel is watched as (analog video, HDZero), the band, a tile for
-// each of its channels, and Scan with what it found. The Android app's MenuView.kt (buildChannelPage) and BandPickers.kt.
+// each of its channels, marked where that is a good one to use or Wi-Fi or digital video is on it, and Scan with what it
+// found. The Android app's ChannelPage.kt and BandPickers.kt.
 // At its foot the adapter is given back to Wi-Fi, which a phone has no need of.
 #include <algorithm>
 #include <cmath>
@@ -63,6 +64,34 @@ std::string found_words(const Found &f) {
 }
 int bars_of(const Found &f) { return std::max(bars_for(f.snr_db), 1); }
 
+Mark mark_of(Rating r) { return r == Rating::Best ? Mark::Star : r == Rating::Taken ? Mark::Dot : Mark::None; }
+
+std::string words_of(const InTheWay &w, const std::string &channel, bool hdzero) {
+  if (const AirSignal *a = std::get_if<AirSignal>(&w))
+    return tr(a->active ? Txt::channel_on_air : Txt::channel_on_air_idle, {channel, a->label});
+  if (const ClockLine *line = std::get_if<ClockLine>(&w))
+    return tr(hdzero ? Txt::channel_clock_line_hdzero : Txt::channel_clock_line, {channel, line->mhz});
+  return tr(hdzero ? Txt::channel_blind_spot_hdzero : Txt::channel_blind_spot, {channel});
+}
+
+// What the marks on the tiles say (`taken`: there is a dot among them), and under it `says`. Always as high, whatever is
+// said: Scan is under it, and must not move from under the pointer.
+void marks_row(Page &p, bool swept, bool taken, const std::string &says) {
+  p.gap(10);
+  const Box line = p.take(18);
+  float x = line.x;
+  const auto one = [&](Mark m, const std::string &words) {
+    mark(x + dp(6), line.cy(), 11, m);
+    text(line.from(x - line.x + dp(17)), words, kDetail, skin::kText2);
+    x += dp(17 + 16) + std::ceil(text_width(words, kDetail));
+  };
+  one(Mark::Star, tr(swept ? Txt::channel_best : Txt::channel_best_adapter));
+  if (taken) one(Mark::Dot, tr(Txt::channel_taken));
+  p.gap(4);
+  const Box under = p.take(std::ceil(2 * line_height(kDetail) / dp_exact(1)) + 2);
+  wrapped(under.x, under.y, under.w, says, kDetail, skin::kText3);
+}
+
 // The way back from the set-up of the adapter, with one plugged in or without: whoever wants their Wi-Fi back may have
 // put it away. A Mac needs no set-up.
 void give_back_row(Page &p, Context &c, float high) {
@@ -82,6 +111,10 @@ void give_back_row(Page &p, Context &c, float high) {
 #endif
 }
 }  // namespace
+
+void ChannelPage::hear(const AppState &state) {
+  if (state.spectrum) _swept.note(*state.spectrum, now());
+}
 
 void ChannelPage::draw(Context &c, const Box &at, float high) {
   Page p("channel", at, page_pad(at));
@@ -106,6 +139,10 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
   p.gap(12);
   constexpr int kPerRow = 4;
   const std::vector<Channel> list = c.s.hdzero ? channels(hdz_band_of(c.s.band)) : channels(c.s.band);
+  static const std::vector<AirSignal> kNothing;
+  const std::vector<AirSignal> *heard = _swept.over(list, now());
+  bool taken = false;  // there is a dot among them
+  std::string way_says = heard ? "" : tr(Txt::channel_sweep_hint);  // ... or what is in the way on the channel picked
   const float across = p.width() / dp_exact(1) / kPerRow;
   const float tile = std::clamp(std::round(across * 0.62f), 56.f, 76.f);
   for (size_t from = 0; from < list.size(); from += kPerRow) {
@@ -116,17 +153,25 @@ void ChannelPage::draw(Context &c, const Box &at, float high) {
       const Found *seen = nullptr;
       for (const Found &f : found)
         if (!seen && std::fabs(f.mhz - ch.mhz) < kSameChannelMhz) seen = &f;
+      const auto way = in_the_way(ch.mhz, c.s.hdzero, c.state.tuned_beside(ch.mhz), heard ? *heard : kNothing);
+      const std::string in_its_way = way ? words_of(*way, ch.name(), c.s.hdzero) : "";
+      const Rating good = rating(way);
+      const bool chosen = ch.mhz == c.s.channel_mhz;
+      taken = taken || good == Rating::Taken;
+      if (chosen && way) way_says = in_its_way;
       if (channel_tile(ch.name(), line.column(kPerRow, static_cast<int>(i - from), dp(8)), ch.name(),
-                       std::to_string(ch.mhz), seen ? bars_of(*seen) : 0, ch.mhz == c.s.channel_mhz)) {
+                       std::to_string(ch.mhz), seen ? bars_of(*seen) : 0, chosen, mark_of(good))) {
         c.set([&](Settings &s) {
           s.channel_mhz = ch.mhz;
           s.band = ch.band;
         });
         c.on.tune();
       }
-      tooltip(seen ? found_words(*seen) : hint(Txt::shortcut_channel, Txt::shortcut_channel_keys));
+      const std::string tip = seen ? found_words(*seen) : hint(Txt::shortcut_channel, Txt::shortcut_channel_keys);
+      tooltip(way ? in_its_way + "\n" + tip : tip);
     }
   }
+  marks_row(p, heard != nullptr, taken, way_says);
 
   // Scan, what it says beside it, and what it found
   p.gap(16);

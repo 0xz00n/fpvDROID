@@ -133,6 +133,11 @@ class Settings(private val prefs: SharedPreferences) {
         if (prefs.getString("diversity_mode", null) == "OFF" || !prefs.getBoolean("diversity", true)) Diversity.BEST
         else Diversity.COMBINE)
     var offsetTune by pref("offset_tune", true)
+    /**
+     * Analog is tuned beside its channel, by the settings alone: with an adapter plugged in, its link and what the radio
+     * has fallen back to have a say too ([RadioStatus.tunesBeside]).
+     */
+    val tunesBeside get() = offsetTune && sampleRate.tunesBeside
     var blindSpotRepair by pref("blind_spot_repair", true) // what the chip's blind spot does, undone in the samples
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)
     var gainDb by pref("gain_db", 30f)                       // when it is not: 0..GAIN_MAX

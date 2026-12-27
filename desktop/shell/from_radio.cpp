@@ -105,7 +105,7 @@ RadioStatus status_of(const Radio::Status &s) {
 
   r.watch_hz = number(s.watch_hz), r.watch_msps = s.watch_msps;
   r.hdzero = s.kind == Kind::Hdz;
-  r.fallback = s.fallback;
+  r.fallback = s.fallback, r.tunes_beside = s.tunes_beside;
   r.gain_auto = s.gain_auto, r.gain_db = number(s.gain_db);
   r.snr_db = number(s.snr_db);
   if (s.carrier_hz > 0) r.carrier_mhz = number(s.carrier_hz) / 1e6;

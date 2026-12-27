@@ -389,6 +389,27 @@ void the_channel_tab() {
   SAME(d.took(), Calls{"tune"});
 }
 
+// What a sweep finds is kept for the channels' marks once the Spectrum tab is left, and Scan under them stays where it is
+// whatever is said there.
+void the_channels_marks() {
+  for (const float width : {380.f, 440.f, 640.f}) {
+    Stand d;
+    d.set([&](Settings &s) { s.menu_width = width, s.channel_mhz = 5658; });
+    d.settle();
+    const float scan = d.find("scan")->y;
+    d.click(Txt::tab_spectrum);
+    d.state.sweeping = true, d.state.spectrum = seen(), d.state.spectrum->at_mhz = 5700;
+    d.settle();
+    d.state.sweeping = false, d.state.spectrum.reset();
+    d.click(Txt::tab_channel);
+    SAME(d.find("scan")->y, scan);
+    for (const char *name : {"R3", "R8", "R1"}) {  // Wi-Fi there, the adapter's clock, nothing
+      d.click(name);
+      SAME(d.find("scan")->y, scan);
+    }
+  }
+}
+
 // The chips of what was found hold still as the scan ends: that is when they are clicked
 void what_was_found_stays_where_it_is() {
   const std::vector<Found> all = {{5917, "R8", 27, "NTSC", false},
@@ -1619,6 +1640,7 @@ int main(int argc, char **argv) {
       {"the_rail", the_rail},
       {"the_head", the_head},
       {"the_channel_tab", the_channel_tab},
+      {"the_channels_marks", the_channels_marks},
       {"what_was_found_stays_where_it_is", what_was_found_stays_where_it_is},
       {"the_spectrum_tab", the_spectrum_tab},
       {"labels_in_rows", labels_in_rows},

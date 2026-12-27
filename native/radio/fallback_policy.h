@@ -272,6 +272,9 @@ public:
   bool disabled() const;  // 20 MS/s wedged after a fallback: no more falling back
   // The rate_sel a watch runs at, asked for at `asked` (1 = 40 MS/s, 2 = 20 MS/s).
   int rate_for(int asked) const;
+  // ... and the one that a new watch would run at, on another channel than the one that is on: a computer's fallback may
+  // be over with it (watch_begins()).
+  int rate_for_new(int asked) const;
   // The radio was opened anew: watches run at the rate asked for again, unless 40 MS/s never streamed (Held). port: where
   // the adapter is, by any name; a computer's in another one than the last begins with nothing held against it.
   void adapter_opened(const std::string &port = {});
@@ -328,6 +331,7 @@ private:
   void forget_marks();              // ... for late_busy(): it is measured from the stream's own first block
   bool counts(double fs) const;
   void fall_back(Fallback to);
+  bool over_with_new_watch() const;  // the fallback on now, if any
   const char *until() const;  // how long a fallback on evidence lasts, for the log
 
   const FallbackRule _rule;

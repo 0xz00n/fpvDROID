@@ -23,6 +23,8 @@ enum class SignalKind(val code: String, val label: String) {
     DIGITAL("digital", "Digital"),
     WIFI("wifi", "Wi-Fi");
 
+    val hdzero get() = this == HDZERO || this == HDZERO_NARROW
+
     companion object {
         /** The kind the radio named, or null (none, or one this app does not know). */
         fun of(code: String?): SignalKind? = entries.firstOrNull { it.code == code }
