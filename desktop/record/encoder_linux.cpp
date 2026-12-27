@@ -18,6 +18,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -36,17 +37,23 @@ using Args = std::vector<std::string>;
 // A way of encoding that ffmpeg may have, and that this computer may have the chip for.
 struct Way {
   const char *name;
-  bool hardware;
+  EncoderKind kind;
   Args before, after;  // options ahead of the input, and those of the encoder
 };
 const std::vector<Way> &ways() {
+  using enum EncoderKind;
+  // (hvc1: Apple's players open H.265 under this name alone; ffmpeg's own for it is another)
   static const std::vector<Way> all = {
-      {"H.264, NVIDIA", true, {}, {"-c:v", "h264_nvenc", "-rc", "vbr"}},
-      {"H.264, VA-API", true, {"-vaapi_device", "/dev/dri/renderD128"},
+      {"H.265, NVIDIA", ChipH265, {}, {"-c:v", "hevc_nvenc", "-rc", "vbr", "-tag:v", "hvc1"}},
+      {"H.265, VA-API", ChipH265, {"-vaapi_device", "/dev/dri/renderD128"},
+       {"-vf", "format=nv12,hwupload", "-c:v", "hevc_vaapi", "-tag:v", "hvc1"}},
+      {"H.265, Intel", ChipH265, {}, {"-c:v", "hevc_qsv", "-tag:v", "hvc1"}},
+      {"H.264, NVIDIA", ChipH264, {}, {"-c:v", "h264_nvenc", "-rc", "vbr"}},
+      {"H.264, VA-API", ChipH264, {"-vaapi_device", "/dev/dri/renderD128"},
        {"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi"}},
-      {"H.264, Intel", true, {}, {"-c:v", "h264_qsv"}},
-      {"H.264, x264", false, {}, {"-c:v", "libx264", "-preset", "veryfast"}},
-      {"H.264, OpenH264", false, {}, {"-c:v", "libopenh264"}},  // (where a distribution leaves x264 out: Fedora)
+      {"H.264, Intel", ChipH264, {}, {"-c:v", "h264_qsv"}},
+      {"H.264, x264", Processor, {}, {"-c:v", "libx264", "-preset", "veryfast"}},
+      {"H.264, OpenH264", Processor, {}, {"-c:v", "libopenh264"}},  // (where a distribution leaves x264 out: Fedora)
   };
   return all;
 }
@@ -233,11 +240,11 @@ struct Found {
   ClipRate rate;
 };
 std::mutex found_m;
-std::array<Found, 2> found;  // software, hardware
+std::array<Found, std::size(kEncoderKinds)> found;  // a kind each
 
 class FfmpegEncoder : public Encoder {
 public:
-  explicit FfmpegEncoder(bool hardware) : _hardware(hardware) {}
+  explicit FfmpegEncoder(EncoderKind kind) : _kind(kind) {}
   ~FfmpegEncoder() override {
     if (_feeder.joinable()) {  // given up
       _ffmpeg.hurry();
@@ -250,12 +257,12 @@ public:
     // (Whether the chip is there only a run says: a distribution's ffmpeg lists them all. And a chip may take one size
     // and refuse another, which ffmpeg says only once it runs: tried again for each size that is new.)
     std::lock_guard l(found_m);
-    Found &known = found[_hardware];
+    Found &known = found[size_t(_kind)];
     const bool seen = known.way >= 0 && known.width == f.width && known.height == f.height &&
                       known.rate.num == f.rate.num && known.rate.den == f.rate.den;
     if (known.way >= 0 && !seen && !works(ways()[known.way], f)) return false;
     for (size_t i = 0; i < ways().size() && known.way < 0; i++)
-      if (ways()[i].hardware == _hardware && works(ways()[i], f)) known.way = static_cast<int>(i);
+      if (ways()[i].kind == _kind && works(ways()[i], f)) known.way = static_cast<int>(i);
     if (known.way < 0) return false;
     known.width = f.width, known.height = f.height, known.rate = f.rate;
     _name = ways()[known.way].name;
@@ -288,7 +295,7 @@ public:
     if (fed && code == 0) return true;
     if (!_trial) {  // this way works no longer (the chip is another program's now): the next clip looks again
       std::lock_guard l(found_m);
-      found[_hardware] = {};
+      found[size_t(_kind)] = {};
     }
     return false;
   }
@@ -305,7 +312,7 @@ private:
   };
 
   static bool works(const Way &w, const ClipFormat &f) {
-    FfmpegEncoder trial(w.hardware);
+    FfmpegEncoder trial(w.kind);
     if (!trial.begin(w, f, "", true)) return false;
     const std::vector<uint8_t> grey(f.bytes(), 128);
     for (int n = 0; n < 3; n++)
@@ -383,7 +390,7 @@ private:
     return !_failed;
   }
 
-  const bool _hardware;
+  const EncoderKind _kind;
   bool _trial = false;
   ClipFormat _format;
   std::string _name;
@@ -398,6 +405,6 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Encoder> make_encoder(bool hardware) { return std::make_unique<FfmpegEncoder>(hardware); }
+std::unique_ptr<Encoder> make_encoder(EncoderKind kind) { return std::make_unique<FfmpegEncoder>(kind); }
 
 }  // namespace kp::desk

@@ -663,8 +663,8 @@ void window(User &u) {
 
 // Whether clips can be made here (on Linux they take the ffmpeg program).
 bool records(User &u) {
-  u.until("the encoder", [](const AppState &s) { return !s.encoders.empty(); });
-  const bool any = !u.state()->encoders.empty() && u.state()->encoders[0] != tr(Txt::dvr_encoder_none);
+  u.until("the encoder", [](const AppState &s) { return s.encoder.has_value(); });
+  const bool any = u.state()->encoder && !u.state()->encoder->name.empty();
   if (!any) std::printf("  no encoder here: no clip\n");
   return any;
 }
@@ -673,7 +673,7 @@ bool records(User &u) {
 void clip(User &u) {
   if (!u.picture() || !records(u)) return;
   const size_t before = clips().size();
-  std::printf("  %s\n", u.state()->encoders[0].c_str());
+  std::printf("  %s\n", u.state()->encoder->name.c_str());
   using Kind = RecordState::Kind;
   const auto is = [](Kind k) { return [k](const AppState &s) { return s.record.kind == k; }; };
   u.until("a Record button", is(Kind::Ready));

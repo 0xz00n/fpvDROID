@@ -44,12 +44,13 @@ void DvrControl::carry_out(const DvrRule::Order &o) {
   clip.std = *o.start;
   clip.wide = shown_wide(s, *o.start);
   clip.osd = s.dvr_osd;
-  clip.bitrate_bps = dvr_bitrate(s.dvr_quality, s.dvr_bitrate_bps, *o.start, clip.wide);
+  clip.bitrate = dvr_bitrate(s.dvr_quality, s.dvr_bitrate_bps, *o.start, clip.wide);
   clip.folder = folder(s);
   _making = true;  // (done() may be on its way before start() is back)
   const std::string why = _recorder.start(clip, [post = _post, this](bool, std::string words) {
     post([this, words = std::move(words)] {
       _making = false;
+      if (_encoder) _encoder = _recorder.encoder();  // (the clip may have had to take another; known by now: no wait)
       _rule.ended();
       _engine.log(words);
       _say(words);
@@ -137,12 +138,12 @@ void DvrControl::open_folder() {
 
 void DvrControl::find_encoder() {
   _finding = true;
-  const auto found = std::make_shared<std::string>();
+  const auto found = std::make_shared<ClipEncoder>();
   _asks.run("video encoder", [found, &recorder = _recorder] { *found = recorder.encoder(); },
             [this, found] {
               _finding = false;
-              _engine.log("DVR: encoder: " + (found->empty() ? "none" : *found));
-              _encoders = {found->empty() ? tr(Txt::dvr_encoder_none) : *found};
+              _engine.log("DVR: encoder: " + (found->name.empty() ? "none" : found->name));
+              _encoder = *found;
             });
 }
 

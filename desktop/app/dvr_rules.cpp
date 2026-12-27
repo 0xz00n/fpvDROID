@@ -62,25 +62,30 @@ RecordState DvrRule::state(bool stopping) const {
 // ---------------------------------------------------------------------------------------- bitrates
 bool shown_wide(const Settings &s, VideoStd std) { return info(std).hdzero ? s.hdz_wide : s.wide; }
 
-int dvr_bitrate(DvrQuality quality, int custom_bps, VideoStd std, bool wide) {
-  if (quality == DvrQuality::Custom) return custom_bps;
-  // Mb/s: Low, Balanced, Best, for a clip of the shape 4:3 and 16:9: DvrFormat.kt's recordingRates for AVC (made by
-  // scripts/dvr-bitrates.mjs; tests/dvr_rules_tests.cpp holds these against that file). HDZero's 540 modes are always
-  // 4:3 and its 1080p30 always 16:9.
+ClipBitrate dvr_bitrate(DvrQuality quality, int custom_bps, VideoStd std, bool wide) {
+  if (quality == DvrQuality::Custom) return {custom_bps, custom_bps};
+  // Mb/s: Low, Balanced, Best: DvrFormat.kt's recordingRates (made by scripts/dvr-bitrates.mjs;
+  // tests/dvr_rules_tests.cpp holds these against that file). HDZero's 540 modes are always 4:3 and its 1080p30 always
+  // 16:9.
   struct Rates {
-    int narrow[3], wide[3];
+    int h265[3], h264[3];
   };
-  static constexpr Rates kRates[] = {
-      {{4, 8, 14}, {5, 9, 17}},    // NTSC
-      {{5, 9, 15}, {5, 10, 19}},   // PAL
-      {{6, 12, 22}, {7, 14, 26}},  // HDZero 720p60
-      {{6, 11, 20}, {6, 11, 20}},  // 540p90
-      {{5, 9, 16}, {5, 9, 16}},    // 540p60
-      {{8, 15, 29}, {8, 15, 29}},  // 1080p30
+  struct Shapes {
+    Rates narrow, wide;  // for a clip of the shape 4:3, and 16:9
+  };
+  static constexpr Shapes kRates[] = {
+      {{{4, 7, 13}, {4, 8, 14}}, {{4, 8, 16}, {5, 9, 17}}},      // NTSC
+      {{{4, 8, 14}, {5, 9, 15}}, {{4, 9, 17}, {5, 10, 19}}},     // PAL
+      {{{5, 10, 19}, {6, 12, 22}}, {{6, 11, 22}, {7, 14, 26}}},  // HDZero 720p60
+      {{{5, 9, 18}, {6, 11, 20}}, {{5, 9, 18}, {6, 11, 20}}},    // 540p90
+      {{{4, 8, 15}, {5, 9, 16}}, {{4, 8, 15}, {5, 9, 16}}},      // 540p60
+      {{{6, 12, 23}, {8, 15, 29}}, {{6, 12, 23}, {8, 15, 29}}},  // 1080p30
   };
   static_assert(std::size(kRates) == static_cast<size_t>(VideoStd::Hdz1080p30) + 1);
-  const Rates &r = kRates[static_cast<int>(std)];
-  return (wide ? r.wide : r.narrow)[static_cast<int>(quality)] * 1'000'000;
+  const Shapes &s = kRates[static_cast<int>(std)];
+  const Rates &r = wide ? s.wide : s.narrow;
+  const int q = static_cast<int>(quality);
+  return {r.h265[q] * 1'000'000, r.h264[q] * 1'000'000};
 }
 
 std::string mbps_words(int bps) {
@@ -135,10 +140,10 @@ std::optional<int> parse_mbps(std::string_view text) {
   return static_cast<int>(bps);
 }
 
-std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked) {
+std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked, Codec codec) {
   const std::string title = quality_title(quality);
   if (quality == DvrQuality::Custom) return tr(Txt::dvr_quality_rates, {title, mbps_words(s.dvr_bitrate_bps)});
-  const auto rate = [&](VideoStd std) { return dvr_bitrate(quality, 0, std, shown_wide(s, std)); };
+  const auto rate = [&](VideoStd std) { return dvr_bitrate(quality, 0, std, shown_wide(s, std)).of(codec); };
   const auto of = [&](VideoStd std) { return std::string(info(std).title) + " " + mbps_words(rate(std)); };
   std::string figures;
   if (locked) {

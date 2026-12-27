@@ -159,11 +159,13 @@ A faster refresh rate helps on either path: if your monitor has one, set it in t
 
 ## Recording
 
-Press the red dot over the picture, or Ctrl+R. Clips are MP4s in H.264, in **fpvDROID** in your videos folder, or where you
-choose on the DVR tab. There is no sound.
+Press the red dot over the picture, or Ctrl+R. Clips are MP4s, in **fpvDROID** in your videos folder, or where you choose on
+the DVR tab. There is no sound.
 
-They are made with the graphics card's encoder where there is one that works, else by the processor. On Linux the ffmpeg
-program does it. The DVR tab says which encoder is in use.
+They are made in H.265 where the graphics card has an encoder for it that works, else in H.264: by the graphics card, or by
+the processor where that has none. On Linux the ffmpeg program does it. The DVR tab says which encoder is in use. In H.265 a
+clip takes up to a quarter less space for the same picture, but not everything plays it (see
+[below](#when-something-goes-wrong)).
 
 If fpvDROID crashes while it records, the clip up to then is kept, and after a power cut as much of it as was on the disk
 already. It is among the others once fpvDROID has been started again. On a Mac it is lost.
@@ -204,6 +206,9 @@ The line at the top of the menu says what is wrong and what to do about it. Beyo
   and plug it in again.
 - **Linux: Set-up needed, though the rule is there.** Unplug the adapter and plug it back in. If it still says that Linux
   uses it for Wi-Fi, restart the computer.
+- **A clip doesn't play.** It is probably in H.265 (the DVR tab says), which some programs don't know. Windows' own player
+  needs the **HEVC Video Extensions** from the Microsoft Store, which many PCs came with. [VLC](https://www.videolan.org/vlc/)
+  plays it on every system with nothing added.
 - **It doesn't start, or ends by itself.** The log says why:
 
 | System | The log, and `fpvdroid.log.1`, the one before |
@@ -272,7 +277,8 @@ Each folder in it is a library:
   Direct3D 11, Metal, or OpenGL ES on Wayland and X11. The menu is one more image in the same pass, so nothing lies over the
   window that would cost it the direct path.
 - `ui/`: the menu, laid out by Dear ImGui and drawn by the processor into that image.
-- `record/`: the DVR, on Media Foundation, AVFoundation or the ffmpeg program.
+- `record/`: the DVR, on Media Foundation, AVFoundation or the ffmpeg program. Windows writes no H.265 into an MP4 that
+  outlives a crash, so there the app writes the file itself (`clip_fragments.h`).
 - `platform/`: what each system does its own way: folders, the log, thread priorities, the adapters on the bus and their
   set-up, which program has the adapter and which the most of the processor. `driver/` is `fpvdroid_driver.exe`, the only part
   that ever has an administrator's rights; `linux/` has the script that does the same there.
@@ -326,25 +332,26 @@ addr2line -Cfie fpvdroid.debug 0x1234                           # Linux
 As of December 2026:
 
 - **Windows**: the picture's whole way, from a simulated receiver to a real window, on one PC (Windows 11, Ryzen 9 7950X, RTX
-  3080 Ti, one 240 Hz and one 60 Hz monitor). The recorder with NVIDIA's, AMD's and Microsoft's encoder. The driver step with a
-  real adapter: set up, set up again, given back to Wi-Fi, set up from the app. The radio on that adapter at 40 MS/s, scans
-  included, and a real analog picture (NTSC, a transmitter in the same room): in a window and full screen, at 40 and 20 MS/s,
-  and recorded, while other programs kept the processor at 100%. HDZero off the air as well (720p60 on R5, a transmitter in the
-  same room): found by each of four scans in about 5 seconds, watched for half a minute each in a window and full screen, and
-  recorded. 0.02% of the blocks were lost, and 2 of 3,300 pictures. Behind two USB hubs about one opening in 20 still loses
-  the adapter, and is tried again by itself; once open it stayed, and lost 0.1% of the blocks, or about 1% with the processor
-  at 100%. On the PC's own port no opening failed. Another program that has the adapter, or that keeps the processor busy, was
-  named, but only small test programs were tried. **Not** tested: a real picture from far away, PAL off the air, the
-  installer, a laptop, an Intel graphics chip, HDR or variable refresh, Play RX or a browser having the adapter, WSL or a
-  virtual machine having it, a link that goes on losing data.
+  3080 Ti, one 240 Hz and one 60 Hz monitor). The recorder with NVIDIA's and AMD's encoders in H.265 and H.264, and
+  Microsoft's in H.264. The driver step with a real adapter: set up, set up again, given back to Wi-Fi, set up from the app.
+  The radio on that adapter at 40 MS/s, scans included, and a real analog picture (NTSC, a transmitter in the same room): in
+  a window and full screen, at 40 and 20 MS/s, and recorded, while other programs kept the processor at 100%. HDZero off the
+  air as well (720p60 on R5, a transmitter in the same room): found by each of four scans in about 5 seconds, watched for
+  half a minute each in a window and full screen, and recorded. 0.02% of the blocks were lost, and 2 of 3,300 pictures.
+  Behind two USB hubs about one opening in 20 still loses the adapter, and is tried again by itself; once open it stayed, and
+  lost 0.1% of the blocks, or about 1% with the processor at 100%. On the PC's own port no opening failed. Another program
+  that has the adapter, or that keeps the processor busy, was named, but only small test programs were tried. **Not** tested:
+  a real picture from far away, PAL off the air, the installer, a laptop, an Intel graphics chip, HDR or variable refresh,
+  Play RX or a browser having the adapter, WSL or a virtual machine having it, a link that goes on losing data.
 - **Linux**: only under WSL on that PC. It builds, its tests pass, and it draws on WSL's Wayland and X11. **Not** tested: a real
   desktop (GNOME, KDE, Sway), an adapter, the set-up with its password, recording with a native ffmpeg.
 - **macOS**: on one MacBook Pro (M1 Pro, macOS 27), from the build folder, the adapter in a port of its own: a real analog
   picture (NTSC, a transmitter in the same room) in a window and full screen, at 40 and 20 MS/s, with no block lost in the
-  minute and a half it ran, and recorded with Apple's encoder. HDZero off the air as well (720p60 on R5, a transmitter in the
-  same room): found by a scan in 3 seconds, watched for over three minutes, in a window and full screen, with no block lost
-  and no picture dropped, and recorded. Its tests pass there. The Intel half of the package on the same Mac, by Rosetta: its
-  tests, and the analog picture at 40 MS/s with no block lost. **Not** tested: the app on a Mac with an Intel chip, the
+  minute and a half it ran, and recorded with Apple's encoder in H.264. HDZero off the air as well (720p60 on R5, a
+  transmitter in the same room): found by a scan in 3 seconds, watched for over three minutes, in a window and full screen,
+  with no block lost and no picture dropped, and recorded. Its tests pass there. The Intel half of the package on the same
+  Mac, by Rosetta: its tests, and the analog picture at 40 MS/s with no block lost. Recording in H.265 with Apple's encoder:
+  from a simulated receiver, analog and HDZero. **Not** tested: that off the air, the app on a Mac with an Intel chip, the
   downloaded .dmg and its **Open Anyway**, an older macOS, a second monitor, a weak HDZero signal, hours of it, a link that
   loses data.
 

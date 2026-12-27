@@ -65,12 +65,12 @@ private:
 // ---- bitrates ----
 // The shape a picture of it, and so its clip, is shown at: 16:9, else 4:3.
 bool shown_wide(const Settings &s, VideoStd std);
-int dvr_bitrate(DvrQuality quality, int custom_bps, VideoStd std, bool wide);  // bits/s, H.264
+ClipBitrate dvr_bitrate(DvrQuality quality, int custom_bps, VideoStd std, bool wide);
 std::string mbps_words(int bps);                   // "6", "7.25"
 std::optional<int> parse_mbps(std::string_view text);  // "6,5": bits/s; none: no positive number of whole bits
-// A choice of quality, with what it comes to: "Balanced · NTSC 8, PAL 9 Mb/s". locked: the standard there is now;
-// before there is one, any of the channel's (an analog one's two, or the span of HDZero's modes).
-std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked);
+// A choice of quality, with what it comes to: "Balanced · NTSC 7, PAL 8 Mb/s". locked: the standard there is now;
+// before there is one, any of the channel's (an analog one's two, or the span of HDZero's modes). codec: the clips'.
+std::string quality_words(const Settings &s, DvrQuality quality, std::optional<VideoStd> locked, Codec codec);
 
 // ---- the space for the clips ----
 inline constexpr int kKeepChoices[] = {0, 1, 5, 20};  // GB, before Custom (0: all of them)

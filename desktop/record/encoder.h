@@ -1,4 +1,4 @@
-// fpvDROID desktop: what makes an MP4 of a clip's pictures: the system's own H.264 encoder and MP4 writer
+// fpvDROID desktop: what makes an MP4 of a clip's pictures: the system's own encoder and MP4 writer
 // (encoder_win.cpp, encoder_mac.mm), or the ffmpeg program (encoder_linux.cpp). Inside record/ only; what the app sees
 // is recorder.h.
 #pragma once
@@ -27,8 +27,9 @@ struct ClipFormat {
   size_t bytes() const { return size_t(width) * height * 3 / 2; }  // of a picture
 };
 
-// As H.264 numbers them (ITU-T H.273): what the phone's encoders say of its clips, at 720p too (a Snapdragon's:
-// bt470bg, smpte170m, smpte170m). The decoders' own colours are BT.601's, so nothing is turned into another matrix.
+// As H.264 and H.265 number them (ITU-T H.273): what the phone's encoders say of its clips, at 720p too (a
+// Snapdragon's: bt470bg, smpte170m, smpte170m). The decoders' own colours are BT.601's, so nothing is turned into
+// another matrix.
 constexpr int kColourPrimaries = 5, kColourTransfer = 6, kColourMatrix = 6;
 
 // No B-frames, as on the phone, and a key frame a second, so that a player can go to any place in a clip.
@@ -50,17 +51,22 @@ public:
   // Everything out and the file whole. False: it is not; what is in the file by then may be a clip all the same
   // (mp4_made_whole() says, once this is destroyed).
   virtual bool finish() = 0;
-  // What does the work, once it is open: "H.264, NVIDIA".
+  // What does the work, once it is open: "H.265, NVIDIA".
   virtual std::string name() const = 0;
   // Once it is open: it can only say of its pictures that they are BT.709's, and they are to be that.
   virtual bool bt709() const { return false; }
 };
 
-// This system's. hardware: the graphics chip's encoder, and open() fails where there is none; else the processor's.
-// Null: this system has none of the kind.
-std::unique_ptr<Encoder> make_encoder(bool hardware);
+// What a clip can be encoded with, in the order it is tried: as on the phone the graphics chip's H.265 encoder, then
+// its H.264 one; then the processor's, in H.264 alone, as H.265 would take several times the work.
+enum class EncoderKind { ChipH265, ChipH264, Processor };
+constexpr Codec codec_of(EncoderKind k) { return k == EncoderKind::ChipH265 ? Codec::H265 : Codec::H264; }
+inline constexpr EncoderKind kEncoderKinds[] = {EncoderKind::ChipH265, EncoderKind::ChipH264, EncoderKind::Processor};
 
-using EncoderMaker = std::function<std::unique_ptr<Encoder>(bool hardware)>;
+// This system's of the kind, whose open() fails where there is none. Null: this system has none of the kind.
+std::unique_ptr<Encoder> make_encoder(EncoderKind kind);
+
+using EncoderMaker = std::function<std::unique_ptr<Encoder>(EncoderKind kind)>;
 std::unique_ptr<Recorder> make_recorder(EncoderMaker make);  // (the tests' own encoder)
 
 // How long an encoder may stand still before it is given up. (5 s on the phone; ffmpeg was seen to take nothing for

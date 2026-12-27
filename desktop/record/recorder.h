@@ -14,12 +14,19 @@
 
 namespace kp::desk {
 
+// A clip's bitrate, which depends on what it turns out to be encoded in: H.265 needs less for the same picture.
+struct ClipBitrate {
+  int h265 = 0, h264 = 0;  // bits a second
+  int of(Codec c) const { return c == Codec::H265 ? h265 : h264; }
+  bool operator==(const ClipBitrate &) const = default;
+};
+
 struct ClipSpec {
   VideoStd std = VideoStd::Ntsc;
   bool wide = false;  // shown at 16:9 (else 4:3): the clip's shape
   bool osd = true;    // HDZero's OSD drawn into it
-  int bitrate_bps = 20000000;
-  static constexpr int kLeastBps = 500'000, kMostBps = 200'000'000;  // of that: what is beyond them is made at them
+  ClipBitrate bitrate{20000000, 20000000};
+  static constexpr int kLeastBps = 500'000, kMostBps = 200'000'000;  // of those: what is beyond them is made at them
   std::string folder;  // it is made there under a name of its own (the time it began), and shows only once it is whole
 };
 
@@ -33,10 +40,9 @@ struct ClipFile {
 class Recorder {
 public:
   virtual ~Recorder() = default;
-  // The encoder this computer's clips are made with, for the DVR tab ("H.264, NVIDIA"); "": none, no recording here.
   // The first call looks for it, which may take a second or two: not on the main thread. (A clip started before does it
   // too.)
-  virtual std::string encoder() = 0;
+  virtual ClipEncoder encoder() = 0;
   // Starts a clip. done(ok, words) is called once, from another thread, when it has been saved or has failed; the next
   // clip may be started from it. "" or why it could not start. (The recorder destroyed, a clip being made is saved
   // first.)

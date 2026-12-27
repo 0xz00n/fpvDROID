@@ -273,7 +273,7 @@ void one_at_a_time() {
 // ---- the engine with the real USB behind it ----
 
 struct NoClips final : Recorder {
-  std::string encoder() override { return ""; }
+  ClipEncoder encoder() override { return {}; }
   std::string start(const ClipSpec &, std::function<void(bool, std::string)>) override { return ""; }
   void stop() override {}
   bool stopping() override { return false; }

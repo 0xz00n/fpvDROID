@@ -9,6 +9,7 @@
 #include <atomic>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #ifdef __APPLE__
@@ -85,26 +86,28 @@ public:
   explicit Encoders(EncoderMaker make) : _make(std::move(make)) {}
 
   // Waits for the trial the first time (a second or two; more on a graphics chip that others keep busy), after that for
-  // nothing. "": none.
-  std::string name() {
+  // nothing.
+  ClipEncoder which() {
     if (!_looked.load()) {
       std::lock_guard l(_m);
       if (!_looked.load()) look();
     }
-    std::lock_guard l(_name_m);
-    return _name;
+    std::lock_guard l(_which_m);
+    return _which;
   }
-  // One of them, the first that can make such a clip: the graphics chip's in any of the rasters, before the
-  // processor's.
-  std::unique_ptr<Encoder> open(ClipFormat &f, const std::vector<Raster> &rasters, const std::string &path) {
+  // One of them, the first that can make such a clip: each kind in any of the rasters, before the next.
+  std::unique_ptr<Encoder> open(ClipFormat &f, const std::vector<Raster> &rasters, const ClipBitrate &bitrate,
+                                const std::string &path) {
     std::lock_guard l(_m);
-    if (!_hardware && !_software) look();  // (none before: ffmpeg may have been installed since)
-    for (const bool hardware : {true, false}) {
-      if (!(hardware ? _hardware : _software)) continue;
+    if (!_first) look();  // (none before: ffmpeg may have been installed since)
+    if (!_first) return nullptr;
+    for (const EncoderKind kind : kEncoderKinds) {
+      if (kind < *_first) continue;
+      f.bitrate_bps = std::clamp(bitrate.of(codec_of(kind)), ClipSpec::kLeastBps, ClipSpec::kMostBps);
       for (const Raster &r : rasters) {
         f.width = r.w, f.height = r.h;
-        if (auto e = _make(hardware); e && e->open(f, path)) {
-          set_name(e->name());
+        if (auto e = _make(kind); e && e->open(f, path)) {
+          it_is(*e, kind);
           return e;
         }
       }
@@ -116,38 +119,40 @@ private:
   void look() {
     std::thread([this] {  // (one of its own: whoever asks must not lose its priority)
       calm();
-      _hardware = works(true);
-      _software = !_hardware && works(false);
+      for (const EncoderKind kind : kEncoderKinds) {
+        if (!works(kind)) continue;
+        _first = kind;
+        break;
+      }
     }).join();
-    // (a hardware encoder may still refuse a clip: another program has all that the chip has. Then the processor's;
-    // with ffmpeg, which says so only once the clip runs, from the clip after that one.)
-    if (_hardware) _software = true;
-    if (!_software) KP_LOGW("DVR: no encoder found");
+    // (a graphics chip's may still refuse a clip: another program has all that the chip has, or it takes no such size.
+    // Then those after it; with ffmpeg, which says so only once the clip runs, from the clip after that one.)
+    if (!_first) KP_LOGW("DVR: no encoder found");
     _looked.store(true);
   }
-  bool works(bool hardware) {
+  bool works(EncoderKind kind) {
     const ClipFormat f{720, 576, {50000, 1000}, 6000000};
-    auto e = _make(hardware);
+    auto e = _make(kind);
     if (!e || !e->open(f, "")) return false;
     const std::vector<uint8_t> grey(f.bytes(), 128);
     for (int n = 0; n < 5; n++)
       if (!e->frame(grey.data(), n)) return false;
     if (!e->finish()) return false;
     KP_LOGI("DVR: encoder: %s", e->name().c_str());
-    set_name(e->name());
+    it_is(*e, kind);
     return true;
   }
-  void set_name(std::string n) {
-    std::lock_guard l(_name_m);
-    _name = std::move(n);
+  void it_is(const Encoder &e, EncoderKind kind) {
+    std::lock_guard l(_which_m);
+    _which = {e.name(), codec_of(kind)};
   }
 
   const EncoderMaker _make;
   std::mutex _m;  // one trial, or one encoder being opened, at a time
   std::atomic<bool> _looked{false};
-  bool _hardware = false, _software = false;  // which there are, under _m
-  std::mutex _name_m;
-  std::string _name;  // of the one the latest clip, or the trial, was made with
+  std::optional<EncoderKind> _first;  // the best that works here, under _m; none: not looked for yet, or none does
+  std::mutex _which_m;
+  ClipEncoder _which;  // the one the latest clip, or the trial, was made with
 };
 
 struct Clip {
@@ -180,7 +185,7 @@ public:
     }
   }
 
-  std::string encoder() override { return _encoders.name(); }
+  ClipEncoder encoder() override { return _encoders.which(); }
 
   std::string start(const ClipSpec &spec, std::function<void(bool, std::string)> done) override {
     std::lock_guard l(_m);
@@ -281,9 +286,8 @@ private:
     const VideoStdInfo &in = info(c.spec.std);
     ClipFormat format;
     format.rate = rate_of(c.spec.std);
-    format.bitrate_bps = std::clamp(c.spec.bitrate_bps, ClipSpec::kLeastBps, ClipSpec::kMostBps);
-    auto encoder = _encoders.open(format, rasters_of(c.spec.std, c.spec.wide), file.part());
-    if (!encoder) return fail(tr(_encoders.name().empty() ? kNoneFound : Txt::dvr_no_encoder));
+    auto encoder = _encoders.open(format, rasters_of(c.spec.std, c.spec.wide), c.spec.bitrate, file.part());
+    if (!encoder) return fail(tr(_encoders.which().name.empty() ? kNoneFound : Txt::dvr_no_encoder));
 
     ClipPicture picture(in.width, in.height, format.width, format.height, encoder->bt709());
     c.queue = std::make_unique<DvrQueue>(in.width, in.height);

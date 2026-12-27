@@ -309,7 +309,7 @@ void a_clip_is_of_the_shape_the_rate_and_in_the_folder_the_settings_say() {
   d.settings.update([](Settings &s) { s.wide = true, s.dvr_quality = DvrQuality::Best, s.dvr_osd = false; });
   d.by_hand();
   CHECK(d.recorder.spec.wide && !d.recorder.spec.osd);
-  SAME(d.recorder.spec.bitrate_bps, dvr_bitrate(DvrQuality::Best, 0, VideoStd::Ntsc, true));
+  CHECK(d.recorder.spec.bitrate == dvr_bitrate(DvrQuality::Best, 0, VideoStd::Ntsc, true));
   SAME(d.recorder.spec.folder, d.system.clips());
   d.press();
   d.recorder.finish();
@@ -495,15 +495,22 @@ void the_encoder_is_asked_for_off_the_sessions_thread() {
   Dvr d;
   d.asks.held = true;
   d.run();
-  CHECK(d.state().encoders.empty());  // (it takes seconds: the adapter is not kept waiting)
+  CHECK(!d.state().encoder);  // (it takes seconds: the adapter is not kept waiting)
   d.asks.held = false;
   d.pass(100);
-  SAME(d.state().encoders, std::vector<std::string>{"H.264, a test's"});
+  CHECK(d.state().encoder == d.recorder.with);
+  // a clip had to take another: the DVR tab says that one from then on
+  d.recording();
+  d.recorder.with = {"H.265, a test's", Codec::H265};
+  d.press();
+  d.recorder.finish();
+  d.pass(100);
+  CHECK(d.state().encoder == d.recorder.with);
   Dvr none;
-  none.recorder.name = "";
+  none.recorder.with.name = "";
   none.start();
   none.pass(100);
-  SAME(none.state().encoders, std::vector<std::string>{tr(Txt::dvr_encoder_none)});
+  CHECK(none.state().encoder && none.state().encoder->name.empty());
 }
 }  // namespace
 

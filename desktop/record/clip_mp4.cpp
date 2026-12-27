@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "clip_file.h"
+#include "mp4_box.h"
 
 namespace kp::desk {
 namespace fs = std::filesystem;
@@ -250,15 +251,6 @@ struct Numbers {
     return big_endian(b.p + at - bytes, bytes);
   }
 };
-
-void put(std::string &s, uint64_t v, int bytes) {
-  for (int i = bytes - 1; i >= 0; i--) s += static_cast<char>(v >> (8 * i));
-}
-std::string box(std::string_view kind, const std::string &body) {
-  std::string s;
-  put(s, body.size() + 8, 4);
-  return s.append(kind).append(body);
-}
 
 // The length a movie header (mvhd) says, in seconds
 double seconds_in(Bytes mvhd) {

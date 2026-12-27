@@ -39,6 +39,7 @@
 #endif
 
 #include "record/clip_file.h"
+#include "record/clip_fragments.h"
 #include "record/clip_picture.h"
 #include "record/clip_places.h"
 #include "record/encoder.h"
@@ -191,13 +192,14 @@ struct Taken {
   std::vector<int64_t> places;
   std::vector<int> numbers;  // of the pictures, read back from their fields
   std::vector<ClipFormat> formats;
-  std::vector<bool> hardware;
+  std::vector<EncoderKind> kinds;  // what each clip was made with
   int opened = 0, finished = 0;
   int not_normal = 0;  // pictures that came on a thread of another priority than normal (Windows)
 };
 struct Ways {
   double open_ms = 0, frame_ms = 0;
-  bool no_hardware = false, none = false, sixteens = false, no_file = false;
+  bool no_h265 = false, no_hardware = false, none = false, sixteens = false, no_file = false;
+  bool h265_trial_only = false;  // the H.265 one takes the trial, and no clip
   int fails_at = -1;         // its n-th picture is refused
   bool never_whole = false;  // finish() fails
   bool mp4 = false;          // ... but what it leaves in the file is an MP4 of two seconds
@@ -214,15 +216,17 @@ int number_of(const uint8_t *luma, int w, int h) {
 
 class TestEncoder : public Encoder {
 public:
-  TestEncoder(Taken &t, const Ways &w, bool hardware) : _t(t), _w(w), _hardware(hardware) {}
+  TestEncoder(Taken &t, const Ways &w, EncoderKind kind) : _t(t), _w(w), _kind(kind) {}
   bool open(const ClipFormat &f, const std::string &path) override {
-    if (_w.none || (_w.no_hardware && _hardware) || (_w.sixteens && _hardware && f.height % 16)) return false;
+    const bool hardware = _kind != EncoderKind::Processor, h265 = _kind == EncoderKind::ChipH265;
+    if (_w.none || (_w.no_hardware && hardware) || (_w.sixteens && hardware && f.height % 16)) return false;
+    if (h265 && (_w.no_h265 || (_w.h265_trial_only && !path.empty()))) return false;
     _f = f, _trial = path.empty(), _path = path;
     if (_trial) return true;
     sleep_ms(_w.open_ms);
     _file.open(path_of(path), std::ios::binary);
     std::lock_guard l(_t.m);
-    _t.opened++, _t.formats.push_back(f), _t.hardware.push_back(_hardware);
+    _t.opened++, _t.formats.push_back(f), _t.kinds.push_back(_kind);
     return _file.good();
   }
   bool frame(const uint8_t *nv12, int64_t n) override {
@@ -243,12 +247,15 @@ public:
     if (!_trial) _t.finished++;
     return _trial || !_w.never_whole;
   }
-  std::string name() const override { return _hardware ? "test, hardware" : "test, software"; }
+  std::string name() const override {
+    return _kind == EncoderKind::ChipH265 ? "test, H.265" : _kind == EncoderKind::ChipH264 ? "test, H.264"
+                                                                                           : "test, software";
+  }
 
 private:
   Taken &_t;
   const Ways _w;
-  const bool _hardware;
+  const EncoderKind _kind;
   bool _trial = false;
   int _count = 0;
   ClipFormat _f;
@@ -256,11 +263,19 @@ private:
   std::ofstream _file;
 };
 std::unique_ptr<Recorder> test_recorder(Taken &t, const Ways &w) {
-  return make_recorder([&t, w](bool hardware) { return std::make_unique<TestEncoder>(t, w, hardware); });
+  return make_recorder([&t, w](EncoderKind kind) { return std::make_unique<TestEncoder>(t, w, kind); });
 }
 
+constexpr ClipBitrate kBitrate{7000000, 8000000};
 ClipSpec spec_of(VideoStd std, const Folder &f, bool wide = false, bool with_osd = true) {
-  return {std, wide, with_osd, 8000000, f.str()};
+  return {std, wide, with_osd, kBitrate, f.str()};
+}
+// The system's encoder of that kind, and no other
+EncoderMaker only(EncoderKind kind) {
+  return [kind](EncoderKind k) { return k == kind ? make_encoder(k) : nullptr; };
+}
+const char *said(EncoderKind kind) {
+  return kind == EncoderKind::ChipH265 ? "H.265" : kind == EncoderKind::ChipH264 ? "H.264" : "software";
 }
 
 // ---------------------------------------------------------------- the recorder
@@ -320,7 +335,8 @@ void a_clip_has_every_picture_in_its_place() {
       break;
     }
   CHECK(t.formats.size() == 1 && t.formats[0].width == 860 && t.formats[0].height == 484 &&
-            std::abs(t.formats[0].rate.hz() - 59.94) < 0.001 && t.hardware[0], "the clip's format");
+            std::abs(t.formats[0].rate.hz() - 59.94) < 0.001 && t.kinds[0] == EncoderKind::ChipH265 &&
+            t.formats[0].bitrate_bps == kBitrate.h265, "the clip's format");
   const auto files = f.files();
   CHECK(files.size() == 1 && files[0].ends_with(".mp4") && d.words.starts_with("Saved " + files[0]), "%zu files",
         files.size());
@@ -440,7 +456,7 @@ void encoders_that_fail() {
   Folder f("fails");
   const auto clip = [&](const Ways &w, Taken &t, Done &d, VideoStd std = VideoStd::Ntsc) {
     auto r = test_recorder(t, w);
-    const std::string name = r->encoder();
+    const std::string name = r->encoder().name;
     r->start(spec_of(std, f), d.tell());
     Decoder dec(std, *r);
     for (int i = 0; i < 10 && r->making(); i++) dec.give_until_kept(i, 5 + i / dec.hz);
@@ -451,14 +467,28 @@ void encoders_that_fail() {
   {
     Taken t;
     Done d;
-    CHECK(clip({.no_hardware = true}, t, d) == "test, software" && d.ok && !t.hardware[0], "no hardware: %s",
+    CHECK(clip({.no_hardware = true}, t, d) == "test, software" && d.ok && t.kinds[0] == EncoderKind::Processor &&
+              t.formats[0].bitrate_bps == kBitrate.h264, "no hardware: %s", d.words.c_str());
+  }
+  {  // a graphics chip without H.265: H.264 of the chip's, at the bitrate that needs
+    Taken t;
+    Done d;
+    CHECK(clip({.no_h265 = true}, t, d) == "test, H.264" && d.ok && t.kinds[0] == EncoderKind::ChipH264 &&
+              t.formats[0].bitrate_bps == kBitrate.h264, "no H.265: %s", d.words.c_str());
+  }
+  {  // ... and one whose H.265 encoder takes the trial, but not the clip
+    Taken t;
+    Done d;
+    CHECK(clip({.h265_trial_only = true}, t, d) == "test, H.265" && d.ok && t.kinds[0] == EncoderKind::ChipH264 &&
+              t.formats[0].bitrate_bps == kBitrate.h264 && t.formats[0].height == 484, "a clip refused: %s",
           d.words.c_str());
   }
   {  // one that takes only multiples of 16: fewer lines, before the processor's
     Taken t;
     Done d;
     clip({.sixteens = true}, t, d);
-    CHECK(d.ok && t.hardware[0] && t.formats[0].width == 640 && t.formats[0].height == 480, "16s: %s", d.words.c_str());
+    CHECK(d.ok && t.kinds[0] == EncoderKind::ChipH265 && t.formats[0].width == 640 &&
+              t.formats[0].height == 480, "16s: %s", d.words.c_str());
     CHECK(t.numbers.size() == 10 && t.numbers[3] == 3, "its pictures");
   }
   {  // it fails part-way: what it had is kept
@@ -481,7 +511,7 @@ void encoders_that_fail() {
     CHECK(d.ok && d.words.starts_with("DVR: Cannot submit picture to encoder. Saved fpvDROID "), "%s", d.words.c_str());
   }
   const size_t before = f.files().size();
-  CHECK(before == 5 && clips_in(f.str()).size() == 5, "%zu files", before);
+  CHECK(before == 7 && clips_in(f.str()).size() == 7, "%zu files", before);
   {  // what it leaves cannot be read: nothing
     Taken t;
     Done d;
@@ -498,7 +528,7 @@ void encoders_that_fail() {
     Taken t;
     Done d;
     auto r = test_recorder(t, {.none = true});
-    CHECK(r->encoder().empty(), "an encoder where there is none");
+    CHECK(r->encoder().name.empty(), "an encoder where there is none");
     r->start(spec_of(VideoStd::Ntsc, f), d.tell());
     CHECK(d.wait() && !d.ok, "a clip without an encoder");
   }
@@ -510,7 +540,7 @@ void encoders_that_fail() {
 void a_disk_that_fills_up(const std::string &folder) {
   Taken t;
   auto r = test_recorder(t, {.bytes = 200000});
-  ClipSpec s{VideoStd::Pal, false, true, 8000000, folder};
+  ClipSpec s{VideoStd::Pal, false, true, kBitrate, folder};
   Done d1, d2;
   r->start(s, d1.tell());
   Decoder pal(VideoStd::Pal, *r);
@@ -883,9 +913,10 @@ void write_bytes(const fs::path &p, const std::string &bytes) { std::ofstream(p,
 size_t lines_in(const std::string &text) { return size_t(std::count(text.begin(), text.end(), '\n')); }
 
 // Every picture in a file as ffprobe reads it, a line each: its times, its size, whether it is a key frame, and a sum
-// over its bytes. The same lines from two files: the same clip.
+// over its bytes. The same lines from two files: the same clip. (Not for how long it stands: of fragments ffmpeg 6 does
+// not say. The next one's time does, and for the last the clip's length.)
 std::string packets_of(const fs::path &p) {
-  return output_of("ffprobe -v error -select_streams v -show_entries packet=pts,dts,duration,size,flags,data_hash "
+  return output_of("ffprobe -v error -select_streams v -show_entries packet=pts,dts,size,flags,data_hash "
                    "-show_data_hash md5 -of csv=p=0 " + quoted(p));
 }
 
@@ -1050,14 +1081,15 @@ void a_clip_that_plays(Recorder &rec, const Real &c, const Folder &f) {
   if (!d.ok || clips.empty()) return;
   const std::string path = "\"" + clips.back().path + "\"";
   const std::string head = output_of(
-      "ffprobe -v error -select_streams v -count_packets -show_entries stream=codec_name,"
+      "ffprobe -v error -select_streams v -count_packets -show_entries stream=codec_name,codec_tag_string,"
       "width,height,sample_aspect_ratio,color_range,color_space,r_frame_rate,avg_frame_rate,nb_read_packets,duration,"
       "bit_rate,has_b_frames -of default=nw=1 " +
       path);
   const auto is = [&](const char *key, const std::string &want) {
     CHECK(value(head, key) == want, "%s: %s is %s, not %s", what.c_str(), key, value(head, key).c_str(), want.c_str());
   };
-  is("codec_name", "h264");
+  is("codec_name", rec.encoder().codec == Codec::H265 ? "hevc" : "h264");
+  is("codec_tag_string", rec.encoder().codec == Codec::H265 ? "hvc1" : "avc1");  // (Apple's players know H.265 by that name alone)
   is("width", std::to_string(c.w));
   is("height", std::to_string(c.h));
   is("sample_aspect_ratio", "1:1");
@@ -1160,7 +1192,7 @@ void ffmpeg_as_a_program() {
     fs::create_directories(f.p / "nothing");
     setenv("PATH", (f.p / "nothing").c_str(), 1);
     auto r = make_recorder();
-    CHECK(r->encoder().empty(), "an encoder without ffmpeg: %s", r->encoder().c_str());
+    CHECK(r->encoder().name.empty(), "an encoder without ffmpeg: %s", r->encoder().name.c_str());
     Done d;
     r->start(spec_of(VideoStd::Pal, f), d.tell());
     CHECK(d.wait() && !d.ok && d.words.find("install") != std::string::npos, "%s", d.words.c_str());
@@ -1170,7 +1202,7 @@ void ffmpeg_as_a_program() {
              "file:*) echo \"$*\" > \"${last#file:}\"; cat >> \"${last#file:}\";;\n*) cat > /dev/null;;\nesac\n");
     Done d2;
     clip(*r, 40, d2);
-    CHECK(d2.ok && r->encoder() == "H.264, x264", "%s: %s", r->encoder().c_str(), d2.words.c_str());
+    CHECK(d2.ok && r->encoder().name == "H.264, x264", "%s: %s", r->encoder().name.c_str(), d2.words.c_str());
     const auto clips = clips_in(f.str() + "/clips");
     CHECK(clips.size() == 1, "%zu clips", clips.size());
     if (clips.size() == 1) {
@@ -1220,7 +1252,7 @@ void ffmpeg_as_a_program() {
   }
   {  // it takes nothing, and is given up: at once
     stand_in("sleeps", "case \" $* \" in *' null '*) cat > /dev/null; exit 0;; esac\nexec sleep 1000\n");
-    auto e = make_encoder(false);
+    auto e = make_encoder(EncoderKind::Processor);
     const ClipFormat format{720, 536, {60000, 1000}, 8000000};
     CHECK(e->open(format, f.str() + "/given up.mp4"), "not opened");
     const std::vector<uint8_t> grey(format.bytes(), 128);
@@ -1241,14 +1273,14 @@ void ffmpeg_as_a_program() {
              "  [ -e \"$here/taken\" ] && { echo 'OpenEncodeSessionEx failed: out of memory (10)' >&2; exit 1; }\n"
              "  cat > /dev/null; exit 0;;\nesac\n");
     auto r = make_recorder();
-    CHECK(r->encoder() == "H.264, NVIDIA", "%s", r->encoder().c_str());
+    CHECK(r->encoder().name == "H.265, NVIDIA", "%s", r->encoder().name.c_str());
     const size_t before = saved();
     Done d1, d2, d3;
     clip(*r, 40, d1);
     CHECK(!d1.ok && saved() == before, "the clip the chip refused: %s", d1.words.c_str());
     clip(*r, 40, d2);
-    CHECK(d2.ok && r->encoder() == "H.264, x264" && saved() == before + 1, "the clip after it, by %s: %s",
-          r->encoder().c_str(), d2.words.c_str());
+    CHECK(d2.ok && r->encoder().name == "H.264, x264" && saved() == before + 1, "the clip after it, by %s: %s",
+          r->encoder().name.c_str(), d2.words.c_str());
     clip(*r, 40, d3);
     CHECK(d3.ok && saved() == before + 2, "and the next: %s", d3.words.c_str());
   }
@@ -1258,12 +1290,23 @@ void ffmpeg_as_a_program() {
              "case \" $* \" in *nvenc*)\n  case \" $* \" in *' -g 60 '*) echo 'no such rate' >&2; exit 1;; esac\n"
              "  cat > /dev/null; exit 0;;\nesac\n");
     auto r = make_recorder();
-    CHECK(r->encoder() == "H.264, NVIDIA", "%s", r->encoder().c_str());
+    CHECK(r->encoder().name == "H.265, NVIDIA", "%s", r->encoder().name.c_str());
     const size_t before = saved();
     Done d;
     clip(*r, 40, d);
-    CHECK(d.ok && r->encoder() == "H.264, x264" && saved() == before + 1, "by %s: %s", r->encoder().c_str(),
+    CHECK(d.ok && r->encoder().name == "H.264, x264" && saved() == before + 1, "by %s: %s", r->encoder().name.c_str(),
           d.words.c_str());
+  }
+  // A chip that has the one codec and not the other, or refuses this clip in the one: the other, of the chip's too
+  for (const char *refused : {"*hevc_nvenc*)", "*hevc_nvenc*' -g 60 '*)"}) {
+    stand_in("no h265", good, "case \" $* \" in " + std::string(refused) + " echo 'not this' >&2; exit 1;;\n"
+                              "*nvenc*' null '*) cat > /dev/null; exit 0;;\n*nvenc*) " + good + "exit 0;;\nesac\n");
+    auto r = make_recorder();
+    const size_t before = saved();
+    Done d;
+    clip(*r, 40, d);
+    CHECK(d.ok && r->encoder().name == "H.264, NVIDIA" && r->encoder().codec == Codec::H264 && saved() == before + 1, "%s, by %s: %s",
+          refused, r->encoder().name.c_str(), d.words.c_str());
   }
   {  // Its encoder fails after a few pictures; ffmpeg ends the file with those and says so by its exit code: kept
     write_bytes(f.p / "whole.mp4", small_mp4(2, false));
@@ -1450,12 +1493,79 @@ void fragments_with_b_frames() {
   beyond_4_gb(f, written, all);
 }
 
+// H.265 pictures as an encoder hands them over (libx265's here, so that it is looked at without a graphics chip too),
+// written in fragments (clip_fragments.h): every picture is what it was, at its place, also of a file cut short.
+void h265_in_fragments() {
+  Folder f("h265");
+  const fs::path stream = f.p / "stream.h265", as_written = f.p / "as written.mp4";
+  output_of("ffmpeg -v error -f lavfi -i testsrc2=size=646x484:rate=60 -frames:v 150 -pix_fmt yuv420p -c:v libx265 "
+            "-x265-params log-level=none:aud=1:repeat-headers=1:bframes=0:keyint=60 -y " + quoted(stream));
+  const std::string all = bytes_of(stream);
+  const std::string delimiter("\0\0\0\1\x46\1", 6);  // one ahead of each picture
+  std::vector<std::string> pictures;
+  for (size_t at = all.find(delimiter); at < all.size();) {
+    const size_t next = std::min(all.find(delimiter, at + 6), all.size());
+    pictures.push_back(all.substr(at, next - at));
+    at = next;
+  }
+  if (pictures.size() != 150) {
+    std::printf("this ffmpeg makes no H.265: not tried\n");
+    return;
+  }
+  const ClipFormat format{646, 484, {60000, 1001}, 7000000};
+  const auto add = [](ClipFragments &h, const std::string &p, int64_t n) {
+    return h.add(reinterpret_cast<const uint8_t *>(p.data()), p.size(), n);
+  };
+  const auto place = [](size_t i) { return int64_t(i < 70 ? i : i + 25); };  // (25 the decoder did not have)
+  {
+    ClipFragments h(format, Codec::H265, false, as_written);
+    for (size_t i = 0; i < pictures.size(); i++) CHECK(add(h, pictures[i], place(i)), "picture %zu", i);
+    CHECK(h.end(), "the end");
+  }
+  const std::string written = bytes_of(as_written), packets = packets_of(as_written);
+  CHECK(lines_in(packets) == 150, "%zu pictures", lines_in(packets));
+  const fs::path p = f.p / "made whole.mp4";
+  write_bytes(p, written);
+  const double seconds = mp4_made_whole(p), length = 175 * 1001 / 60000.0;
+  CHECK(std::abs(seconds - length) < 0.001, "%.4f s, not %.4f", seconds, length);
+  CHECK(packets_of(p) == packets, "the pictures are not what they were");
+  an_ordinary_mp4(p, 150, length, "H.265 in fragments");
+  const std::string head = output_of("ffprobe -v error -select_streams v -show_entries stream=codec_name,"
+                                     "codec_tag_string,width,height,r_frame_rate,sample_aspect_ratio -of default=nw=1 " +
+                                         quoted(p), true);
+  CHECK(value(head, "codec_name") == "hevc" && value(head, "codec_tag_string") == "hvc1" &&
+            value(head, "width") == "646" && value(head, "height") == "484" &&
+            value(head, "r_frame_rate") == "60000/1001" && value(head, "sample_aspect_ratio") == "1:1" &&
+            lines_in(head) == 6, "%s", head.c_str());
+  // (its colours: ffprobe goes by the stream, where libx265 leaves them open)
+  CHECK(written.find(std::string("colrnclx\0\5\0\6\0\6\0", 15)) != std::string::npos, "its colours are not said");
+  // each at its place, and decoded what libx265's own stream is
+  std::istringstream times(output_of("ffprobe -v error -select_streams v -show_entries packet=pts -of csv=p=0 " +
+                                     quoted(p)));
+  size_t i = 0, wrong = 0;
+  for (std::string line; std::getline(times, line); i++) wrong += std::atoll(line.c_str()) != place(i) * 1001;
+  CHECK(i == 150 && !wrong, "%zu of %zu pictures not at their places", wrong, i);
+  const auto decoded = [&](const fs::path &of) {
+    return output_of("ffmpeg -v error -i " + quoted(of) + " -fps_mode passthrough -f md5 -", true);
+  };
+  const std::string md5 = decoded(p);
+  CHECK(md5.starts_with("MD5=") && md5 == decoded(stream), "decoded it is another: %s", md5.c_str());
+  cut_short_anywhere(f, written, packets, "H.265's fragments");
+  // What is no such picture is refused, and nothing after it is taken; what came before it is a clip
+  ClipFragments late(format, Codec::H265, false, {}), none(format, Codec::H265, false, {}),
+      again(format, Codec::H265, false, f.p / "again.mp4");
+  CHECK(!add(late, pictures[1], 0) && !add(late, pictures[0], 1) && !late.end(), "begun without a key frame");
+  CHECK(!none.end(), "a clip of no picture");
+  CHECK(add(again, pictures[0], 0) && add(again, pictures[1], 1) && !add(again, pictures[2], 1) && !again.end() &&
+            lines_in(packets_of(f.p / "again.mp4")) == 2, "two pictures at one place");
+}
+
 #ifdef _WIN32
 // This program again, as an app that records `pictures` of a clip and is then ended as the Task Manager ends one.
-int a_child_that_is_ended(const std::string &folder, bool hardware, int pictures) {
-  auto rec = make_recorder([hardware](bool h) { return h == hardware ? make_encoder(h) : nullptr; });
+int a_child_that_is_ended(const std::string &folder, EncoderKind kind, int pictures) {
+  auto rec = make_recorder(only(kind));
   Done d;
-  if (!rec->start(ClipSpec{VideoStd::Hdz540p60, false, true, 8000000, folder}, d.tell()).empty()) return 2;
+  if (!rec->start(ClipSpec{VideoStd::Hdz540p60, false, true, kBitrate, folder}, d.tell()).empty()) return 2;
   Decoder dec(VideoStd::Hdz540p60, *rec);
   for (int i = 0; i < pictures; i++) {
     if (!dec.give_until_kept(i, 1000 + i / dec.hz)) return 2;
@@ -1464,11 +1574,11 @@ int a_child_that_is_ended(const std::string &folder, bool hardware, int pictures
   TerminateProcess(GetCurrentProcess(), 3);
   return 2;
 }
-bool run_child(const Folder &f, bool hardware, int pictures) {
+bool run_child(const Folder &f, EncoderKind kind, int pictures) {
   wchar_t exe[1024]{};
   GetModuleFileNameW(nullptr, exe, 1023);
-  std::wstring line = L"\"" + std::wstring(exe) + L"\" child \"" + f.p.wstring() + L"\" " + (hardware ? L"1 " : L"0 ") +
-                      std::to_wstring(pictures);
+  std::wstring line = L"\"" + std::wstring(exe) + L"\" child \"" + f.p.wstring() + L"\" " + std::to_wstring(int(kind)) +
+                      L" " + std::to_wstring(pictures);
   STARTUPINFOW how{};
   how.cb = sizeof how;
   PROCESS_INFORMATION child{};
@@ -1483,11 +1593,11 @@ bool run_child(const Folder &f, bool hardware, int pictures) {
 
 // The app ended in the middle of a clip (a crash, the Task Manager, a power cut): what was on the disk is a clip that
 // plays as it lies there, and at the app's next start it is an ordinary MP4 under its name.
-void a_clip_whose_app_was_ended(bool hardware, bool long_too) {
+void a_clip_whose_app_was_ended(EncoderKind kind, bool long_too) {
   Folder f("ended");
-  const std::string who = hardware ? "ended, hardware" : "ended, software";
+  const std::string who = std::string("ended, ") + said(kind);
   const int given = 300;
-  CHECK(run_child(f, hardware, given), "%s: the child did not record", who.c_str());
+  CHECK(run_child(f, kind, given), "%s: the child did not record", who.c_str());
   const auto files = f.files();
   CHECK(files.size() == 1 && files[0].ends_with(".mp4.part"), "%s: %zu files", who.c_str(), files.size());
   if (files.size() != 1) return;
@@ -1524,13 +1634,13 @@ private:
   int _count = 0;
 };
 
-void an_encoder_that_fails_part_way(bool hardware) {
+void an_encoder_that_fails_part_way(EncoderKind kind) {
   Folder f("fails part-way");
-  const std::string who = hardware ? "failed, hardware" : "failed, software";
+  const std::string who = std::string("failed, ") + said(kind);
   const int fails_at = 200;
-  auto rec = make_recorder([=](bool h) -> std::unique_ptr<Encoder> {
-    if (h != hardware) return nullptr;
-    return std::make_unique<FailingEncoder>(make_encoder(h), fails_at);
+  auto rec = make_recorder([=](EncoderKind k) -> std::unique_ptr<Encoder> {
+    if (k != kind) return nullptr;
+    return std::make_unique<FailingEncoder>(make_encoder(k), fails_at);
   });
   Done d;
   rec->start(spec_of(VideoStd::Hdz540p60, f), d.tell());
@@ -1567,10 +1677,10 @@ double cpu_seconds() {
 // out: that is only said.)
 void at_the_true_rate(EncoderMaker make, VideoStd std, bool wide, double seconds, const Folder &f) {
   auto rec = make_recorder(std::move(make));
-  if (rec->encoder().empty()) return;
+  if (rec->encoder().name.empty()) return;
   Done d;
   ClipSpec spec = spec_of(std, f, wide, true);
-  spec.bitrate_bps = 12000000;
+  spec.bitrate = {12000000, 12000000};
   const double asked = now_s();
   rec->start(spec, d.tell());
   Decoder dec(std, *rec);
@@ -1594,7 +1704,7 @@ void at_the_true_rate(EncoderMaker make, VideoStd std, bool wide, double seconds
   CHECK(kept > count / 10, "%s: %d of %d pictures taken", info(std).title, kept, count);
   CHECK(dec.waits * 20 <= dec.calls, "the decoder waited at %d of %d pictures", dec.waits, dec.calls);
   std::printf("%-16s %-18s open after %.2f s; %d of %d pictures; %.1f %% of a core\n", info(std).title,
-              rec->encoder().c_str(), opened, kept, count, cpu / took * 100);
+              rec->encoder().name.c_str(), opened, kept, count, cpu / took * 100);
 }
 
 void cost_of_a_picture() {
@@ -1622,14 +1732,14 @@ int main(int argc, char **argv) {
 #endif
 #ifdef _WIN32
   if (argc > 4 && std::string(argv[1]) == "child")
-    return a_child_that_is_ended(argv[2], std::atoi(argv[3]), std::atoi(argv[4]));
+    return a_child_that_is_ended(argv[2], EncoderKind(std::atoi(argv[3])), std::atoi(argv[4]));
 #endif
   if (argc > 1 && std::string(argv[1]) == "cost") {
     Folder f("cost");
     cost_of_a_picture();
-    for (const bool hardware : {true, false})
+    for (const EncoderKind kind : kEncoderKinds)
       for (const VideoStd s : {VideoStd::Hdz540p60, VideoStd::Hdz720p60, VideoStd::Hdz1080p30})
-        at_the_true_rate([hardware](bool h) { return h == hardware ? make_encoder(h) : nullptr; }, s, false, 5, f);
+        at_the_true_rate(only(kind), s, false, 5, f);
     return failures != 0;
   }
   if (argc > 2 && std::string(argv[1]) == "full") {
@@ -1658,12 +1768,13 @@ int main(int argc, char **argv) {
     return failures ? 1 : 77;
   }
   fragments_with_b_frames();
+  h265_in_fragments();
   bool any = false;
   [[maybe_unused]] bool any_long = false;  // (a clip beyond 4 GB: once)
-  for (const bool hardware : {true, false}) {
-    auto rec = make_recorder([hardware](bool h) { return h == hardware ? make_encoder(h) : nullptr; });
-    const std::string name = rec->encoder();
-    std::printf("%s: %s\n", hardware ? "hardware" : "software", name.empty() ? "none" : name.c_str());
+  for (const EncoderKind kind : kEncoderKinds) {
+    auto rec = make_recorder(only(kind));
+    const std::string name = rec->encoder().name;
+    std::printf("%s: %s\n", said(kind), name.empty() ? "none" : name.c_str());
     if (name.empty()) continue;
     any = true;
     for (const Real &c : {Real{VideoStd::Ntsc, false, true, 646, 484}, {VideoStd::Ntsc, true, true, 860, 484},
@@ -1671,14 +1782,14 @@ int main(int argc, char **argv) {
                           {VideoStd::Hdz720p60, false, true, 960, 720}, {VideoStd::Hdz720p60, true, false, 1280, 720},
                           {VideoStd::Hdz540p90, false, true, 720, 536}, {VideoStd::Hdz540p60, false, false, 720, 536},
                           {VideoStd::Hdz1080p30, false, true, 1920, 1080}}) {
-      if (!hardware && c.wide) continue;  // (the same but for their width)
+      if (kind == EncoderKind::Processor && c.wide) continue;  // (the same but for their width)
       Folder f("clips");
       a_clip_that_plays(*rec, c, f);
     }
 #ifdef _WIN32
-    a_clip_whose_app_was_ended(hardware, !any_long);
+    a_clip_whose_app_was_ended(kind, !any_long);
     any_long = true;
-    an_encoder_that_fails_part_way(hardware);
+    an_encoder_that_fails_part_way(kind);
 #endif
   }
   if (any) {

@@ -144,6 +144,16 @@ struct AdapterChoice {
   bool operator==(const AdapterChoice &) const = default;
 };
 
+enum class Codec { H264, H265 };
+constexpr const char *name_of(Codec c) { return c == Codec::H265 ? "H.265" : "H.264"; }
+
+// What this computer's clips are encoded with
+struct ClipEncoder {
+  std::string name;  // for the DVR tab: "H.265, NVIDIA"; "": there is none, no recording here
+  Codec codec = Codec::H264;
+  bool operator==(const ClipEncoder &) const = default;
+};
+
 // All of it, at one poll.
 struct AppState {
   Tone tone = Tone::Idle;
@@ -163,9 +173,7 @@ struct AppState {
   std::optional<VideoStd> video_std;
   RecordState record;
   ClipsInfo clips;
-  // the DVR tab's line on what the clips are encoded with; none: it is still being looked for (where the computer has
-  // no encoder, the one line says so)
-  std::vector<std::string> encoders;
+  std::optional<ClipEncoder> encoder;  // none: it is still being looked for
   std::optional<WatchInfo> info;   // none: no watch
   DevState dev;
   UsbCheckState usb_check;

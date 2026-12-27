@@ -118,7 +118,7 @@ struct Clips final : kp::desk::Recorder {
   std::atomic<int> kept{0}, ends{0};
   std::function<std::string()> radio;
   std::string at_end;
-  std::string encoder() override { return ""; }
+  kp::desk::ClipEncoder encoder() override { return {}; }
   std::string start(const kp::desk::ClipSpec &, std::function<void(bool, std::string)>) override { return ""; }
   void stop() override {}
   bool stopping() override { return false; }

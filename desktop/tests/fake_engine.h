@@ -34,13 +34,14 @@ inline std::string printed(const char *format, ...) {
 // The recorder: a clip goes on until the test ends it (finish()).
 class FakeRecorder : public Recorder {
 public:
-  std::string name = "H.264, a test's", refuses;
+  ClipEncoder with{"H.264, a test's"};
+  std::string refuses;
   ClipSpec spec;       // of the last clip begun
   int begun = 0;
   bool stopped = false;
   bool by_itself = false;  // a clip told to stop is saved at once
 
-  std::string encoder() override { return name; }
+  ClipEncoder encoder() override { return with; }
   std::string start(const ClipSpec &s, std::function<void(bool, std::string)> done) override {
     const std::lock_guard l(_m);
     if (!refuses.empty()) return refuses;
