@@ -269,6 +269,13 @@
     <string name="dev_capture_again_detail">One after another until stopped. Each starts %1$d s after the last one is saved</string>
     <string name="dev_capture">IQ capture</string>
     <string name="dev_capture_detail">The watched channel\'s raw samples and the app\'s logs, packed into one .zip for kp_replay</string>
+    <!-- the capture's button over the full-screen picture, on two short lines: %1$s is Capture, Cancel, Stop, Capturing or
+         Saving, as in the menu, or for a moment one of the two after it -->
+    <string name="info_iq">IQ\n%1$s</string>
+    <string name="info_iq_saved">Saved</string>
+    <string name="info_iq_failed">Failed</string>
+    <string name="dev_capture_over_picture">Show IQ capture button in fullscreen</string>
+    <string name="dev_capture_over_picture_detail">Under the Record button. Not in goggles mode</string>
     <string name="dev_capture_button">Capture</string>
     <!-- on the button while captures repeat: the one under way is finished and saved, and no more follow -->
     <string name="dev_capture_stop">Stop</string>

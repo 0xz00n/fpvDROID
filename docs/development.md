@@ -224,7 +224,7 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   counts at any gain), in the counts of the recordings (int16 / 16); Auto turns the gain down from 800 and up from
   50 after 0.15 s (at once from 18).
 
-  Under the numbers, **Developer options** shows six more rows (`DevOptions.kt`). **USB check** (`UsbCheck.kt`) streams
+  Under the numbers, **Developer options** shows seven more rows (`DevOptions.kt`). **USB check** (`UsbCheck.kt`) streams
   for 60 s at 40 MS/s and 60 s at 20 in an analog watch of the channel watched last (`Radio::stream_test`), and saves
   `fpvdroid-usb-check-YYYYMMDD-HHMMSS.txt` to **Download/fpvDROID**: for the phones whose USB link gives trouble, in
   their owners' hands. A rate's minute (`RateCheck.kt`) runs from its first block, whatever happens then: the adapter
@@ -311,6 +311,10 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   recording unpacked at the sample rate set and 200 MB more. One that fails, or that the app is closed during, leaves
   no zip behind (one that Android kills the app during does: a hidden, unfinished file, which Android clears away in
   time); the `.json` and `.seq` that the radio ends after the app has closed go when the next capture begins.
+
+  **Show IQ capture button in fullscreen** (`Settings.captureButton`, off by default) has the same button under the
+  Record button too (`CaptureButton`): `DevOptions.overPicture` gives it what the menu's says and does, and for 5 s after
+  a capture how it ended.
 
   With **Repeat captures** on, Capture begins a series (`DevTools.kt`): each capture is asked for 2 s after the one
   before is saved, which is when its zip is published and its bytes are on the storage (`DevFolder.kt` syncs the file:

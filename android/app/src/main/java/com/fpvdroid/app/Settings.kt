@@ -136,6 +136,7 @@ class Settings(private val prefs: SharedPreferences) {
     var blindSpotRepair by pref("blind_spot_repair", true) // what the chip's blind spot does, undone in the samples
     var gainAuto by pref("gain_auto", true)                  // the gain left to the radio (native/radio/gain_control.h)
     var gainDb by pref("gain_db", 30f)                       // when it is not: 0..GAIN_MAX
+    var captureButton by pref("capture_button", false)       // the IQ capture's button over the full-screen picture
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels

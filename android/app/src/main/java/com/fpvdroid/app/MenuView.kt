@@ -90,8 +90,8 @@ data class MenuState(
  *
  * Closed ([close]), the status line is left of it: in its place, over the picture, while it has something to say
  * ([MenuState.sayOverPicture]). And in the screen's black beside the picture the info section comes ([InfoLine]; not
- * with goggles on): the watch's figures and the Record button. Touches then go through to the picture, but for the
- * status line's action and that button.
+ * with goggles on): the watch's figures, the Record button and, where the Developer options have it, the IQ capture's.
+ * Touches then go through to the picture, but for the status line's action and those buttons.
  */
 @SuppressLint("ViewConstructor")
 class MenuView(ctx: Context, private val s: Settings, private val on: Listener) : FrameLayout(ctx) {
@@ -811,7 +811,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         p.addView(divider(context))
         stats.setLineSpacing(dp(3f), 1f)
         p.addView(stats, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dpi(12f) })
-        devOptions = DevOptions(p, on)
+        devOptions = DevOptions(p, s, on)
         return p
     }
 
@@ -878,7 +878,7 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         state = new.copy(found = new.found.filter { it.mhz.isFinite() && it.mhz > 0 })   // nothing to tune otherwise
         if (standardChanged && tab == Tab.DVR) dvrPage.sync()
         statusLine.render(state, isOpen)
-        infoLine.render(state, isOpen, s.goggles, s.infoDetail)
+        infoLine.render(state, isOpen, s.goggles, s.infoDetail, devOptions.overPicture(state.dev, state.usbCheck))
         if (isOpen) renderBody(state)   // closed, the rest is not on screen: open() catches it up
     }
 

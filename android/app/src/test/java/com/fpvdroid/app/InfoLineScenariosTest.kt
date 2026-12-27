@@ -61,7 +61,8 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         val p = picture()
         val disc = (info.record.width - info.record.dpi(RecordButton.DISC_DP)) / 2f
         val parts = shown().map { boxOf(it) } +
-            listOfNotNull(info.record.takeIf { it.isShown }?.let { boxOf(it).let { (l, t, r, b) -> floatArrayOf(l + disc, t + disc, r - disc, b - disc) } })
+            listOfNotNull(info.record.takeIf { it.isShown }?.let { boxOf(it).let { (l, t, r, b) -> floatArrayOf(l + disc, t + disc, r - disc, b - disc) } }) +
+            listOfNotNull(info.capture.takeIf { it.isShown }?.let { boxOf(it) })
         for ((l, t, r, b) in parts) {
             assertTrue("$l, $t .. $r, $b is on the picture $p", r <= p.left || l >= p.right || b <= p.top || t >= p.bottom)
             assertTrue("$l, $t .. $r, $b is not all on the screen", l >= 0 && t >= 0 && r <= root.width && b <= root.height && r > l)
@@ -541,5 +542,129 @@ class InfoLineScenariosTest : MenuScenarioSteps() {
         assertTrue(info.isShown)
         assertEquals(emptyList<String>(), figures())
         assertFalse(info.record.isShown)
+    }
+
+    // ------------------------------------------------------------------------------------------ the IQ capture's button
+    private val captureSays get() = info.capture.text.toString().removePrefix("IQ\n")
+
+    /** The capture's button wanted, [then] what is done in the Developer options, and the menu closed, on another tab and
+     * with no picture. */
+    private fun withDevOptions(then: () -> Unit = {}) {
+        Settings(app).captureButton = true
+        running()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        then()
+        menu.showTab(Tab.VIEW, animate = false)
+        closeTheMenu()
+        advance(300)
+        layOut()
+    }
+
+    /** Its switch is off at first, and kept: the Developer options need not be opened for it again. */
+    @Test
+    fun theCaptureButtonIsThereWithItsSwitchOn() {
+        watchingFullScreen()
+        layOut()
+        assertFalse(info.capture.isShown)
+        fun press() {
+            click(control(R.string.dev_capture_over_picture))
+            closeTheMenu()
+            advance(300)
+            layOut()
+        }
+        activity.onBackPressed()
+        fades()
+        showTab(R.string.tab_signal)
+        click(pill(R.string.dev_options))
+        press()
+        assertTrue(savedSettings().captureButton)
+        assertTrue(info.capture.isShown)
+        assertTrue("under the Record button", boxOf(info.capture)[1] >= boxOf(info.record)[3])
+        assertOffThePicture()
+        activity.onBackPressed()
+        fades()
+        press()
+        assertFalse(savedSettings().captureButton)
+        assertFalse(info.capture.isShown)
+    }
+
+    @Test
+    fun theCaptureButtonIsThereFromTheStartOnceSwitchedOn() {
+        Settings(app).captureButton = true
+        watchingFullScreen()
+        layOut()
+        assertTrue(info.capture.isShown)
+    }
+
+    @Test
+    fun theCaptureButtonIsAwayWithGogglesOn() {
+        Settings(app).apply { captureButton = true; goggles = true }
+        watchingFullScreen()
+        layOut()
+        assertFalse(info.capture.isShown)
+    }
+
+    /** It captures what the menu's button does: the length set there, taken back as there. */
+    @Test
+    fun theCaptureButtonDoesWhatTheMenusDoes() {
+        withDevOptions { pick(control(R.string.dev_capture_length) as Segmented, 0, DevOptions.LENGTHS_S.size) }
+        assertEquals(str(R.string.dev_capture_button), captureSays)
+        tapOn(info.capture)
+        advance(300)
+        assertEquals(2.0, fake.last("record")!!.args[0])
+        assertEquals(str(R.string.cancel), captureSays)
+        tapOn(info.capture)
+        assertEquals(0.0, fake.last("record")!!.args[0])
+    }
+
+    @Test
+    fun theCaptureButtonStopsASeries() {
+        withDevOptions { click(control(R.string.dev_capture_again)) }
+        tapOn(info.capture)
+        fake.recordingRuns(doneS = 0.5)
+        advance(300)
+        assertEquals(str(R.string.dev_capture_stop), captureSays)
+        tapOn(info.capture)
+        advance(300)
+        assertEquals("the one under way runs to its end", str(R.string.dev_capture_running), captureSays)
+        assertFalse(info.capture.isEnabled)
+    }
+
+    @Test
+    fun theCaptureButtonIsGreyedDuringAUsbCheck() {
+        withDevOptions {
+            click(pill(R.string.usb_check_start))
+            fake.streamTestRuns(40.0, 0.3)
+        }
+        assertTrue(info.capture.isShown)
+        assertFalse(info.capture.isEnabled)
+    }
+
+    /** How a capture ended, for a moment; then it is there to be pressed again. */
+    private fun assertSaysForAMoment(outcome: Int) {
+        assertEquals(str(outcome), captureSays)
+        assertTrue(info.capture.isEnabled)
+        advance(DevTools.SAID_S * 1000L)
+        assertEquals(str(R.string.dev_capture_button), captureSays)
+    }
+
+    @Test
+    fun theCaptureButtonSaysSavedForAMoment() {
+        withDevOptions()
+        tapOn(info.capture)
+        fake.recordingRuns(doneS = 5.0)
+        fake.recordingEnds()
+        waitUntil("the capture saved") { advance(50); captureSays == str(R.string.info_iq_saved) }
+        assertSaysForAMoment(R.string.info_iq_saved)
+    }
+
+    @Test
+    fun theCaptureButtonSaysFailedForAMoment() {
+        withDevOptions()
+        tapOn(info.capture)
+        fake.recordingFails()
+        advance(300)
+        assertSaysForAMoment(R.string.info_iq_failed)
     }
 }

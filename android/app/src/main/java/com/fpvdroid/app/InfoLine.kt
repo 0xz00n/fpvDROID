@@ -51,7 +51,9 @@ import kotlin.math.roundToInt
  * The View tab's Fullscreen Info ([InfoDetail]) has all the figures, the few that go last (to [MINIMAL_RANK]: the
  * channel, the antennas, the picture's share and the phone's battery), or none: the Record button stays whatever it is.
  *
- * It lies over the whole screen, but only the Record button takes a touch: anywhere else a tap is a tap on the picture.
+ * Under the Record button is the IQ capture's, where the Signal tab's Developer options have it ([CaptureButton]).
+ *
+ * It lies over the whole screen, but only those buttons take a touch: anywhere else a tap is a tap on the picture.
  * With goggles on there is no section, nor its button: it would lie across the two eyes' pictures, half in each. (A
  * clip is then started and saved by Auto-record, or before the goggles are put on.)
  */
@@ -205,6 +207,7 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         setOnClickListener { onRecord() }
         addView(this)
     }
+    val capture = CaptureButton(ctx).also { addView(it) }
     private val glyph = BatteryGlyph().also {
         it.setBounds(0, 0, dpi(17f), dpi(8.5f))
         battery.setCompoundDrawablesRelative(it, null, null, null)
@@ -252,15 +255,16 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
     }
 
     /**
-     * What [st] has for the section, with the menu closed, as much of it as [detail] asks for; with it open, or with
-     * [goggles] on, the section is away.
+     * What [st] has for the section, with the menu closed, as much of it as [detail] asks for, and the IQ [capture]'s
+     * button; with it open, or with [goggles] on, the section is away.
      */
-    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean, detail: InfoDetail) {
+    fun render(st: MenuState, menuOpen: Boolean, goggles: Boolean, detail: InfoDetail, capture: CaptureAction?) {
         this.detail = detail
         val want = !menuOpen && !goggles
-        // (also while it is away: the button is right the moment the section comes)
+        // (also while it is away: the buttons are right the moment the section comes)
         record.state = st.record
         record.visibility = if (st.record == RecordState.Off) GONE else VISIBLE
+        this.capture.action = capture
         if (want) {
             showFigures(st.info)
             val since = (st.record as? RecordState.Recording)?.since
@@ -348,11 +352,13 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         timeH = maxOf(timeH, if (time.visibility != GONE) time.measuredHeight else 0, time.textLine())
         val touch = MeasureSpec.makeMeasureSpec(dpi(RecordButton.SIZE_DP), MeasureSpec.EXACTLY)
         record.measure(touch, touch)
+        capture.measure(MeasureSpec.makeMeasureSpec(dpi(CaptureButton.WIDTH_DP), MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(dpi(CaptureButton.HEIGHT_DP), MeasureSpec.EXACTLY))
         // the figures that have no room give way, highest rank first
         for (f in all) f.dropped = false
         if (place is InfoPlace.Foot) while (lineWidth() > w) giveWay(all) ?: break
         for (c in columns) {
-            val room = h - frame.cutBottom - pad - if (c.record) recordBottom() else frame.top
+            val room = h - frame.cutBottom - pad - if (c.record) buttonsBottom() else frame.top
             while (columnHeight(c.figures) > room) giveWay(c.figures) ?: break
         }
     }
@@ -367,6 +373,9 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
 
     /** Where the Record button's place at the top of its bar ends: its disc, its time under it, the gap after. */
     private fun recordBottom() = frame.statusTop + disc + dpi(TIME_GAP_DP) + timeH + dpi(RECORD_GAP_DP)
+
+    /** ... and the capture button's under it, while it is there. */
+    private fun buttonsBottom() = recordBottom() + if (capture.visibility == GONE) 0 else capture.measuredHeight + dpi(RECORD_GAP_DP)
 
     /** The Record button heads a column at the screen's left; else it is at the right. */
     private val recordLeft get() = columns.any { it.record && !it.end }
@@ -411,8 +420,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
         }
     }
 
-    /** The Record button at the top, level with the status line, its disc from [x], and its time in the middle under it
-     * ([recordBottom]). */
+    /** The Record button at the top, level with the status line, its disc from [x], and in the middle under it its time
+     * and ([recordBottom]) the capture button. */
     private fun recordAt(x: Int) {
         val y = frame.statusTop
         record.layout(x - spare, y - spare, x + disc + spare, y + disc + spare)
@@ -421,6 +430,8 @@ internal class InfoLine(ctx: Context, onRecord: () -> Unit) : ViewGroup(ctx) {
             val ty = y + disc + dpi(TIME_GAP_DP)
             time.layout(tx, ty, tx + time.measuredWidth, ty + time.measuredHeight)
         }
+        val cx = x + (disc - capture.measuredWidth) / 2
+        capture.layout(cx, recordBottom(), cx + capture.measuredWidth, recordBottom() + capture.measuredHeight)
     }
 
     /**

@@ -44,6 +44,8 @@ object Skin {
     val ON_LIGHT = Color.rgb(16, 18, 22)   // text on a white control
     val WARN = Color.rgb(255, 182, 72)
     val ERROR = Color.rgb(255, 112, 112)
+    val OVER_PICTURE = Color.argb(150, 10, 12, 15)   // a control's surface over the picture, and its edge
+    val OVER_PICTURE_EDGE = Color.argb(70, 255, 255, 255)
     val WIFI = Color.rgb(150, 160, 255)   // a Wi-Fi network on the Spectrum tab
     val MEDIUM: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     val REGULAR: Typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -219,7 +221,7 @@ class PreviewTile(ctx: Context) : View(ctx) {
         val cx = w - dp(8f) - r
         val cy = h - dp(8f) - r
         paint.style = Paint.Style.FILL
-        paint.color = Color.argb(150, 10, 12, 15)
+        paint.color = Skin.OVER_PICTURE
         c.drawCircle(cx, cy, r, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1.6f)
@@ -240,6 +242,10 @@ class PreviewTile(ctx: Context) : View(ctx) {
     }
 }
 
+/** A control's dark, see-through surface over the picture, its corners rounded by [radius] (dp), lit where it is pressed. */
+private fun View.overPictureSurface(radius: Float) = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
+    rounded(Skin.OVER_PICTURE, dp(radius), Skin.OVER_PICTURE_EDGE, dpi(1f)), rounded(Color.WHITE, dp(radius)))
+
 /** Controls drawn directly over live video share the Menu button's translucent surface and touch target.
  * The minimum width suits Menu and Record. Longer labels and the recording indicator can use more room. */
 @SuppressLint("ViewConstructor")
@@ -258,8 +264,7 @@ class PictureButton(ctx: Context, caption: String) : TextView(ctx) {
         minWidth = dpi(132f)
         minHeight = dpi(48f)
         setPadding(dpi(18f), 0, dpi(18f), 0)
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 255, 255, 255)),
-            rounded(Color.argb(150, 10, 12, 15), dp(24f), Color.argb(70, 255, 255, 255), dpi(1f)), rounded(Color.WHITE, dp(24f)))
+        background = overPictureSurface(24f)
     }
 
 }
@@ -306,11 +311,11 @@ class RecordButton(ctx: Context) : View(ctx) {
         val cx = width / 2f
         val cy = height / 2f
         paint.style = Paint.Style.FILL
-        paint.color = if (isPressed) Color.argb(190, 70, 72, 76) else Color.argb(150, 10, 12, 15)
+        paint.color = if (isPressed) Color.argb(190, 70, 72, 76) else Skin.OVER_PICTURE
         c.drawCircle(cx, cy, d / 2, paint)
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
-        paint.color = Color.argb(70, 255, 255, 255)
+        paint.color = Skin.OVER_PICTURE_EDGE
         c.drawCircle(cx, cy, d / 2 - dp(0.5f), paint)
         paint.style = Paint.Style.FILL
         when (state) {
@@ -331,6 +336,41 @@ class RecordButton(ctx: Context) : View(ctx) {
         /** Its side as a touch target, and the disc drawn in it (dp). */
         const val SIZE_DP = 56f
         const val DISC_DP = 40f
+    }
+}
+
+/**
+ * The IQ capture's button under the Record button ([InfoLine]): a pill of [WIDTH_DP] x [HEIGHT_DP] that says and does
+ * what the Developer options' does ([DevOptions.overPicture]). Its words shrink to fit it.
+ */
+@SuppressLint("ViewConstructor")
+internal class CaptureButton(ctx: Context) : TextView(ctx) {
+    /** What it says and does; null: it is away. */
+    var action: CaptureAction? = null
+        set(v) {
+            field = v
+            visibility = if (v == null) GONE else VISIBLE
+            if (v == null) return
+            say(context.getString(R.string.info_iq, context.getString(v.label)))
+            isEnabled = v.press != null
+        }
+
+    init {
+        asLabel("", TEXT_SP, Skin.TEXT, medium = true)
+        setTextColor(buttonWords(Skin.TEXT))
+        gravity = Gravity.CENTER
+        maxLines = 2
+        setPadding(dpi(4f), 0, dpi(4f), 0)
+        setAutoSizeTextTypeUniformWithConfiguration(dpi(7f), sp(TEXT_SP).roundToInt(), 1, TypedValue.COMPLEX_UNIT_PX)
+        background = overPictureSurface(WIDTH_DP / 2)
+        setOnClickListener { action?.press?.invoke() }
+        action = null
+    }
+
+    companion object {
+        const val WIDTH_DP = 48f
+        const val HEIGHT_DP = 60f
+        const val TEXT_SP = 10.5f
     }
 }
 

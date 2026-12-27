@@ -130,6 +130,8 @@ These save things worth sending with a bug report, to **Download/fpvDROID**:
   logs. They are big: about 100 to 200 MB a second at 40 MS/s.
 - **Repeat captures**: one capture after another until you press Stop. Each starts 2 seconds after the last one is
   saved.
+- **Show IQ capture button in fullscreen**: puts the capture's button under the record button too. It is off by default,
+  and there is none in goggles mode.
 
 ## DVR tab
 

@@ -52,6 +52,8 @@ data class DevState(
     val series: Series? = null,
     /** The rate the next capture's size is reckoned at, MS/s. */
     val msps: Int = 40,
+    /** [capture] was over within the last [DevTools.SAID_S]. */
+    val justOver: Boolean = false,
 ) {
     /** Another capture follows [capture]. */
     val more get() = series?.goesOn == true
@@ -132,7 +134,7 @@ internal class DevTools(
     private var logs: LogsState = LogsState.Idle
 
     /** What the Developer options say of their work. */
-    val state get() = DevState(captureState, logs, series, msps())
+    val state get() = DevState(captureState, logs, series, msps(), justOver = SystemClock.elapsedRealtime() < overAt + SAID_S * 1000)
 
     /** Capture the next [seconds] of the watched channel, and [again] and again until [stopCapture]. Not while [DevState.capturing]. */
     fun startCapture(seconds: Double, again: Boolean) {
@@ -270,6 +272,9 @@ internal class DevTools(
     companion object {
         /** From one capture of a series being saved to the next being asked for (s). */
         const val PAUSE_S = 2
+
+        /** How long the button over the picture says how a capture ended (s). */
+        const val SAID_S = 5
 
         /** Spare room left on the phone after a capture, besides what [capture] works out it needs. */
         const val ROOM_SPARE = 200_000_000L
