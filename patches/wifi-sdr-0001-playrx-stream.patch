@@ -863,15 +863,16 @@ diff --git a/src/session.h b/src/session.h
 index 75c6874..35abc38 100644
 --- a/src/session.h
 +++ b/src/session.h
-@@ -34,6 +34,7 @@ inline constexpr UsbAlias kUsbAliases[] = {
+@@ -34,6 +34,8 @@ inline constexpr UsbAlias kUsbAliases[] = {
      {0x2357, 0x0138, kPid8812bu}, // TP-Link Archer T3U Plus
      {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
      {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
 +    {0x2357, 0x0116, kPid8812bu}, // fpvDROID: TP-Link Archer T5U Plus (the same chip by its USB id; not yet tested)
++    {0x0411, 0x03d0, kPid8812bu}, // fpvDROID: BUFFALO WI-U3-866DHP (tried with gilankpam/kepyur alone)
  };
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
-@@ -100,10 +101,35 @@ public:
+@@ -100,10 +102,35 @@ public:
    // 3.8 dB once seen came from a live-hop replica, not from FastRetune); the level settles within about
    // 2 ms of a hop. The 8822C/E path is not measured: Receiver uses this on the 8822B only.
    void hop(int channel, int bw, int offset);
@@ -907,7 +908,7 @@ index 75c6874..35abc38 100644
    std::unique_ptr<Reg> _reg;
    bool _ss = false;
    std::string _chip;
-@@ -111,6 +137,9 @@ private:
+@@ -111,6 +138,9 @@ private:
    int _bw = -1, _offset = -1; // as last tuned (-1: unknown, after a tune that failed part-way)
    bool _j3 = false; // 8822C / 8822E: no narrowband widths (Stream8822c keeps the full LA clock)
    bool _thermal = true;

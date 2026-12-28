@@ -18,11 +18,22 @@ should work the same way, but are untested so far: reports welcome. No source na
 is taken by its USB ID, which Realtek's own 88x2bu driver (v5.13.1, 2021) and Linux's `rtw88_8822bu` list as an
 RTL8822B, as they do the T4U v3's.
 
-An adapter's USB ID goes in two places. One is the app's USB filter (`android/app/src/main/res/xml/device_filter.xml`):
-Android starts the app for what it lists, and the app opens nothing else. The other, for an ID that is not Realtek's
-own, is wifi-sdr's alias table (`kUsbAliases`, through [the patch](../patches/README.md)), or the radio refuses the
-adapter as "not the requested adapter". ctest `adapter_ids` checks that the two agree. The web version lists the IDs
-itself: `ADAPTERS` in `web/site/app.js`, and the Zadig and udev steps in `web/site/index.html`.
+The BUFFALO WI-U3-866DHP (`0411:03d0`, since 2026-12-27) is in Linux's `rtw88_8822bu` too. Its owner had a colour picture
+with it in kepyur's web version, best at 20 MS/s; at 40 the stream restarted (gilankpam/kepyur issue 36). Not tried with
+fpvDROID.
+
+An adapter's USB ID goes into these lists, which tests hold against each other:
+
+- the Android app's USB filter (`android/app/src/main/res/xml/device_filter.xml`): Android starts the app for what it
+  lists, and the app opens nothing else;
+- for an ID that is not Realtek's own, wifi-sdr's alias table (`kUsbAliases`, through
+  [the patch](../patches/README.md)), or the radio refuses the adapter as "not the requested adapter" (ctest
+  `adapter_ids`);
+- the desktop app's `desktop/platform/adapter_ids.h`, its Windows driver's INF (whose `DriverVer` has to go up with it,
+  or a PC that has the package keeps the old one), and its Linux rule and setup script (the desktop's `driver` test);
+- the web version's `ADAPTERS` in `web/site/app.js` (the `driver` test too).
+
+What people read is changed by hand: the README, and in `web/site/index.html` the start card and the Zadig and udev steps.
 
 CI (`.github/workflows/android.yml`) puts two kinds of APK on the releases page, both release builds signed with
 the project's key ([Releases](#releases)): a release for each version, and the rolling **main** pre-release (tag
@@ -1973,7 +1984,8 @@ On screen: the OSD pill (channel, frequency, SNR, decode → screen latency) can
   stream to the discriminator's output (`demodulator.cpp`), with a weak signal's carrier followed ahead of the
   discriminator (`carrier_track.cpp`,
   by the lines before: `carrier_lines.cpp`; how strong it is: `carrier_strength.cpp`), and from there to pictures
-  (`video.cpp`: sync, fields; acquisition, the sync levels, when each line begins (`line_clock.cpp`: its
+  (`video.cpp`: sync, fields; acquisition, the sync levels (`sync_levels.cpp`: how far apart they are is learnt, so that
+  a fade's noise does not take them off the signal), when each line begins (`line_clock.cpp`: its
   hsync's own edge, and how far the grid of lines goes to it, less the fewer lines find theirs), a weak signal's
   vertical sync by what its half lines are, its own or a field's folded over the fields before (`vert_sync.cpp`), the
   hold for a weak signal (`line_hold.cpp`: its lines carried by a fold of them, at their own steady period,

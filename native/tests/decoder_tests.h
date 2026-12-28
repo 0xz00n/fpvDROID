@@ -3,7 +3,8 @@
 // kp_lost_samples_tests: lost_samples_tests.cpp, kp_picture_levels_tests: picture_levels_tests.cpp,
 // kp_line_clock_tests: line_clock_tests.cpp, kp_drawn_levels_tests: drawn_levels_tests.cpp, kp_noise_filter_tests:
 // noise_filter_tests.cpp, kp_half_lines_tests: half_lines_tests.cpp,
-// kp_leaning_edges_tests: leaning_edges_tests.cpp, kp_first_lock_tests: first_lock_tests.cpp):
+// kp_leaning_edges_tests: leaning_edges_tests.cpp, kp_first_lock_tests: first_lock_tests.cpp,
+// kp_sync_levels_tests: sync_levels_tests.cpp):
 // plain checks, as in radio_tests.cpp, a test signal made here, in grey or in colour, by itself or on a carrier with
 // noise, and what a decoder makes of it.
 #pragma once

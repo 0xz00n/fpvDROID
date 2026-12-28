@@ -1,9 +1,10 @@
 // kp_decoder_tests: the decoder's sync tracking on a signal made here (ctest: "decoder"): the lock, strips, the
 // picture window, levels that jump or slide, the vertical flywheel and the comb filter's picture. A weak signal has a
 // program of its own (weak_signal_tests.cpp), and so have how evenly the lines lie, torn lines, samples lost on the
-// way, smooth lines, the picture's black and white points, the levels a noisy signal is drawn against and the noise
-// filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp, smooth_lines_tests.cpp,
-// picture_levels_tests.cpp, drawn_levels_tests.cpp, noise_filter_tests.cpp); what they share is in decoder_tests.h.
+// way, smooth lines, the picture's black and white points, the levels a noisy signal is drawn against, the depth the
+// sync levels learn and the noise filter (line_clock_tests.cpp, torn_lines_tests.cpp, lost_samples_tests.cpp,
+// smooth_lines_tests.cpp, picture_levels_tests.cpp, drawn_levels_tests.cpp, sync_levels_tests.cpp,
+// noise_filter_tests.cpp); what they share is in decoder_tests.h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -398,6 +399,54 @@ static void the_rhythm_on_line_numbers() {
   }
 }
 
+// A wrong rhythm learnt in a fade is dropped once the source shows the standard's. Every rhythm that can be learnt (a
+// step within 3 lines of the standard's, to either kind of field), from every place in the fields it can be taken up at;
+// then a good PAL signal, its field starts found both ways, as the decoder asks for them (close_line). Fields then begin
+// where the source's do and nowhere else. (Before, 28 of these 9408 never came right: four fields drawn for three, or
+// every other field some lines off its place. kepyur's test, which saw the first on a Quest.)
+static void a_wrong_rhythm_is_unlearnt() {
+  constexpr int64_t kField = 312, kFrame = 2 * kField + 1, kSettled = 20 * kFrame, kEnd = 24 * kFrame;
+  int tried = 0, wrong = 0;
+  for (int64_t len0 = kField - 3; len0 <= kField + 3; len0++)
+    for (int64_t len1 = kField - 3; len1 <= kField + 3; len1++)
+      for (int next = 0; next < 4; next++)
+        for (int64_t phase = 1; phase < kFrame; phase += 13) {
+          FieldRhythm r;
+          FieldStart hand{-1, 0};
+          const auto at = [&](int kind, int64_t line) {
+            if (const auto f = r.found(hand, FieldStart{kind, line}, kField)) hand = *f;
+          };
+          // the standard's is given up for three starts far off it, and then each step is seen twice
+          int64_t n = -20000;
+          at(0, n);
+          for (int i = 0; i < 3; i++) at(0, n += 100);
+          const int64_t len[2] = {len0, len1};
+          const int to[2] = {next & 1, next >> 1};
+          for (int i = 0; i < 6; i++) at(to[hand.kind], hand.line + len[hand.kind]);
+          hand.line = 0;  // (taken up at line 0; the source's fields begin at `phase`)
+          const auto source = [&](int64_t line) -> std::optional<FieldStart> {
+            const int64_t q = ((line - phase) % kFrame + kFrame) % kFrame;
+            if (q != 0 && q != kField) return std::nullopt;
+            return FieldStart{q == 0 ? 0 : 1, line};
+          };
+          bool ok = true;
+          for (int64_t line = 1; line < kEnd; line++) {
+            const auto begin = [&](const std::optional<FieldStart> &f) {
+              if (!f) return;
+              hand = *f;
+              if (line >= kSettled) ok &= source(f->line) == f;
+            };
+            if (const auto s = source(line - 3)) begin(r.seen(hand, *s, kField, FieldRhythm::Signal::steady));
+            const auto run = source(line - 1);  // (a run is looked at with the line after it: pending_start)
+            if (run) begin(r.found(hand, *run, kField));
+            if (!source(line)) begin(r.overdue(hand, line));
+          }
+          tried++, wrong += !ok;
+        }
+  CHECK(wrong == 0);
+  if (shown(wrong == 0)) std::fprintf(stderr, "  %d of %d wrong rhythms stay\n", wrong, tried);
+}
+
 // The signal with the vertical sync of some fields damaged: of its 6 half lines of broad pulses, the first
 // gone(field) are blanked. 6: the field has no vertical sync; 2 or 3: it shows a line late; 1: it shows as the
 // other kind of field's.
@@ -764,6 +813,7 @@ int main() {
   the_picture_keeps_its_grey_through_a_jump();
   the_levels_slide_down_every_field();
   the_rhythm_on_line_numbers();
+  a_wrong_rhythm_is_unlearnt();
   fields_coast_through_a_missing_vertical_sync();
   a_field_start_found_off_is_put_right();
   a_new_rhythm_is_believed();

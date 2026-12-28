@@ -66,6 +66,7 @@ void SyncLevels::set(float tip_m, float blank_m) {
 void SyncLevels::restart() {
   _gated = 0;
   _run = _gap = _fast = 0;
+  _depth_n = _off = 0;
   _drift = _scatter = 0;
   std::fill(_hist.begin(), _hist.end(), 0);  // (track's histogram starts empty after the next acquisition)
 }
@@ -156,6 +157,15 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
   if (!mean(R, ls + kTipUs[0] * us, ls + kTipUs[2] * us, t)) return;
   if (!mean(R, ls + kPorchUs[0] * us, ls + kPorchUs[2] * us, b)) return;
   if (b - t < 0.05f) return;
+  // (not as deep as the sync is: noise, or another transmitter's)
+  if (const float d = learnt_depth(); d > 0 && std::fabs(b - t - d) > kDepthOff * d) {
+    if (std::fabs(b - t - _other) > kDepthOff * _other) _off = 0;  // (nor as deep as the ones before)
+    _other += (b - t - _other) / static_cast<float>(++_off);
+    if (_off < kDepthLines) return;
+    _depth = _other;
+    _depth_n = kDepthLines;
+  }
+  _off = 0;
   const float et = t - tip, eb = b - blank, e = 0.5f * (et + eb);
   const float a = !settled() ? 0.1f : _fast > 0 || (_follow && sliding()) ? 0.25f : 1.f / 64;
   if (_fast > 0) _fast--;
@@ -163,6 +173,10 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
   blank += a * eb;
   thr = 0.5f * (tip + blank);
   _gated++;
+  if (_follow && settled()) {
+    _depth_n = std::min(_depth_n + 1, kDepthSpan);
+    _depth += (b - t - _depth) / static_cast<float>(_depth_n);
+  }
   // this line into what the next ones go by
   _scatter += ((e - _drift) * (e - _drift) - _scatter) / kScatterLines;
   _drift += (e - _drift) / kDriftLines;
@@ -171,7 +185,7 @@ void SyncLevels::measure(const SampleRings &R, double ls) {
 LineLevels SyncLevels::look(const SampleRings &R, double ls) {
   if (!_follow) return {};
   const double us = 1e-6 * _fs;
-  const float depth = blank - tip;
+  const float depth = learnt_depth() > 0 ? learnt_depth() : blank - tip;
   float t0, t1, b0, b1, front;
   if (depth < 0.2f || !mean(R, ls - kFrontUs[0] * us, ls - kFrontUs[1] * us, front) ||
       !mean(R, ls + kTipUs[0] * us, ls + kTipUs[1] * us, t0) || !mean(R, ls + kTipUs[1] * us, ls + kTipUs[2] * us, t1) ||
@@ -183,7 +197,7 @@ LineLevels SyncLevels::look(const SampleRings &R, double ls) {
   const float t = 0.5f * (t0 + t1), b = 0.5f * (b0 + b1);
   const bool pulse = std::fabs(t1 - t0) < 0.2f * depth && std::fabs(b1 - b0) < 0.2f * depth &&
                      std::fabs(front - b) < 0.3f * depth && std::fabs(b - t - depth) < 0.3f * depth;
-  if (!pulse || std::fabs(t - tip) <= 0.25f * depth || std::fabs(b - blank) <= 0.25f * depth) {
+  if (!pulse || std::fabs(0.5f * (t - tip + b - blank)) <= 0.25f * depth) {
     if (pulse || ++_gap > 4) _run = 0;
     return {};
   }

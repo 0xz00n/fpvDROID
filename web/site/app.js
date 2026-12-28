@@ -4,8 +4,15 @@ import { BUILD } from './build.js';
 
 const $ = (id) => document.getElementById(id);
 const DEBUG = new URLSearchParams(location.search).has('debug');
-const ADAPTERS = [0x0115, 0x0116, 0x012d, 0x0138].map((productId) => ({ vendorId: 0x2357, productId })) // T4U v3, T5U Plus, T3U, T3U Plus
-  .concat({ vendorId: 0x0bda, productId: 0xb812 }); // 8812BU
+// The apps' adapters, by their USB ids (desktop/tests/driver_tests.cpp holds them against the apps' own lists).
+const ADAPTERS = [
+  [0x0bda, 0xb812], // Realtek RTL8812BU
+  [0x2357, 0x0115], // TP-Link Archer T4U v3
+  [0x2357, 0x0116], // TP-Link Archer T5U Plus
+  [0x2357, 0x012d], // TP-Link Archer T3U
+  [0x2357, 0x0138], // TP-Link Archer T3U Plus
+  [0x0411, 0x03d0], // BUFFALO WI-U3-866DHP
+].map(([vendorId, productId]) => ({ vendorId, productId }));
 const isAdapter = (d) => ADAPTERS.some((a) => a.vendorId === d.vendorId && a.productId === d.productId);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => performance.timeOrigin + performance.now(); // epoch ms, the clock the wasm side stamps with

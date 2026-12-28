@@ -32,6 +32,8 @@ kp_test(decoder)
 # picture, in its place
 kp_test(weak_signal CASES)
 kp_test(first_lock CASES)
+# ... by its sync levels: the depth they learn, what goes by it, and the fades and dips that are to leave them alone
+kp_test(sync_levels CASES)
 # ... with samples lost on the way, which the decoder is told of (FrontEnd::lost); and on a USB 2 link's folded stream
 # (dsp/unfold.h)
 kp_test(lost_samples CASES)

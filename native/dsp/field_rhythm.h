@@ -56,7 +56,8 @@ public:
   // the broad pulses' run, or after the flywheel has begun the field, and mostly says the same: nothing. It counts
   // where that way finds none (then it begins the fields, and with them the rhythm), and where it keeps saying
   // otherwise: kOff in a row off the rhythm the same way, each where the standard's rhythm leads from the one before,
-  // and the fields begin where they say.
+  // and the fields begin where they say. And kOff in a row that the standard's rhythm leads through, wherever they are:
+  // the source has that rhythm, and another learnt before is dropped.
   std::optional<FieldStart> seen(FieldStart in_hand, FieldStart s, int64_t field_lines, Signal signal);
   // The step from a field of this kind to the next is known: overdue() begins the field after one.
   bool knows(int kind) const { return believed(kind); }
@@ -77,14 +78,16 @@ private:
   };
   Step _step[2];        // by the field's kind
   int _off = 0;         // starts found in a row that were not where the rhythm said
-  int _odd_n = 0;       // seen(): vertical syncs in a row off the rhythm, each led to by the one before ...
-  FieldStart _odd{-1, 0};  // ... and the last of them
+  int _odd_n = 0;       // seen(): vertical syncs in a row off the rhythm, each led to by the one before
+  int _led_n = 0;       // seen(): vertical syncs in a row that the standard's rhythm leads to from the one before ...
+  FieldStart _last{-1, 0};  // ... and the last one seen
   bool _plain = false;  // the source has shown a rhythm that is not the standard's
   bool _doubt = false;  // doubt(): the next start found is taken as it is
 
   bool believed(int kind) const { return kind >= 0 && _step[kind].seen >= kBelieved; }
   FieldStart due_after(FieldStart f) const { return {_step[f.kind].next, f.line + _step[f.kind].len}; }
   void learn(FieldStart in_hand, FieldStart s, int64_t field_lines);
+  void set_standard(int64_t field_lines);  // the source has the standard's rhythm, and none of its own
 };
 
 }  // namespace kp

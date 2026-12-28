@@ -13,4 +13,6 @@ ATTR{idVendor}=="2357", ATTR{idProduct}=="0116", TAG+="uaccess"
 ATTR{idVendor}=="2357", ATTR{idProduct}=="012d", TAG+="uaccess"
 # TP-Link Archer T3U Plus
 ATTR{idVendor}=="2357", ATTR{idProduct}=="0138", TAG+="uaccess"
+# BUFFALO WI-U3-866DHP
+ATTR{idVendor}=="0411", ATTR{idProduct}=="03d0", TAG+="uaccess"
 LABEL="fpvdroid_end"

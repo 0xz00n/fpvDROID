@@ -19,7 +19,8 @@
 // its depth read as 1.0 to 1.4 MHz: 7 to 8 MHz wide, the tip 10 dB down), the noise takes it over, and it reads as
 // grey; the back porch behind it is then the lowest 4.7 us of the line, and the line grid went there: every line
 // drawn 4.7 us late, the picture 63 pixels to the left. The spectrum shows the tip where it is, whatever the noise
-// (carrier_span.h), and the filter is made at least wide enough to reach that (steer).
+// (carrier_span.h), and the filter is made at least wide enough to reach that (steer). Once the signal has shown clean
+// lines their depth is the one the width goes by (Sync::depth_ref; kepyur's, gilankpam/kepyur eb7db1c).
 //
 // The filter goes in while there is no lock too, around a weak signal well off the middle of the stream. Under its
 // threshold an FM discriminator's output is pulled towards the middle of the band of noise it is given, the harder

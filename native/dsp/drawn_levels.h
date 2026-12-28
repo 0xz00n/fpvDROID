@@ -23,9 +23,9 @@
 // in the middle of a fade the first lines show the fade's shallow sync, which was then kept for the transmitter's for
 // as long as the signal was noisy.)
 //
-// The decoder has the depth of better times as well (depth_ref, for the channel filter), but that one goes by the sync
-// levels while nearly every line finds its hsync, and so some of the way into a fade with them, and a signal weak from
-// the start has none: drawn by it the weak recordings' bands were stronger, on one of them 1.7 times.
+// The decoder has the depth of better times as well (depth_ref, for the channel filter), but a signal weak from the start
+// has none. (Drawn by it the weak recordings' bands were stronger, on one of them 1.7 times. It went by the sync levels
+// themselves then, and so some of the way into a fade with them: sync_levels.h learns it from the lines now.)
 //
 // A clean signal's lines are drawn against the sync levels, as before. These take over with the first line that is
 // noisy (the hold carries the lines, or the sync's snr is under kNoisySnr), and give over again once the signal is not

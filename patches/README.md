@@ -188,11 +188,11 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
   by how busy the PC was), and the adapter stays after the session. The 4 that failed lost the adapter while the PHY
   tables were loaded, and why is not known: 0xFF08 was clear all through the 12 bring-ups in which it was watched (none
   of them failed). On the PC's own port 12 of 12 got through without the change.
-- **The TP-Link Archer T5U Plus (`2357:0116`)** in the alias table (`kUsbAliases` in `session.h`), which turned it
-  away as "not the requested adapter" (fpvDROID issue 63; why it is taken as the same chip:
-  [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks every adapter of the app's USB filter
-  against the table. wifi-sdr's own udev rules and studio do not have it (fpvDROID uses neither): an upstream change
-  would add it there too.
+- **The TP-Link Archer T5U Plus (`2357:0116`) and the BUFFALO WI-U3-866DHP (`0411:03d0`)** in the alias table
+  (`kUsbAliases` in `session.h`), which turned them away as "not the requested adapter" (fpvDROID issue 63, kepyur issue
+  36; why they are taken as the same chip: [docs/development.md](../docs/development.md)). ctest `adapter_ids` checks
+  every adapter of the app's USB filter against the table. wifi-sdr's own udev rules and studio do not have them
+  (fpvDROID uses neither): an upstream change would add them there too.
 - **`WSDR_FW_PREBUILT`** (a CMake setting): a folder with the receive core's onboard programs already assembled, for a
   computer without mipsel binutils (below).
 

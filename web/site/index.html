@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fpvDROID</title>
-<meta name="description" content="Analog FPV video receiver in the browser: a TP-Link Archer T4U v3, T3U, T3U Plus or T5U Plus over WebUSB.">
+<meta name="description" content="Analog FPV video receiver in the browser: a TP-Link Archer T4U v3, T3U, T3U Plus or T5U Plus, or a BUFFALO WI-U3-866DHP, over WebUSB.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <!-- GitHub Pages cannot send COOP/COEP; this adds them (the first visit reloads once). Must load first. -->
 <script src="coi-serviceworker.js"></script>
@@ -41,7 +41,7 @@
       <button id="connect" class="primary">Connect</button>
       <button id="rescan" class="primary" hidden>Scan again</button>
     </div>
-    <p class="small dim" id="card-help">Plug in your TP-Link Archer T4U v3, T3U, T3U Plus or T5U Plus, then click Connect.
+    <p class="small dim" id="card-help">Plug in your TP-Link Archer T4U v3, T3U, T3U Plus or T5U Plus, or BUFFALO WI-U3-866DHP, then click Connect.
       <a href="#" id="guide-link">First time on Windows?</a></p>
   </div>
 
@@ -71,8 +71,8 @@
           <li>Plug in the adapter and download <a href="https://zadig.akeo.ie/" target="_blank" rel="noopener">Zadig</a>.</li>
           <li>Run it and turn on <b>Options → List All Devices</b>.</li>
           <li>Pick the adapter from the list (the T4U v3 shows as <b>802.11ac NIC</b>). Check that the USB ID reads
-            <b>2357 0115</b> (T4U v3), <b>2357 012D</b> (T3U), <b>2357 0138</b> (T3U Plus) or <b>2357 0116</b>
-            (T5U Plus).</li>
+            <b>2357 0115</b> (T4U v3), <b>2357 012D</b> (T3U), <b>2357 0138</b> (T3U Plus), <b>2357 0116</b>
+            (T5U Plus) or <b>0411 03D0</b> (BUFFALO WI-U3-866DHP).</li>
           <li>Choose <b>WinUSB</b> as the target driver and click <b>Replace Driver</b> (or Install Driver).</li>
           <li>Close other programs that use the adapter, then come back here and click <b>Connect</b>.</li>
         </ol>
@@ -83,7 +83,8 @@
         <h3>Linux</h3>
         <p class="small">Keep the kernel driver off the card and let your user open it:
           <code>sudo modprobe -r rtw88_8822bu</code> (or blacklist <code>rtw88_8822bu</code>), and a udev rule such as
-          <code>SUBSYSTEM=="usb", ATTR{idVendor}=="2357", ATTR{idProduct}=="0115|0116|012d|0138", MODE="0666"</code>.</p>
+          <code>SUBSYSTEM=="usb", ATTR{idVendor}=="2357", ATTR{idProduct}=="0115|0116|012d|0138", MODE="0666"</code>
+          (the BUFFALO WI-U3-866DHP: <code>0411</code> and <code>03d0</code>).</p>
         <h3>macOS</h3>
         <p class="small">Nothing to set up.</p>
       </div>

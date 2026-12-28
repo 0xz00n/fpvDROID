@@ -282,9 +282,10 @@ private:
   // hold goes by, which has to see the noise rise within a few lines (the colour and the channel filter go by a
   // field's lines)
   float snr_now = 0;
-  // The sync depth of better times, while nearly every line finds its hsync: a weak signal does not show it (the
-  // discriminator is then captured by the noise part of the time, and tip and blanking both shrink towards the
-  // middle of the band). For the front end's channel filter (sync).
+  // The sync depth of better times: what the levels had learnt when nearly every line last found its hsync, kept
+  // through a lost lock (0: none yet). A weak signal does not show it (the discriminator is then captured by the noise
+  // part of the time, and tip and blanking both shrink towards the middle of the band). For the front end's channel
+  // filter (sync).
   float depth_ref = 0;
   SyncSamples sync_now() const { return {sync_ring, n}; }  // the sync path's samples as the pulse tracking has them
   // Is the signal a faint one: held by the fold now, or within the last two fields? Such a signal shows the
@@ -350,7 +351,8 @@ private:
     count_line(locked);
     sync_read = o.hold ? SyncReading::of(sync_now(), ls, fs, std_->fsc) : std::nullopt;
     LineLevels sync;
-    if (!hold.holding()) {  // (held by the fold, the levels are the fold's)
+    // (held by the fold, the levels are the fold's; but a line whose sync is as deep as the transmitter's has its say)
+    if (!hold.holding() || levels.learnt_depth() > 0) {
       const float was = levels.tip;
       sync = levels.look(R, ls);
       if (sync.jumped) {
@@ -843,9 +845,8 @@ private:
         }
         snr_now = noise.snr(depth, SyncNoise::kEvery);
       }
-      // (lines >= 128: the first 64 lines after an acquisition count as found before they are)
-      if (hold.clean() && lines >= 128 && depth > 0.2f) depth_ref += (depth_ref > 0 ? 1.f / 16 : 1.f) * (depth - depth_ref);
     }
+    if (const float learnt = levels.learnt_depth(); learnt > 0 && hold.clean()) depth_ref = learnt;
     const LineHold::Verdict v = hold.line(s, {line_start, next, line_idx, line_in_field(), lines, broad, T, levels.sign,
                                               {levels.tip, levels.blank}, snr_now});
     T = v.T;

@@ -33,8 +33,8 @@ Colour and HDZero need USB 3 all the way. Where the phone, port, adapter or cabl
 black and white, and says "USB 2.0" in red beside the full-screen picture.
 
 The app accepts any wifi adapter that reports Realtek's own USB ID for the chip (`0bda:b812`), as most generic
-adapters do, or one of TP-Link's Archer T4U, T3U, T3U Plus and T5U Plus. The T5U Plus is untested so far, reports
-are welcome.
+adapters do, or one of TP-Link's Archer T4U, T3U, T3U Plus and T5U Plus, or BUFFALO's WI-U3-866DHP. The T5U Plus is
+untested so far, and the BUFFALO has only been tried with kepyur: reports are welcome.
 
 I'd recommend the TP-Link Archer T4U or T3U plus if possible since its antennas are connected via ufl connectors so the antennas
 can be upgraded fairly easily.

@@ -24,6 +24,10 @@
 //    move: so for kFastLines lines after a jump the gated levels follow a quarter of the way a line, not a 64th,
 //    and the rest of the slide is followed line by line (else in steps, each a jump of its own, and the picture's
 //    brightness with them).
+// How far apart the two are is the transmitter's own, and stays where they slide and jump. So it is learnt, and a line whose
+// tip and porch are not that far apart has noise in one of them and moves nothing (measure). In a fade the levels went
+// after such lines, and the channel filter after the levels (channel_filter.h), until both were beside the signal: with one
+// that comes by two ways they stayed there for seconds after it was good again. (kepyur's: gilankpam/kepyur f758883.)
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -76,11 +80,15 @@ public:
   // line_hold.h, acquire.h). They are the kept ones now, and the sync-gated measurement counts as settled: no more
   // of the histogram's.
   void set(float tip_m, float blank_m);
-  // The lock is lost: the sync-gated measurement starts over, and a jump half seen is forgotten.
+  // The lock is lost: the sync-gated measurement starts over, a jump half seen is forgotten, and so is the learnt depth
+  // (the next lock, by its pulses or by the fold, may be another transmitter's).
   void restart();
 
   // The sync-gated measurement has settled. Until it has, every sample of the sync path goes to track().
   bool settled() const { return _gated >= kSettle; }
+  // How far apart the levels are (MHz), learnt from the lines measured since the lock; 0: not known yet (nor ever,
+  // without `follow`).
+  float learnt_depth() const { return _depth_n >= kDepthLines ? _depth : 0; }
   void track(float m);
   // A locked line began at ls, one of the picture's or, while no field is known, any, with its sync at the kept levels:
   // they follow it, fast while they slide.
@@ -89,7 +97,7 @@ public:
   void measure(const SampleRings &R, double ls);
   // Does the line that began at ls (its hsync found there, or only due there) have its sync at other levels than
   // the kept ones? It does when there is an hsync at ls by its shape (a pulse flat at its bottom, between two
-  // porches at one level, as deep as the sync was) and both its levels are off the kept ones the same way by more
+  // porches at one level, as deep as the sync is) and its levels, the mean of the two, are off the kept ones' by more
   // than a quarter of that depth. (A click moves one of the two, noise neither that far; where the grid is off
   // the signal there is no such pulse, and a broad pulse has no porch behind it: one PAL transmitter's dip 2 us
   // into its broad pulses, as deep again as the sync, would else pass for an hsync one depth down.) The
@@ -113,6 +121,13 @@ private:
   // of such an average.
   static constexpr int kDriftLines = 8, kScatterLines = 32;
   static constexpr float kSlideSigmas = 3;
+  // The depth is known after kDepthLines lines, and is the mean over as many as kDepthSpan (a second). (Over 64 it went
+  // with a fade's noise, line by line, from 1.6 MHz to 2.6: with the carrier followed most lines count as locked there.)
+  // A line off it by more than kDepthOff of it moves nothing. kDepthLines of those in a row, each as deep as the ones
+  // before to within as much, are another transmitter's: theirs is the depth from then on. (With any kDepthLines taken
+  // for that a fade's noise was, and 7 fades of 144 had no steady picture 2.6 s later.)
+  static constexpr int kDepthLines = 64, kDepthSpan = 16384;
+  static constexpr float kDepthOff = 0.25f;
 
   // The histograms of survey and track: kBins bins over [kLo, kHi) MHz, by the polarity.
   static constexpr int kBins = 800;
@@ -132,6 +147,10 @@ private:
   float _drift = 0, _scatter = 0;
   int _run = 0, _gap = 0;             // lines that have said the levels moved, and lines since that could not say
   float _run_tip = 0, _run_blank = 0;  // the levels they said (their mean)
+  float _depth = 0;                    // the sync's depth, the mean over ...
+  int _depth_n = 0;                    // ... so many lines
+  float _other = 0;                    // lines in a row that were off it, all of one depth: that,
+  int _off = 0;                        // ... and how many
 };
 
 }  // namespace kp

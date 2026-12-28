@@ -75,11 +75,12 @@ Ids ids_in(const std::string &text, const char *pattern) {
 void one_list_of_adapters() {
   Ids app;
   for (const auto &a : kp::desk::kAdapterIds) app.emplace(a.vid, a.pid);
-  SAME(app.size(), 5u);
+  SAME(app.size(), 6u);
   CHECK(app == ids_in(read("../android/app/src/main/res/xml/device_filter.xml"),
                       R"re(vendor-id="0x([0-9a-f]{4})"\s+product-id="0x([0-9a-f]{4})")re"));
   CHECK(app ==
         ids_in(read("driver/fpvdroid_winusb.inf"), R"(WinUsb_Install,\s*USB\\VID_([0-9A-F]{4})&PID_([0-9A-F]{4})\n)"));
+  CHECK(app == ids_in(read("../web/site/app.js"), R"(\[0x([0-9a-f]{4}), 0x([0-9a-f]{4})\],)"));
   const std::string rule = read("linux/70-fpvdroid.rules"), script = read("linux/fpvdroid-setup-adapter");
   CHECK(
       app ==

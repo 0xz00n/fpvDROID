@@ -1,6 +1,7 @@
 // fpvDROID decoder: the vertical flywheel. See field_rhythm.h.
 #include "field_rhythm.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 
@@ -11,20 +12,20 @@ namespace kp {
 void FieldRhythm::forget() {
   _step[0].seen = _step[1].seen = 0;
   _off = 0;
-  _odd_n = 0;
+  _odd_n = _led_n = 0;
   _doubt = false;
 }
 
 void FieldRhythm::doubt() {
   _off = 0;
-  _odd_n = 0;
+  _odd_n = _led_n = 0;
   _doubt = true;
 }
 
 std::optional<FieldStart> FieldRhythm::seen(FieldStart in_hand, FieldStart s, int64_t field_lines, Signal signal) {
   const bool held = signal == Signal::held, faint = signal != Signal::steady;
   if (!believed(in_hand.kind)) {
-    _odd_n = 0;
+    _odd_n = _led_n = 0;
     _doubt = false;
     if (in_hand == s) return std::nullopt;  // (found by its broad pulses' run already)
     learn(in_hand, s, field_lines);
@@ -36,6 +37,23 @@ std::optional<FieldStart> FieldRhythm::seen(FieldStart in_hand, FieldStart s, in
     if (in_hand == s) return std::nullopt;
     return s;
   }
+  // Does the standard's rhythm lead from the last one seen to this one?
+  bool leads = false;
+  if (_led_n > 0) {
+    FieldStart at = _last;
+    const int fields = faint ? kLeadFieldsFaint : kLeadFields;
+    for (int i = 0; i < fields && at.line < s.line; i++) at = FieldStart{1 - at.kind, at.line + field_lines + at.kind};
+    leads = at == s;
+  }
+  _led_n = leads ? std::min(_led_n + 1, kOff) : 1;
+  _last = s;
+  if (_led_n >= kOff) {
+    // The source has the standard's rhythm, whatever was learnt in a fade. That stayed for good: with every start found
+    // where it was, one in a few fell where the wrong rhythm had it too, so none of the counts of those off it filled
+    // up, and four fields were drawn for the camera's three (67 a second in PAL: seen by kepyur on a Quest, whose this
+    // is, gilankpam/kepyur 2cd2645).
+    set_standard(field_lines);
+  }
   const FieldStart due = due_after(in_hand);
   // is it the field in hand's, or the next one's?
   const bool begun = std::llabs(s.line - in_hand.line) < std::llabs(s.line - due.line);
@@ -44,15 +62,7 @@ std::optional<FieldStart> FieldRhythm::seen(FieldStart in_hand, FieldStart s, in
     if (begun) return std::nullopt;
     return s;
   }
-  bool leads = false;
-  if (_odd_n > 0) {
-    FieldStart at = _odd;
-    const int fields = faint ? kLeadFieldsFaint : kLeadFields;
-    for (int i = 0; i < fields && at.line < s.line; i++) at = FieldStart{1 - at.kind, at.line + field_lines + at.kind};
-    leads = at == s;
-  }
   _odd_n = leads ? _odd_n + 1 : 1;
-  _odd = s;
   if (_odd_n >= (faint ? kOffFaint : kOff)) {
     KP_LOGD("video: the fields begin %lld lines from where the rhythm had them: %d vertical syncs say so",
             static_cast<long long>(s.line - (begun ? in_hand.line : due.line)), _odd_n);
@@ -92,6 +102,11 @@ std::optional<FieldStart> FieldRhythm::found(FieldStart in_hand, FieldStart s, i
   return due;
 }
 
+void FieldRhythm::set_standard(int64_t field_lines) {
+  _plain = false;
+  for (int k = 0; k < 2; k++) _step[k] = Step{field_lines + k, 1 - k, kBelieved};
+}
+
 // A start found with no rhythm to judge it by: what it says of the rhythm.
 void FieldRhythm::learn(FieldStart in_hand, FieldStart s, int64_t field_lines) {
   const int kind = in_hand.kind;
@@ -103,8 +118,7 @@ void FieldRhythm::learn(FieldStart in_hand, FieldStart s, int64_t field_lines) {
                      len == fields * field_lines + (fields + kind) / 2 && (kind + fields) % 2 == s.kind;
   if (!_plain || leads) {
     // taken as read from the first start found, until the source shows another
-    _plain = false;
-    for (int k = 0; k < 2; k++) _step[k] = Step{field_lines + k, 1 - k, kBelieved};
+    set_standard(field_lines);
   } else if (kind >= 0 && fields >= 1 && fields <= kMaxFields && (fields == 1 || s.kind == kind) &&
              len % fields == 0 && std::llabs(len / fields - field_lines) <= 3) {
     // another, seen twice running: the next field's start found (about a field on), or a later one of the same

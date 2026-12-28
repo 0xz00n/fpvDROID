@@ -44,6 +44,8 @@ ATTR{idVendor}=="2357", ATTR{idProduct}=="0116", TAG+="uaccess"
 ATTR{idVendor}=="2357", ATTR{idProduct}=="012d", TAG+="uaccess"
 # TP-Link Archer T3U Plus
 ATTR{idVendor}=="2357", ATTR{idProduct}=="0138", TAG+="uaccess"
+# BUFFALO WI-U3-866DHP
+ATTR{idVendor}=="0411", ATTR{idProduct}=="03d0", TAG+="uaccess"
 LABEL="fpvdroid_end"
 END
 }
@@ -65,7 +67,7 @@ adapters() {
   for d in "$usb"/devices/*; do
     [ -r "$d/idVendor" ] && [ -r "$d/idProduct" ] || continue
     case "$(cat "$d/idVendor"):$(cat "$d/idProduct")" in
-      0bda:b812 | 2357:0115 | 2357:0116 | 2357:012d | 2357:0138) echo "$d" ;;
+      0bda:b812 | 2357:0115 | 2357:0116 | 2357:012d | 2357:0138 | 0411:03d0) echo "$d" ;;
     esac
   done
 }
