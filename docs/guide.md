@@ -132,6 +132,7 @@ after a bright one is not stretched. It learns from a clean signal only, so nois
 | Setting | What it does | Default |
 |---|---|---|
 | SDR sample rate | 40 MS/s hears more of the channel, 20 is easier on the USB link. Auto runs at 40 and switches to 20 if 40 keeps dropping out while there is a picture. Set to 40, it stays at 40 whatever happens | Auto |
+| USB mode | What the adapter is asked for each time you plug it in. Auto asks for USB 3, and leaves that out once after the adapter got lost on the way there. USB 3 asks every time. USB 2 never does: for a phone that keeps losing the adapter at USB 3, with analog in black and white and no HDZero. A change takes effect when you next plug the adapter in | Auto |
 | Diversity | Combine adds the two antennas together, so a fade on one is covered by the other. Best uses whichever is cleaner at the moment, for less processing | Combine |
 | Tune beside the channel | Keeps the adapter's blind spot out of the picture, where it would show as stripes at the left edge and ghost outlines. Needs 40 MS/s | On |
 | Blind spot repair | Clears those stripes and outlines on a strong signal, at 20 MS/s or when not tuned beside the channel | On |
@@ -235,10 +236,13 @@ its low band unlocked).
 The line at the top of the menu says what the adapter is doing. With the menu closed it shows over the picture when
 there is something to report.
 
-- The adapter is asked for USB 3 once each time it is plugged in. If the link stays at USB 2, the app uses that: analog
-  at the full frame rate but in black and white, Scan for analog only, and the Spectrum tab. HDZero does not fit through
-  USB 2. On-screen text can lose some of its white, more so on a weak signal. The adapter tries for USB 3 again when it
-  is unplugged and plugged back in.
+- The adapter is asked for USB 3 once each time it is plugged in, unless **USB mode** on the Signal tab is set to USB 2.
+  If the link stays at USB 2, the app uses that: analog at the full frame rate but in black and white, Scan for analog
+  only, and the Spectrum tab. HDZero does not fit through USB 2. On-screen text can lose some of its white, more so on a
+  weak signal. The adapter tries for USB 3 again when it is unplugged and plugged back in.
+- On some phones the adapter never comes back from the switch to USB 3. The app says so and leaves the switch out the next
+  time you plug the adapter in, so it runs on USB 2. If your phone has had the adapter at USB 3 before, it tries once more
+  first. The time after that it tries for USB 3 again. To stay on USB 2, set **USB mode** on the Signal tab to USB 2.
 - Some phones' USB 2 is too slow for any picture. The app then stops and says how fast the link is, rather than starting
   the radio over and over.
 - If the radio does not start, or stops sending data, the app starts it again on the channel it was on.

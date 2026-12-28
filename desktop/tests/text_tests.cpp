@@ -96,7 +96,7 @@ void every_text_can_be_filled_in() {
 void no_text_speaks_of_a_phone() {
   const std::set<std::string> never_shown = {"goggles_detail",          "usb_check_hot",       "dvr_mic",
                                              "dvr_mic_detail",          "dvr_mic_not_allowed", "dvr_mic_failed",
-                                             "status_permission_detail"};
+                                             "status_permission_detail", "usb_mode_detail"};
   const char *of_a_phone[] = {"phone", "Android", "OTG", "gallery", "Movies/", "Download/", " tap ", "Tap "};
   std::set<std::string> seen;
   for (const Named &t : kAll)

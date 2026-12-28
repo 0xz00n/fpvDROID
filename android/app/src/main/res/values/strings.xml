@@ -194,6 +194,10 @@
     <string name="sample_rate_detail">40 captures more data and can improve signal slightly. 20 is easier on the USB link. Auto runs at 40 and falls back to 20 if 40 keeps dropping out</string>
     <string name="sample_rate_40" translatable="false">40</string>
     <string name="sample_rate_20" translatable="false">20</string>
+    <string name="usb_mode">USB mode</string>
+    <string name="usb_mode_detail">Auto tries USB 3, and uses USB 2 if that fails. USB 2 is for phones that lose the adapter at USB 3: analog in black and white, no HDZero. Takes effect when you next plug the adapter in</string>
+    <string name="usb_mode_3" translatable="false">USB 3</string>
+    <string name="usb_mode_2" translatable="false">USB 2</string>
     <string name="diversity">Diversity</string>
     <string name="diversity_detail">Combine adds both of the adapter\'s antennas. Best uses the cleaner one, for less processing</string>
     <string name="diversity_best">Best</string>
@@ -275,6 +279,8 @@
     <string name="usb_check_unknown">fpvDROID doesn\'t know the USB device that is plugged in (%1$s). If it is an RTL8812BU adapter, please send this report.</string>
     <string name="usb_check_no_start">The adapter did not start within %1$d s.</string>
     <string name="usb_check_usb2">The link is USB 2, which carries neither 40 nor 20 MS/s. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <!-- the same, where USB mode is set to USB 2 -->
+    <string name="usb_check_usb2_set">USB mode is set to USB 2, which carries neither 40 nor 20 MS/s. Set it to Auto, then unplug the adapter and plug it back in.</string>
     <string name="usb_check_left">Stopped: fpvDROID has to stay on the screen until it is over</string>
     <string name="dev_capture_length">IQ capture length</string>
     <!-- "About 1.6 GB at 40 MS/s, both antennas, before packing" -->
@@ -467,6 +473,9 @@
     <string name="usb2_advice">On USB 2 analog is black and white, and there is no HDZero. To try for USB 3, unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
     <!-- ... and on the status line, with an HDZero channel picked: -->
     <string name="hdzero_needs_usb3">HDZero needs USB 3. Unplug the adapter and plug it back in. If it is USB 2 again, the phone, the OTG adapter, the cable or a hub does not carry USB 3.</string>
+    <!-- the same two where USB mode is set to USB 2 -->
+    <string name="usb2_set_advice">USB mode is set to USB 2: analog is black and white, and there is no HDZero. For USB 3, set it to Auto, then unplug the adapter and plug it back in.</string>
+    <string name="hdzero_usb2_set">HDZero needs USB 3. Set USB mode to Auto on the Signal tab, then unplug the adapter and plug it back in.</string>
     <string name="status_working">Working</string>
     <string name="status_scanning">Scanning</string>
     <string name="status_scanning_detail">Looking for video on every channel.</string>
@@ -504,6 +513,10 @@
     <string name="link_too_long">Taking too long.</string>
     <string name="link_no_start">The radio didn\'t start.</string>
     <string name="link_gone_after_switch">No adapter after the switch to USB 3. Unplug it and plug it back in.</string>
+    <!-- the same, where the next plug-in leaves the switch out -->
+    <string name="link_gone_after_switch_usb2_next">No adapter after the switch to USB 3. Unplug it and plug it back in to use it on USB 2.</string>
+    <!-- the same, with USB mode set to USB 3 -->
+    <string name="link_gone_after_switch_usb3_set">No adapter after the switch to USB 3. Unplug it and plug it back in. If it happens again, set USB mode to USB 2 on the Signal tab.</string>
     <string name="link_not_answering">The adapter stopped answering.</string>
     <string name="link_radio_stopped">The radio stopped.</string>
     <string name="link_no_data">The adapter stopped sending data.</string>

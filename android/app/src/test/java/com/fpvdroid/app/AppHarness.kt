@@ -399,6 +399,9 @@ abstract class AppHarness {
     /** Pick [rate] on the Signal tab's sample rate (the tab shown). */
     fun pickRate(rate: SampleRate) = pick(control(R.string.sample_rate) as Segmented, rate.ordinal, SampleRate.entries.size)
 
+    /** Pick [mode] on the Signal tab's USB mode (the tab shown). */
+    fun pickUsb(mode: UsbMode) = pick(control(R.string.usb_mode) as Segmented, mode.ordinal, UsbMode.entries.size)
+
     /** A tap on a laid-out [Slider] where [value] sits: it takes that value. */
     fun slide(s: Slider, value: Float) {
         if (s.width == 0) fail("the Slider is not laid out (is its tab shown?)")

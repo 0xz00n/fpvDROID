@@ -155,7 +155,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
         dvr.findEncoders()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
-        link = UsbLink(this, engine, this)
+        link = UsbLink(this, engine, settings, this)
         handleIntent(intent)
         link.start()
     }
@@ -544,6 +544,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         if (applySignal()) retune()
     }
 
+    override fun onUsbMode() = link.usbModeChanged()
+
+    /** On a USB 2 link: [set] where USB mode asks for it, which plugging in again does not change, else [found]. */
+    private fun usb2Words(set: Int, found: Int) = getString(if (settings.usbMode == UsbMode.USB2) set else found)
+
     /** A view slider is being dragged, or was let go: while it is, the picture fills the screen, so the change can be judged. */
     override fun onPeek(on: Boolean) = showPicture()
 
@@ -701,7 +706,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         val name = on?.name
         val where = words.channel(name, watchHz / 1e6, st.hdzero)
         // (on USB 2 with what that leaves out, and how to get USB 3)
-        val stats = listOfNotNull(if (st.usb3) null else getString(R.string.usb2_advice),
+        val stats = listOfNotNull(if (st.usb3) null else usb2Words(R.string.usb2_set_advice, R.string.usb2_advice),
             words.figures(st, if (mode == Mode.WATCH && locked) pictureDelay() else null)).joinToString("\n")
         // (only a watch has figures: what a scan or a sweep counts on its way is no measure of a channel)
         // its frequency: the channel's own, else the one chosen (the radio may be tuned to where a scan measured it)
@@ -739,7 +744,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
                 // an HDZero channel on USB 2: the radio waits, with nothing to watch there
                 if (settings.hdzero && settings.channelMhz > 0 && !st.usb3) base.copy(tone = Tone.WARN,
                     headline = settings.channelMhz.toDouble().let { words.channel(channelAt(it)?.name, it, true) },
-                    detail = getString(R.string.hdzero_needs_usb3))
+                    detail = usb2Words(R.string.hdzero_usb2_set, R.string.hdzero_needs_usb3))
                 else base.copy(tone = Tone.IDLE, headline = getString(R.string.status_ready),
                     detail = getString(if (noVideoFound) R.string.status_ready_nothing_found else R.string.status_ready_detail))
         }

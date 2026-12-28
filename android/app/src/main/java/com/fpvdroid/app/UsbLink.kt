@@ -40,7 +40,7 @@ internal fun usbFilterIds(res: Resources): Set<Pair<Int, Int>> = buildSet {
  * All of it runs on the main thread except the native calls that block (open, close, the USB 3 switch), which
  * go through one worker thread, in order.
  */
-class UsbLink(context: Context, private val engine: Engine, private val events: Events) {
+class UsbLink(context: Context, private val engine: Engine, private val settings: Settings, private val events: Events) {
     private val ctx: Context = context.applicationContext   // receivers and the USB service outlive no activity
     interface Events {
         /** [state] or [message] changed. */
@@ -95,9 +95,9 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
     private var switchRequests = 0
     private var switchDeadline = 0L
     /**
-     * The radio last came up on a USB 2 link: analog in black and white, no HDZero (native/dsp/unfold.h). The adapter
-     * was asked for USB 3 first, and its chip remembers that until it is unplugged: only plugging it in again makes it
-     * try once more.
+     * The radio last came up on a USB 2 link, and the adapter has not left that for USB 3 since: analog in black and
+     * white, no HDZero (native/dsp/unfold.h). If it was asked for USB 3 first, its chip remembers that until it is
+     * unplugged: only plugging it in again makes it try once more.
      */
     var usb2 = false
         private set
@@ -209,11 +209,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         val d = plugged()
         if (d == null) {
             // gone because it is coming back as a USB 3 device? then keep saying so until the deadline
-            if (SystemClock.elapsedRealtime() < switchDeadline) awaitSwitch()
-            else {
-                switchRequests = 0   // unplugged: the next one found is asked for USB 3 afresh
-                set(State.NO_ADAPTER)
-            }
+            if (SystemClock.elapsedRealtime() < switchDeadline) awaitSwitch() else unplugged()
             return
         }
         // it is back (or was never away): from here on, its going away is an unplugging like any other
@@ -240,6 +236,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         conn = c
         val fd = c.fileDescriptor
         val gen = ++generation
+        if (settings.usbMode != UsbMode.AUTO) engine.log("link: USB mode is set to ${settings.usbMode}")
         engine.log("adapter ${d.deviceName} ${"%04x:%04x".format(d.vendorId, d.productId)} fd=$fd")
         set(bringUp, note)
         // bring-up cannot be interrupted from here, but pulling the plug ends it: say so if it drags on
@@ -247,17 +244,23 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             if (gen == generation && opening)
                 set(state, ctx.getString(R.string.link_too_long) + " " + ctx.getString(R.string.link_replug))
         }, SLOW_OPEN_MS)
-        val trySwitch = switchRequests < MAX_SWITCH_REQUESTS
+        val trySwitch = asksForUsb3() && switchRequests < MAX_SWITCH_REQUESTS
         worker.execute {
             val sw = if (trySwitch) engine.usb3Switch(fd) else "skipped"
             if (sw.startsWith("requested")) {
                 // the adapter drops off the bus and comes back as SuperSpeed: a new device, a new permission
                 ui.post {
-                    if (gen != generation) return@post
+                    // Android may tell of its leaving before the call is back (a Galaxy S24 FE, one time in ten), which
+                    // then read as an unplugging: it is waited for all the same
+                    val left = started && state == State.NO_ADAPTER && plugged() == null
+                    if (gen != generation && !left) return@post
                     switchRequests++
-                    generation++
-                    c.close()
-                    conn = null
+                    usb2 = false
+                    if (!left) {   // (else it has been given up, connection and all)
+                        generation++
+                        c.close()
+                        conn = null
+                    }
                     switchDeadline = SystemClock.elapsedRealtime() + SWITCH_WAIT_MS
                     awaitSwitch()
                 }
@@ -273,6 +276,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                     err.isNotEmpty() -> failLater(ctx.getString(R.string.link_no_start), err)
                     else -> {
                         usb2 = slow
+                        if (!slow) settings.usb3Chances = USB3_CHANCES
                         // failures is not forgotten yet: a radio that opens and then never streams is still failing
                         lastBanks = -1
                         banksMovedAt = SystemClock.elapsedRealtime()
@@ -327,6 +331,32 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         ui.postDelayed(switchWatch, 1000)
     }
 
+    /** An adapter that is plugged in is asked for USB 3; else it runs on USB 2. */
+    private fun asksForUsb3() = when (settings.usbMode) {
+        UsbMode.AUTO -> settings.usb3Chances > 0
+        UsbMode.USB3 -> true
+        UsbMode.USB2 -> false
+    }
+
+    /** It is gone, and not for a switch: the next one found is asked for USB 3 afresh, also where this one went without. */
+    private fun unplugged() {
+        switchRequests = 0
+        if (usb2) settings.usb3Chances = maxOf(1, settings.usb3Chances)
+        set(State.NO_ADAPTER)
+    }
+
+    /** Lost in the switch, and what plugging it in again will do. */
+    private fun sayLost() = set(State.FAILED, ctx.getString(when {
+        !asksForUsb3() -> R.string.link_gone_after_switch_usb2_next
+        settings.usbMode == UsbMode.USB3 -> R.string.link_gone_after_switch_usb3_set
+        else -> R.string.link_gone_after_switch
+    }))
+
+    /** [Settings.usbMode] was changed. It is for the next plug-in: what is said of that one ([sayLost]) follows. */
+    fun usbModeChanged() {
+        if (state == State.FAILED && plugged() == null) sayLost()   // (one that is there has failed otherwise)
+    }
+
     /** While the adapter re-enumerates: open it as soon as it is back; say so if it never comes. */
     private val switchWatch = object : Runnable {
         override fun run() {
@@ -337,7 +367,11 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
             }
             if (SystemClock.elapsedRealtime() >= switchDeadline) {
                 switchDeadline = 0
-                set(State.FAILED, ctx.getString(R.string.link_gone_after_switch))
+                switchRequests = 0
+                settings.usb3Chances = maxOf(0, settings.usb3Chances - 1)
+                engine.log("link: the adapter did not come back from the switch to USB 3" +
+                    if (asksForUsb3()) "" else ": not asked for it at the next plug-in")
+                sayLost()
                 return
             }
             ui.postDelayed(this, 1000)
@@ -514,7 +548,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
                     giveUpAdapter()
                     failures = 0
                     askedFor = null
-                    if (switching) awaitSwitch() else { switchRequests = 0; losses.clear(); set(State.NO_ADAPTER) }
+                    if (switching) awaitSwitch() else { losses.clear(); unplugged() }
                 }
                 UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                     engine.log("adapter attached")
@@ -552,6 +586,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         const val STALL_MS = 4000L
         const val SLOW_OPEN_MS = 25000L
         const val MAX_SWITCH_REQUESTS = 2   // a link without USB 3 lines would otherwise bounce for ever
+        const val USB3_CHANCES = 2          // Settings.usb3Chances on a phone that has had the adapter at USB 3
         const val USB2_MSPS = 5             // what a watch streams at on USB 2 (native/dsp/unfold.h's kFs)
         const val WEDGE_WINDOW_MS = 120000L
         const val WEDGE_ADVICE_COUNT = 3    // wedges within WEDGE_WINDOW_MS before the note says what to try

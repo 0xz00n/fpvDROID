@@ -10,6 +10,7 @@
 // it gives any (display_timing.h).
 #pragma once
 #include <EGL/egl.h>
+#include <GLES3/gl3.h>
 #include <android/native_window.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -130,9 +131,9 @@ public:
   }
 
   // The display's refresh rate as the app sees it (its Display's mode), each time that changes. The readout takes
-  // it where the compositor's own timing may be out of date: with front-buffer drawing (with auto refresh no frames
-  // are queued, and nothing brought that timing up to date after a mode change: on a Pixel 8 Pro it said 120 Hz
-  // after the panel went to 60).
+  // it where the compositor's own timing may be out of date: with front-buffer drawing (where no frames are queued,
+  // nothing brings that timing up to date after a mode change: on a Pixel 8 Pro it said 120 Hz after the panel went
+  // to 60).
   void set_display_hz(float hz) { _display_hz = hz > 0 ? hz : 0.f; }
 
   // The picture's delay over the last second or so (latency.h), as JSON for the app.
@@ -210,6 +211,10 @@ public:
   }
 
 private:
+  static const char *gl_says(GLenum what) {
+    const auto *s = reinterpret_cast<const char *>(glGetString(what));
+    return s ? s : "?";
+  }
   static double now_s() { return std::chrono::duration<double>(Clock::now().time_since_epoch()).count(); }
 
   static constexpr int kLogEvery = 10;           // latency_window: one window in this many into the log
@@ -368,7 +373,7 @@ private:
     if (!_gl_ready) {
       _gl_ready = _gl.init();
       if (!_gl_ready) KP_LOGE("screen: renderer did not start");
-      else KP_LOGI("screen: OpenGL ES renderer ready");
+      else KP_LOGI("screen: OpenGL ES renderer ready (%s, %s)", gl_says(GL_RENDERER), gl_says(GL_VERSION));
     }
     // nothing of the picture is on the new surface: all of it goes up, and is drawn whole
     _tex_stale = true;
@@ -407,22 +412,15 @@ private:
       if (bands && !r.empty()) bands = _gl.draw_band(0, sw, sh, view, scene, r.lo, r.hi);
     if (!bands) _gl.draw(0, sw, sh, view, scene);
     LatencyMeter::Present p{.posted = came.posted_t};
-    if (front) {
-      FrontBuffer::wait_drawn(20);  // then it is in the buffer the display shows
-      p.t = now_s();
-    } else if (got) {
-      p.id = _timing.next_frame_id();
-    }
+    if (!front && got) p.id = _timing.next_frame_id();
     const double t_pre = now_s();
-    const bool swapped = eglSwapBuffers(_dpy, _surf);  // front buffer: tells the compositor it changed
-    const double t_swap = now_s();
-    if (front && swapped) _front.swapped(_timing);
+    const bool swapped = front ? _front.present(_dpy, _surf, _timing) : eglSwapBuffers(_dpy, _surf);
+    const double t_swap = p.t = now_s();  // (front buffer: it is in the buffer the display shows)
     p.swap_ms = static_cast<float>((t_swap - t_pre) * 1e3);
     if (front) {  // up as the display next scans there: half a refresh later on average
       const float hz = refresh_hz();
-      p.expected = p.t + 0.5 / (hz > 0 ? hz : 60.f);
+      p.expected = t_swap + 0.5 / (hz > 0 ? hz : 60.f);
     } else {
-      p.t = t_swap;
       p.expected = _timing.expected_shown(t_swap);
     }
     if (swapped && got) _lat.presented(p, came.lines);
@@ -435,10 +433,7 @@ private:
       KP_LOGW("screen: swap failed (0x%x)", e);
       if (e == EGL_CONTEXT_LOST) restart_egl(false);  // the GPU was reset under us: everything GL is gone
     }
-    if (_front.swaps_lost()) {  // a fresh surface on the window, the compositor taking its buffer at every refresh
-      ANativeWindow_acquire(_win);
-      take_window(_win);
-    }
+    if (front && _front.swaps_lost()) restart_egl(true);  // without it from here on (FrontBuffer::start)
   }
 
   void loop() {

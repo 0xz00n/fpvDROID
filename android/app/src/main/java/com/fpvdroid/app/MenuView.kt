@@ -106,6 +106,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onPicture()
         /** A signal setting changed. */
         fun onSignal()
+        /** [Settings.usbMode] changed. */
+        fun onUsbMode() {}
         /**
          * A view slider is being dragged ([on]) or was let go: while it is, the menu steps aside (all but that
          * slider) so the picture can be seen changing, and the picture should be shown full size.
@@ -678,6 +680,12 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 s.sampleRate = SampleRate.entries[i]
                 offsetRow.setAvailable(s.sampleRate.tunesBeside)
                 on.onSignal()
+            }.sized(dpi(216f))))
+        p.addView(divider(context))
+        p.addView(SettingRow(context, str(R.string.usb_mode), str(R.string.usb_mode_detail),
+            Segmented(context, UsbMode.entries.map { str(it.label) }, s.usbMode.ordinal) { i ->
+                s.usbMode = UsbMode.entries[i]
+                on.onUsbMode()
             }.sized(dpi(216f))))
         p.addView(divider(context))
         p.addView(SettingRow(context, str(R.string.diversity), str(R.string.diversity_detail),

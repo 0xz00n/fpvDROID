@@ -76,6 +76,15 @@ enum class SampleRate(val rateSel: Int, val fallsBack: Boolean, val msps: Int, v
     val tunesBeside get() = msps == 40
 }
 
+/**
+ * What the adapter is asked for when it is plugged in ([UsbLink]; it always comes up at USB 2), in the Signal tab's
+ * order, [label] its choice there. Auto asks for USB 3 while it has a chance left ([Settings.usb3Chances]). USB 3 asks at
+ * every plug-in, whatever came of the last. USB 2 never does.
+ */
+enum class UsbMode(val label: Int) {
+    AUTO(R.string.choice_auto), USB3(R.string.usb_mode_3), USB2(R.string.usb_mode_2)
+}
+
 /** Everything the menu sets, kept across launches: each is read when this is made, and kept as soon as it is set. */
 class Settings(private val prefs: SharedPreferences) {
     constructor(ctx: Context) : this(ctx.getSharedPreferences("settings", Context.MODE_PRIVATE))
@@ -127,6 +136,7 @@ class Settings(private val prefs: SharedPreferences) {
     // signal
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
+    var usbMode by pref("usb_mode", UsbMode.AUTO)
     // a saved Off (antenna A alone) is Best, the cheap one now; before Off, Diversity was a switch ("diversity", on
     // by default): on is Combine, off Best
     var diversity by pref("diversity_mode",
@@ -145,6 +155,13 @@ class Settings(private val prefs: SharedPreferences) {
     // spectrum: whose channels it marks (Plans)
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // Plans.djiModels
+    /**
+     * USB mode Auto: how many more switches to USB 3 may lose the adapter before a plug-in goes without ([UsbLink]). One on
+     * a phone that has not had it at USB 3: it would most likely lose it the same way again (a Galaxy S24 FE does every
+     * time). Two ([UsbLink.USB3_CHANCES]) once it has, where a loss is a one-off. Kept, as the next plug-in may be another
+     * launch's.
+     */
+    var usb3Chances by pref("usb3_chances", 1)
     // the newest release not to be told of again (UpdatePopup), as a versionCode (0: none)
     var updateSkipped by pref("update_skipped", 0)
 

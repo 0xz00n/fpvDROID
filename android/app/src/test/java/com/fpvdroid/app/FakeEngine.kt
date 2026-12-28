@@ -84,6 +84,10 @@ class FakeEngine : Engine, Recorder {
     /** What successive [usb3Switch] calls return; once used up, [switchResult]. */
     val switchResults = ArrayDeque<String>()
     @Volatile var switchResult = "not_needed"
+    /** While set, [usb3Switch] waits for [letSwitchReturn] with its answer. */
+    @Volatile private var switchGate: CountDownLatch? = null
+    fun holdSwitch() { switchGate = CountDownLatch(1) }
+    fun letSwitchReturn() { switchGate?.countDown(); switchGate = null }
     @Volatile var superspeed = true
     /** Raw strings [status] returns first, one per call (a malformed status). */
     val rawStatus = ArrayDeque<String>()
@@ -231,9 +235,13 @@ class FakeEngine : Engine, Recorder {
     // ------------------------------------------------------------------------------------- Engine
     override fun init(logPath: String) = rec("init", logPath)
 
-    @Synchronized override fun usb3Switch(fd: Int): String {
-        rec("usb3Switch", fd)
-        return switchResults.removeFirstOrNull() ?: switchResult
+    override fun usb3Switch(fd: Int): String {
+        val answer = synchronized(this) {
+            rec("usb3Switch", fd)
+            switchResults.removeFirstOrNull() ?: switchResult
+        }
+        switchGate?.let { check(it.await(10, TimeUnit.SECONDS)) { "FakeEngine.usb3Switch was held and never let go" } }
+        return answer
     }
 
     override fun open(fd: Int): String {

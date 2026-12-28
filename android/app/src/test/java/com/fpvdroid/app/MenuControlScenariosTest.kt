@@ -724,8 +724,7 @@ class MenuControlScenariosTest : MenuScenarioSteps() {
         showTab(R.string.tab_signal)
         pick(control(R.string.gain) as Segmented, 1, 2)   // Manual
         assertFalse(savedSettings().gainAuto)
-        looper.idleFor(Duration.ofMillis(500))   // the row is scrolled into view
-        layOut()
+        scrolls()   // the row comes into view
         val g = control(R.string.manual_gain) as Slider
         assertTrue(g.isShown)
         assertEquals(30f, g.value, 0.001f)

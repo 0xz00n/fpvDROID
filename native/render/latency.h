@@ -82,7 +82,7 @@ public:
     uint64_t id = 0;      // its number for poll() (0: none)
     double expected = 0;  // when the compositor expects to show it (0: not known)
     double posted = 0;    // when the first of what it shows was handed to the screen (0: not known)
-    float swap_ms = 0;    // how long the call that handed it over took (0: not known)
+    float swap_ms = 0;    // how long the call that handed it over took (0: not known); front buffer: until drawn
   };
   // ... and the lines that are in it for the first time.
   void presented(const Present &p, const NewLines &lines);

@@ -377,6 +377,19 @@ class UsbCheckScenariosTest : MenuScenarioSteps() {
     }
 
     // ------------------------------------------------------------------------------------------ no radio to begin with
+    @Test
+    fun withUsbModeSetToUsb2ItSaysThatIsWhy() {
+        Settings(app).usbMode = UsbMode.USB2
+        fake.superspeed = false
+        launch()
+        plug(adapter())
+        settle()
+        openDevOptions()
+        start()
+        report()
+        assertEquals(str(R.string.usb_check_usb2_set), said)
+    }
+
     // On USB 2 there is no stream to measure: the report says so at once, for whoever is to find out why.
     @Test
     fun withoutARadioItSaysWhyAtOnce() {

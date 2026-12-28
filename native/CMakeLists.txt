@@ -159,6 +159,8 @@ if(NOT ANDROID)
       kp_test(${t} LINK fpvdroid_render)
       set_tests_properties(${t} PROPERTIES ENVIRONMENT "EGL_PLATFORM=surfaceless" SKIP_RETURN_CODE 77)
     endforeach()
+    # ... and front-buffer drawing on the ways EGL drivers take its swaps, with an EGL of the test's own
+    kp_test(front_buffer CASES WITH render/front_buffer.cpp render/display_timing.cpp)
   endif()
 endif()
 

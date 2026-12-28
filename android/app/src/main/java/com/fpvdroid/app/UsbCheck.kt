@@ -122,7 +122,8 @@ internal class UsbCheck(private val context: Context, private val engine: Engine
         fun radioUp() {
             if (link().usb2) {
                 say("the adapter: on USB 2")
-                trouble = UsbLink.State.RUNNING to context.getString(R.string.usb_check_usb2)
+                trouble = UsbLink.State.RUNNING to context.getString(
+                    if (settings.usbMode == UsbMode.USB2) R.string.usb_check_usb2_set else R.string.usb_check_usb2)
                 return finish()
             }
             if (wasUp) say("the adapter is open again")
