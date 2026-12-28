@@ -36,6 +36,17 @@ static void interference(Signal &s, double t0, double t1, uint64_t seed) {
   const size_t a = static_cast<size_t>(t0 * kFs), b = std::min(s.d.size(), static_cast<size_t>(t1 * kFs));
   for (size_t i = a; i < b; i++) s.d[i] = interference(nz);
 }
+// ... or a carrier with nothing on it, 14 dB over the signal: the discriminator reads its frequency, `level`, and a
+// little of the signal's beat with it
+static void bare_carrier(Signal &s, double t0, double t1, float level) {
+  const size_t a = static_cast<size_t>(t0 * kFs), b = std::min(s.d.size(), static_cast<size_t>(t1 * kFs));
+  double beat = 0;
+  for (size_t i = a; i < b; i++) {
+    const double apart = s.d[i] - level;
+    beat += 2 * M_PI * apart * 1e6 / kFs;
+    s.d[i] = level + static_cast<float>(0.2 * apart * std::cos(beat));
+  }
+}
 
 // How many rows of got differ from the same rows of the clean decode's picture that began where it did (in over 2 %
 // of their pixels, by more than 40 in a colour), and are not held ones, which are the picture before's (undrawn_line).
@@ -59,15 +70,20 @@ static int rows_apart(const std::vector<Picture> &clean, const Picture &got, con
 // Bursts of interference 0.6 ms long (a Wi-Fi beacon's length, ~9 lines of a field), one every 102.4 ms (a beacon's
 // period) on a still picture: in the picture each lands in, the rows it tears are left as the picture before had them,
 // so that picture is the clean one but for those and a row at the burst's edge. Without the switch they are torn.
+// (Of noise; and of a bare carrier, which is no noise at all: a flat bar across the picture, bright or dark by where it
+// is, and at the sync's own frequency or under it as well.)
 // (Only the pictures the bursts land in are looked at: with or without the switch alike, the picture a frame after a
 // burst has its top rows a little to one side, and with the comb filter the noise in the burst's place turns colour
 // on for a few fields, which here is off.)
-static void a_burst_shows_the_rows_before() {
+// smooth_torn: so many rows of each burst, at least, are to be seen torn with smooth lines (the lines made up between
+// two torn ones are not counted, nor are a flat bar's own: rows_apart).
+static void bursts_show_the_rows_before(const char *of, int smooth_torn,
+                                        const std::function<void(Signal &, double, double, uint64_t)> &burst) {
   const Signal clean = still_stripes(0.9);
   Signal hit = clean;
   std::vector<double> at;  // when each burst begins (s)
   for (double t = 0.2; t + 0.0006 < 0.9; t += 0.1024) {
-    interference(hit, t, t + 0.0006, 0x5eed0000u + at.size());
+    burst(hit, t, t + 0.0006, 0x5eed0000u + at.size());
     at.push_back(t);
   }
   const int bursts = static_cast<int>(at.size());
@@ -85,16 +101,27 @@ static void a_burst_shows_the_rows_before() {
       return n;
     };
     const int apart_torn = apart(torn.pics), apart_held = apart(held.pics);
-    // (with smooth lines, the lines made up between two torn ones are not counted: rows_apart)
-    const bool ok = apart_torn >= (base.smooth_lines ? 7 : 12) * bursts && apart_held <= 2 * bursts &&
+    const bool ok = apart_torn >= (base.smooth_lines ? smooth_torn : 12) * bursts && apart_held <= 2 * bursts &&
                     held.st.rows_held > 0 && torn.pics.size() == held.pics.size();
     CHECK(ok);
     if (shown(ok))
-      std::fprintf(stderr, "  %d bursts (comb %d, smooth %d): rows apart from the clean picture %d torn, %d held; rows "
-                   "torn %llu, held %llu; pictures %zu / %zu\n", bursts, base.comb, base.smooth_lines, apart_torn,
+      std::fprintf(stderr, "  %d bursts of %s (comb %d, smooth %d): rows apart from the clean one's %d torn, %d held; "
+                   "rows torn %llu, held %llu; pictures %zu / %zu\n", bursts, of, base.comb, base.smooth_lines, apart_torn,
                    apart_held, (unsigned long long)held.st.rows_torn, (unsigned long long)held.st.rows_held,
                    torn.pics.size(), held.pics.size());
   }
+}
+static void a_burst_shows_the_rows_before() {
+  bursts_show_the_rows_before("noise", 7, [](Signal &s, double t0, double t1, uint64_t seed) {
+    interference(s, t0, t1, seed);
+  });
+}
+static void so_does_one_of_a_bare_carrier() {
+  for (const auto &[of, level] : {std::pair{"a carrier at 3 MHz", 3.f}, std::pair{"... 0.5 MHz", 0.5f},
+                                  std::pair{"... the tip", kTip}, std::pair{"... under it", -4.f}})
+    bursts_show_the_rows_before(of, 1, [&](Signal &s, double t0, double t1, uint64_t) {
+      bare_carrier(s, t0, t1, level);
+    });
 }
 
 // A moving picture with the same bursts, and a dropout of a frame: every row of a picture is the clean one's or the
@@ -325,6 +352,47 @@ static void a_busy_picture_with_a_clean_sync_is_not_torn() {
   CHECK(noisy.torn.rows_torn() == 4u * kRows);
 }
 
+// A line without a sync is one of a bare carrier's only if nothing else is on it either. A black picture has its syncs,
+// and a line of picture whose sync was lost has its picture: a weak signal's sync tip goes first, by itself, and what
+// is left is worth showing. A flat line is held whatever level it is at, with some noise on it, and however many there
+// are, for as long as is set: a transmitter that loses its camera shows what it sends from then on.
+static void a_line_with_nothing_on_it_is_not_the_cameras() {
+  Noise nz{0xf1a7};
+  const auto noisy = [&](std::vector<float> d, double sd) {
+    for (float &x : d) x += static_cast<float>(nz.normal2(sd).first);
+    return d;
+  };
+  const auto flat = [](float level) { return std::vector<float>(static_cast<size_t>(kT), level); };
+  const auto no_sync = [](float level) {
+    std::vector<float> d = a_line(level);
+    std::fill(d.begin(), d.begin() + std::lround(4.7 * kUs), kBlank);
+    return d;
+  };
+  // a line in ten of these, and then every one: the rows held in a field of each
+  const auto held = [&](const std::function<std::vector<float>()> &line) {
+    Rule r;
+    for (int f = 0; f < 2; f++) r.field(f, [&](int) { return noisy(a_line(kGrey), 0.2); });
+    const int some = r.field(0, [&](int k) { return k % 10 == 5 ? line() : noisy(a_line(kGrey), 0.2); });
+    std::vector<int> all;
+    for (int f = 0; f < 6; f++) all.push_back(r.field(f % 2, [&](int) { return line(); }));
+    all.insert(all.begin(), some);
+    return all;
+  };
+  constexpr int kSome = 2 * ((kRows + 4) / 10);  // (the row after each is held with it)
+  for (const float level : {3.f, 0.5f, kBlank, kTip, -4.f}) {
+    const std::vector<int> n = held([&] { return noisy(flat(level), 0.3); });
+    // (those held in the first of these fields have had one of their two frames)
+    const bool ok = n == std::vector{kSome, kRows, kRows, kRows - kSome, kRows, 0, 0};
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  flat at %.1f MHz: held one in ten %d, then %d %d %d %d %d %d\n", level, n[0], n[1], n[2],
+                   n[3], n[4], n[5], n[6]);
+  }
+  const std::vector<int> none(7, 0);
+  for (const float level : {kBlank, kGrey, 4.f}) CHECK(held([&] { return noisy(a_line(level), 0.3); }) == none);
+  for (const float level : {kGrey, 4.f}) CHECK(held([&] { return noisy(no_sync(level), 0.3); }) == none);
+}
+
 // The lines are read off the decoder's rings where the output is in those as it is (with the comb filter), and off a
 // ring of its own where it is not: either way the same rows are torn and held. Where it goes from the one to the other
 // in the middle of a line, that line is not measured, and is not torn for what the rings had in its place.
@@ -468,11 +536,13 @@ static void a_torn_line_leaves_the_others_colours() {
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(a_burst_shows_the_rows_before),
+    KP_CASE(so_does_one_of_a_bare_carrier),
     KP_CASE(a_held_row_is_the_last_picture_shown),
     KP_CASE(rows_not_drawn_stay_as_shown),
     KP_CASE(a_clean_picture_is_never_held),
     KP_CASE(a_dropout_is_held_as_many_frames_as_set),
     KP_CASE(a_busy_picture_with_a_clean_sync_is_not_torn),
+    KP_CASE(a_line_with_nothing_on_it_is_not_the_cameras),
     KP_CASE(either_ring_says_the_same),
     KP_CASE(a_line_known_to_be_noise_is_torn),
     KP_CASE(many_torn_rows_are_a_weak_signals),

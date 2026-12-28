@@ -12,8 +12,8 @@
 //    a 63 us line that agree so by chance: once in hours of pure noise, and then the fold does not show a pulse,
 //    and the lock is given up again: LineHold::lost.)
 // Neither changes anything: the decoder does what they say (video.cpp: acquire).
-// fpvDROID: and later, while the lock is poor, whether the signal is plainly the other way up from how it was
-// acquired, by the first way's score (UpsideDown).
+// fpvDROID: and later, while the lock is poor, whether the signal is plainly another than it was acquired as, the other
+// way up or of the other standard, by the first way too (Misread).
 #pragma once
 #include <cstddef>
 #include <optional>
@@ -63,42 +63,45 @@ std::optional<FoldLock> acquire_by_fold(const std::vector<float> &buf, size_t cn
 // way found.
 float stretch_mean(const std::vector<float> &buf, size_t cnt);
 
-// fpvDROID: a signal acquired upside down. A VTX that was just powering up passed the first way with its sync at the
-// wrong end (2026-12-06: "sync high end ... score 0.44", where the same VTX had scored 0.97 the right way up); once
-// its picture was there, the grid found the picture's bright parts for pulses, re-phased from one to the next, and
-// neither found the hsync nor gave up: a grey flicker until the channel was changed. So while the lock is poor (few
-// lines find their hsync), a stretch of the sync path as long as acquisition's is scored the first way, both ways
-// up, every kEveryS: when the other way up scores kPlain or more, and better than the decoder's, the signal is
-// plainly upside down from how the decoder has it, and it is acquired again. The right way up, a clean signal scores
-// 0.95 and over (0.91 with the carrier 9 dB over the noise); a weak one held the right way up scored 0.02 to 0.14
-// the other way, and noise nothing either way. (A signal too noisy for kPlain loses its lock all the same, after half
-// a second with nothing showing the grid right: LineHold::lost.) Every kStep-th sample is kept: the sync path is a
-// 1 MHz low-pass, and steps of 0.2 us are fine enough for pulses of 3 to 6.5 us a line apart (the scores above came
-// out within 0.09 of those of every sample). On a weak recording, scored about once a second, it did not show in the
-// decoder's time; a clean lock is never poor, and never scored.
-class UpsideDown {
+// fpvDROID: a signal that is plainly another than the decoder has it for. While the lock is poor (few lines find their
+// hsync), a stretch of the sync path as long as acquisition's is read the first way, both ways up, every kEveryS; when
+// what it shows best scores kPlain or more, and is not what the decoder has, the signal is acquired again. It is one of
+// two:
+//  - Upside down. A VTX that was just powering up passed the first way with its sync at the wrong end (2026-12-06:
+//    "sync high end ... score 0.44", where the same VTX had scored 0.97 the right way up); once its picture was there,
+//    the grid found the picture's bright parts for pulses, re-phased from one to the next, and neither found the hsync
+//    nor gave up: a grey flicker until the channel was changed.
+//  - Of the other standard: another camera on the channel. Held on the last one's lines, the lock was lost only once
+//    nothing had shown the grid to be right for as long as it had lasted, 3 to 5 s later. (The levels are the stretch's
+//    own: the kept ones went with whatever the fold of lines of the wrong length showed. Where the lines are followed
+//    all the same, at the other standard's length, the lock is not poor, and that length says it:
+//    Decoder::check_lost.)
+// The right way up, a clean signal scores 0.95 and over (0.91 with the carrier 9 dB over the noise); a weak one held
+// the right way up scored 0.02 to 0.14 the other way, and noise nothing either way. (A signal too noisy for kPlain
+// loses its lock all the same, after half a second with nothing showing the grid right: LineHold::lost.) Every sample is
+// read, as acquisition does. (Every fourth one does for the polarity, and those scores are of such. But a line period that
+// lost banks have put wrong is known by being a few samples off, period_far_apart, and a few of those were more than the
+// two standards are apart: with a bank in ten lost, PAL was plainly NTSC in four looks of ten.) On a weak recording,
+// scored about once a second, it did not show in the decoder's time; a clean lock is never poor, and never scored.
+class Misread {
 public:
   static constexpr float kPlain = 0.8f;
   static constexpr double kEveryS = 0.5;
-  static constexpr int kStep = 4;
-  struct Scores {
-    float own, other;  // the polarity the decoder has, and the other one (0: no pulses a line apart)
-  };
 
-  // fs: the sync path's rate
-  explicit UpsideDown(double fs);
-  // The sync path's next cnt samples. poor: the lock is poor now (nothing is collected while it is not); sign: the
-  // polarity the decoder has. When a stretch is in: how it scores either way up, if the other way is plainly the
-  // better one.
-  std::optional<Scores> feed(const float *m, size_t cnt, bool poor, float sign);
+  // fs: the sync path's rate. force_invert, std_force: as acquisition has them (DecoderOpts)
+  Misread(double fs, bool force_invert, int std_force);
+  // The sync path's next cnt samples. poor: the lock is poor now (nothing is collected while it is not); sign, std: the
+  // polarity and the standard the decoder has. When a stretch is in: what it plainly is, if that is another.
+  std::optional<PulseLock> feed(const float *m, size_t cnt, bool poor, float sign, const VideoStd *std);
   // Acquisition: nothing collected before it carries over.
   void restart() { _n = 0; }
 
 private:
-  double _fs;               // of what is kept: the sync path's rate over kStep
-  std::vector<float> _buf;  // what is kept of the stretch (kAcqS) ...
+  double _fs;
+  bool _force_invert;
+  int _std_force;
+  std::vector<float> _buf;  // the stretch (kAcqS) ...
   size_t _n = 0;            // ... so far
-  size_t _skip = 0;         // the next sample to keep is so many into the next cnt
   uint64_t _wait = 0;       // samples of the sync path still to pass over before the next stretch
 };
 

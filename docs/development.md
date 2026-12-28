@@ -151,7 +151,9 @@ it, a picture that has stopped), full size or in the preview, colour bars show t
   `PictureOpts::hold_frames`, `native/dsp/torn_lines.h`) shows a line torn by a short burst of interference (noise in its
   blanking and across a stretch of its picture, as a Wi-Fi beacon makes) as the picture before had it, one frame or
   two in a row at most, as set (two by default), while such lines are rare, so a weak signal's noise is still shown
-  as it is; a line that is noise from end to end (a dropout) is held the same way however many there are. The picture
+  as it is; a line that is noise from end to end (a dropout) is held the same way however many there are, and so is one
+  with nothing on it, no sync pulse and no picture (a stronger carrier that is not modulated, as a transmitter's that is
+  just coming on: a flat bar across the picture). The picture
   before is the other field's, a 60th of a second old. A line with samples lost shows it too, with this off as well.
   Off saves its share of the decoding (on a PC about a tenth). **Auto levels** (on by default, no delay;
   `PictureOpts::auto_levels`, `native/dsp/picture_levels.h`) draws the camera's own darkest and brightest, learned from the picture on a clean

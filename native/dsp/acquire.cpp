@@ -149,8 +149,7 @@ std::optional<PulseLock> acquire_by_pulses(const std::vector<float> &buf, size_t
     KP_LOGD("video acq: sign %+.0f tip %.2f blank %.2f, %zu pulses, score %.2f", sign, s->levels.tip, s->levels.blank,
             s->pulses, s->score);
     if (!(s->score > (best ? best->by.score : 0))) continue;  // (over 0: some came a line apart, so there is a T_us)
-    const bool ntsc = std::fabs(s->T_us - kNtsc.T_us) < std::fabs(s->T_us - kPal.T_us);
-    best = PulseLock{sign, *s, std_force ? std_now : ntsc ? &kNtsc : &kPal, s->T_us * 1e-6 * fs};
+    best = PulseLock{sign, *s, std_force ? std_now : &nearest_std(s->T_us), s->T_us * 1e-6 * fs};
   }
   return best;
 }
@@ -223,30 +222,25 @@ float stretch_mean(const std::vector<float> &buf, size_t cnt) {
   return k ? static_cast<float>(sum / static_cast<double>(k)) : 0.f;
 }
 
-UpsideDown::UpsideDown(double fs) : _fs(fs / kStep), _buf(static_cast<size_t>(kAcqS * fs / kStep), 0.f) {}
+Misread::Misread(double fs, bool force_invert, int std_force)
+    : _fs(fs), _force_invert(force_invert), _std_force(std_force), _buf(static_cast<size_t>(kAcqS * fs), 0.f) {}
 
-std::optional<UpsideDown::Scores> UpsideDown::feed(const float *m, size_t cnt, bool poor, float sign) {
+std::optional<PulseLock> Misread::feed(const float *m, size_t cnt, bool poor, float sign, const VideoStd *std) {
   const size_t waited = static_cast<size_t>(std::min<uint64_t>(_wait, cnt));
   _wait -= waited;
   if (!poor) {
     _n = 0;
     return std::nullopt;
   }
-  size_t i = waited + (_n > 0 ? _skip : 0);  // (a stretch begun goes on a kStep from its last sample)
-  for (; i < cnt && _n < _buf.size(); i += kStep) _buf[_n++] = m[i];
-  _skip = i - std::min(i, cnt);
+  const size_t take = std::min(cnt - waited, _buf.size() - _n);
+  std::copy_n(m + waited, take, _buf.data() + _n);
+  _n += take;
   if (_n < _buf.size()) return std::nullopt;
   _n = 0;
-  _wait = static_cast<uint64_t>(kEveryS * _fs * kStep);
-  // as acquisition scores it (video.cpp: acquire)
-  auto score = [&](float sgn) {
-    const std::optional<PulseScore> ps = score_pulses(_buf, _buf.size(), _fs, sgn);
-    return ps ? ps->score : 0.f;
-  };
-  const Scores s{score(sign), score(-sign)};
-  KP_LOGD("video: the lock is poor: it scores %.2f the way up it was acquired, %.2f the other", s.own, s.other);
-  if (s.other >= kPlain && s.other > s.own) return s;
-  return std::nullopt;
+  _wait = static_cast<uint64_t>(kEveryS * _fs);
+  const std::optional<PulseLock> p = acquire_by_pulses(_buf, _buf.size(), _fs, _force_invert, _std_force, std);
+  if (!p || p->by.score < kPlain || (p->sign == sign && p->std == std)) return std::nullopt;
+  return p;
 }
 
 }  // namespace kp

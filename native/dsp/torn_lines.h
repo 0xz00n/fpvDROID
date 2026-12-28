@@ -6,10 +6,15 @@
 // such blocks of ~4.2 us (a few samples out in each, or known to the front end to be noise more than signal:
 // Demodulated::noisy); a line whose tip and back porch are both clean (each within a
 // depth of its mean) is no torn line however busy its picture (a bright sky, a lamp shone into the camera), and
-// gets kCleanMost at most. A row is held from kBurstBegin on (kBurstGoesOn on the row after a torn one), up to as
-// many frames in a row as the setting says, while fewer than kBurstLines of the last few hundred rows were torn: more
-// is a weak signal, whose noise is shown as it is. A row that is noise from end to end (a dropout) is held whatever
-// the count.
+// gets kCleanMost at most. A stronger carrier with nothing on it (a transmitter that is just coming on, say) is no
+// noise at all: the discriminator reads its frequency, and the lines were a flat bar across the picture. Nothing of the
+// camera's is on such a line, not its sync pulse either (flat), and it counts as noise from end to end. (That a
+// line without a sync is not the camera's is from tinkerglass's analog mod for the DJI Goggles 3,
+// tinkerglass-org/tinkerglass-mod-analog, AGPL-3.0: the idea only, written anew. It holds any line without one; here a
+// weak signal's, which loses its sync tip before its picture, is shown for what is on it.) A row is held from
+// kBurstBegin on (kBurstGoesOn on the row after a torn one), up to as many frames in a row as the setting says, while
+// fewer than kBurstLines of the last few hundred rows were torn: more is a weak signal, whose noise is shown as it is.
+// A row that is noise from end to end (a dropout, a bare carrier) is held whatever the count.
 //
 // The decoder draws a held row beside the picture and not into it (Decoder::row_to_draw), so this keeps no pixels:
 // the rows of the picture before are the frames' own to keep (FieldFrames, deinterlace.h).
@@ -56,12 +61,13 @@ private:
   static constexpr uint8_t kCleanMost = 2, kBurstBegin = 5, kBurstGoesOn = 3;
   static constexpr int kBurstLines = 32;
   static constexpr double kBlockUs = 4.2;
+  static constexpr float kFlat = 0.5f;  // of the sync's depth: a line's blocks no further apart are at one level
   // The ring of the discriminator's output: a line is measured as it ends, a piece of samples already kept past it,
   // so some lines' worth is plenty.
   static constexpr size_t kMask = 8191;
 
   // What line() makes of a line: its longest run of noisy blocks (0: not known, or none), and whether that is the
-  // line from end to end.
+  // line from end to end (every block of it but one, at most).
   struct LineNoise {
     uint8_t run = 0;
     bool whole = false;
@@ -74,7 +80,8 @@ private:
 
   // Nothing kept: no row is held until it has been drawn again, and no line is measured on samples from before.
   void forget();
-  uint8_t run_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
+  LineNoise noise_of(const SampleRings &R, double ls, double T, float sign, LevelPair lv);
+  bool flat(const float *x, int64_t cnt, float span) const;
 
   double _fs;
   int _most = 0;  // set_frames()

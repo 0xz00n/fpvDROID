@@ -107,7 +107,7 @@ The rest are in two sections. Tap a heading to open or close it.
 |---|---|---|
 | Comb filter | A sharper picture with no rainbow fringes on text and fine detail | On |
 | Smooth lines | A steady picture with clean diagonals instead of stair steps | On |
-| Hide static rows | Rows torn by interference, or lost in a short dropout, show the previous frame, for 1 or 2 frames at most. Off saves processing | 2 frames |
+| Hide static rows | Rows torn by interference, blanked by another transmitter coming on, or lost in a short dropout, show the previous frame, for 1 or 2 frames at most. Off saves processing | 2 frames |
 | Auto levels | Adjust the white/black point based on the video feed, increases contrast without clipping | On |
 | Noise filter | Reduces colour speckle and grain. Needs the comb filter. Off saves processing | On |
 | Weak signal recovery | Brings shapes back out of the static when the signal is weak, a little softer. Off saves processing | On |

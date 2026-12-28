@@ -459,6 +459,33 @@ inline double bars_off(const Picture &p, const Tv &tv) {
   return off;
 }
 
+// One signal after the other, in one stream
+inline Signal then(Signal a, const Signal &b) {
+  a.d.insert(a.d.end(), b.d.begin(), b.d.end());
+  return a;
+}
+// One camera's bars and then another's, on one channel: the first cut off somewhere in a field, the second begun
+// somewhere in one of its own, and `gap` seconds of noise between them
+struct TwoCameras {
+  Signal s;
+  double at;  // when the second one's begin (s)
+};
+inline TwoCameras two_cameras(const Tv &a, double gap, const Tv &b) {
+  Signal s = bar_video(a, 1.6031);
+  if (gap > 0) s = then(std::move(s), faded(video(gap, on_the_grid, nullptr), 0, gap, 0, 4));
+  const double at = static_cast<double>(s.d.size()) / kFs;
+  Signal second = bar_video(b, 0.9113);
+  second.d.erase(second.d.begin(), second.d.begin() + std::lround(0.0113 * kFs));
+  return {then(std::move(s), second), at};
+}
+// When the first of the pictures is a standard's by its size, and every one after it (seconds; none: 1e9)
+inline double from_when(const std::vector<Picture> &pics, const VideoStd &std) {
+  const size_t bytes = static_cast<size_t>(kPictureWidth) * std.window.frame_lines() * 4;
+  double at = 1e9;
+  for (size_t i = pics.size(); i-- > 0 && pics[i].px.size() == bytes;) at = pics[i].times.t_first - kT0;
+  return at;
+}
+
 // A wave of `cycles` cycles a line (on the samples' clock) added to the signal over [from_us, to_us) of the line
 // that begins at start, as far as that lies inside the signal.
 inline void wave(Signal &s, double start, double from_us, double to_us, double cycles, double amp, double ph) {

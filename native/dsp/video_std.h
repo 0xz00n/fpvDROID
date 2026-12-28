@@ -62,6 +62,9 @@ constexpr PictureWindow bt601_window(int lead, int first_line, int lines, int li
 // by 1 to 8.
 inline constexpr VideoStd kNtsc{63.5556, 262, 315e6 / 88, 100.f / 40, bt601_window(122, 18, 242, 2, 240), "NTSC"};
 inline constexpr VideoStd kPal{64.0, 312, 4.43361875e6, 700.f / 300, bt601_window(132, 22, 288, 1, 288), "PAL"};
+// The standard whose lines are the nearer in length to T_us microseconds: they are 0.44 us apart, and a camera's
+// crystal has its lines to a hundredth of that.
+constexpr const VideoStd &nearest_std(double T_us) { return T_us < 0.5 * (kNtsc.T_us + kPal.T_us) ? kNtsc : kPal; }
 static_assert(kNtsc.field_hz() > 59.9395 && kNtsc.field_hz() < 59.9405 && kPal.field_hz() == 50);
 
 }  // namespace kp

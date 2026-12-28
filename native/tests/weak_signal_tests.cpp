@@ -940,7 +940,7 @@ static void a_signal_upside_down_is_the_same_picture() {
 // there, the grid found the picture's bright parts for pulses, re-phased from one to the next, and the lock was never
 // given up: a grey flicker until the channel was changed. Here the first 0.1 s of a clean signal in colour are
 // upside down (acquired as such, rightly), and the rest upright: the decoder sees that it is plainly the other way up
-// now (UpsideDown, acquire.h), acquires it again within a few tenths of a second, and from half a second on every
+// now (Misread, acquire.h), acquires it again within a few tenths of a second, and from half a second on every
 // picture is there, in its place, the last 8 the upright signal's to a rounding.
 static void acquired_upside_down_then_upright() {
   const double above = 1.5, tuned = above - 1.0;  // as above

@@ -1,6 +1,6 @@
 // kp_first_lock_tests: how soon a weak signal's lock has a picture, and that it is in its place (ctest: "first_lock.*"):
-// the vertical sync by the fields before (vert_sync.h), by itself and in the decoder. What it shares with the
-// decoder's other test programs is in decoder_tests.h.
+// the vertical sync by the fields before (vert_sync.h), by itself and in the decoder; and how soon a camera of the
+// other standard has one. What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_first_lock_tests              every case; exits 1 if any fails
 //   kp_first_lock_tests NAME...      those cases alone (--list: their names), as ctest runs them: an entry a case
@@ -200,12 +200,41 @@ static void a_field_moved_is_no_picture() {
   }
 }
 
+// ---------------------------------------------------------------------------------------- the other standard
+// A camera of the other standard on the same channel: its picture is there within 0.2 s, in its own size and its own
+// colours, clean or noisy; within 0.85 s with noise between the two, which the decoder looks at every half a second
+// (Misread). (By the lock alone, which is lost only once nothing has shown the grid to be right for as long as it had
+// lasted, an NTSC camera had its picture after 3 to 5 seconds, or here with noise between the two after one, and a PAL
+// one was drawn as NTSC for good: its lines were followed.) With banks lost as well: lost_samples_tests.cpp.
+static void a_camera_of_the_other_standard() {
+  for (const auto &[a, b] : {std::pair{&kNtscTv, &kPalTv}, std::pair{&kPalTv, &kNtscTv}})
+    for (const bool gap : {false, true})
+      for (const float sd : {0.f, 0.6f}) {
+        auto [s, at] = two_cameras(*a, gap ? 0.5 : 0, *b);
+        if (sd > 0) s = faded(std::move(s), 0, 9, 1, sd);
+        const Watched w = watched(s, kComb);
+        const double late = from_when(w.pics, b->std) - at;
+        const double off = w.pics.empty() || late > 1 ? 1e9 : bars_off(w.pics.back(), *b);
+        const bool ok = late < (gap ? 0.85 : 0.2) && off < 25;
+        CHECK(ok);
+        if (shown(ok))
+          std::fprintf(stderr, "  %s, then %s%s, noise %.1f: its first picture after %.0f ms, the last one's bars "
+                       "off by %.0f\n",
+                       a->std.name, gap ? "0.5 s of noise and " : "", b->std.name, sd, 1e3 * std::min(late, 99.), off);
+      }
+  // ... but not where the standard is given (DecoderOpts::std_force): it stays that one's
+  const Signal s = then(bar_video(kNtscTv, 0.4), bar_video(kPalTv, 0.4));
+  const std::vector<Picture> forced = watched(s, kComb, nullptr, DecoderOpts{.std_force = 1}).pics;
+  CHECK(!forced.empty() && from_when(forced, kNtsc) < 0.1);
+}
+
 // Every case, in the order they are run in (cases.h; ctest has an entry for each: native/CMakeLists.txt).
 static const TestCase kCases[] = {
     KP_CASE(the_vertical_sync_by_the_fields_before),
     KP_CASE(a_weak_signals_first_pictures),
     KP_CASE(first_pictures_with_the_levels_wrong),
     KP_CASE(a_field_moved_is_no_picture),
+    KP_CASE(a_camera_of_the_other_standard),
 };
 
 int main(int argc, char **argv) {

@@ -1,7 +1,8 @@
 // kp_lost_samples_tests: samples lost on the way to the decoder, which it is told of (Demodulated::cut) (ctest:
 // "lost_samples.*"). What the decoder shows of a signal made here with banks lost from it as a phone's USB lost
-// them: its grid and its fields, a still and a moving picture's rows, the colours, and holes while it acquires. Banks
-// handed on short, with holes in them: the same, and how far the holes reach. And a stream started again.
+// them: its grid and its fields, a still and a moving picture's rows, the colours, holes while it acquires, and a camera
+// of the other standard. Banks handed on short, with holes in them: the same, and how far the holes reach. And a stream
+// started again.
 // What it shares with the decoder's other test programs is in decoder_tests.h.
 //
 //   kp_lost_samples_tests              every case; exits 1 if any fails
@@ -27,31 +28,31 @@
 // (0.2 s: the fields' rhythm is known by then, which begins a field whose vertical sync is lost), of every 17 the
 // 6th lost, of every 97 the 51st to the 54th. told: the decoder is told of each hole before the bank after it
 // (Demodulated::cut), as the app's watch tells it; else the stream is joined over it, as it was before. Its finished
-// pictures (checked to come out in order down the picture, strips or not) and its counts.
+// pictures (checked to come out in order down the picture, strips or not) and its counts. (size: of a bank, samples)
 constexpr size_t kBank = 8192, kLostFrom = 500;
 static bool bank_lost(size_t bank, size_t from) {
   return bank >= from && (bank % 17 == 5 || (bank % 97 >= 50 && bank % 97 < 54));
 }
 static Watched banks_lost(const Signal &s, PictureOpts p, bool told, size_t from = kLostFrom,
-                          bool (*is_lost)(size_t bank, size_t from) = bank_lost) {
+                          bool (*is_lost)(size_t bank, size_t from) = bank_lost, size_t size = kBank) {
   Watched w;
   int next_y = 0;
   bool order_ok = true;
   FrontEnd fe(kFs, 0, [&](const Frame &f) {
     order_ok &= f.y0 == next_y && f.y1 > f.y0 && f.y1 <= f.height && (p.strips || f.finished());
     next_y = f.finished() ? 0 : f.y1;
-    if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), {}});
+    if (f.finished()) w.pics.push_back(Picture{std::vector<uint8_t>(f.data, f.data + size_t(f.width) * f.height * 4), f.times});
   }, DecoderOpts{}, p);
   Demodulated block;
   uint64_t lost = 0;
-  for (size_t bank = 0; bank * kBank < s.d.size(); bank++) {
+  for (size_t bank = 0; bank * size < s.d.size(); bank++) {
     if (is_lost(bank, from)) {
-      lost += kBank;
+      lost += size;
       continue;
     }
     block.cut.lost = told ? std::exchange(lost, 0) : 0;
-    block.d.assign(s.d.begin() + bank * kBank, s.d.begin() + std::min(s.d.size(), (bank + 1) * kBank));
-    block.t_end = kT0 + static_cast<double>(bank * kBank + block.d.size() - 1) / kFs;
+    block.d.assign(s.d.begin() + bank * size, s.d.begin() + std::min(s.d.size(), (bank + 1) * size));
+    block.t_end = kT0 + static_cast<double>(bank * size + block.d.size() - 1) / kFs;
     fe.decode(block);
   }
   w.st = fe.stats();
@@ -194,6 +195,25 @@ static void many_lost_banks_while_acquiring() {
         std::fprintf(stderr, "  %s, a bank in %zu lost from the start: %s, %llu acquisitions, %llu re-phases\n",
                      tv->std.name, every, st.std_name, (unsigned long long)st.acquisitions, (unsigned long long)st.rephases);
     }
+  }
+}
+
+// ... and a camera of the other standard, after half a second of noise, as soon as with no bank lost, or nearly: the fresh
+// look at the signal while the lock is poor (Misread, acquire.h) tells it by its line period too. A bank in ten lost here is
+// one in every 32 lines, at 40 MS/s, where a bank is 4096 samples of the discriminator's output: each two hsyncs that far
+// apart have a hole between them, and it puts them 0.4 us a line nearer to each other. (Read off every fourth sample, PAL
+// was NTSC still, and had no picture in the 0.9 s it is there for.)
+static void a_camera_of_the_other_standard_through_lost_banks() {
+  const auto one_in_ten = [](size_t bank, size_t) { return bank % 10 == 5; };
+  for (const auto &[a, b] : {std::pair{&kNtscTv, &kPalTv}, std::pair{&kPalTv, &kNtscTv}}) {
+    const auto [s, at] = two_cameras(*a, 0.5, *b);
+    const Watched w = banks_lost(s, kComb, true, 0, one_in_ten, 4096);
+    const double late = from_when(w.pics, b->std) - at, off = late > 1 ? 1e9 : bars_off(w.pics.back(), *b);
+    const bool ok = late < 0.4 && off < 25;
+    CHECK(ok);
+    if (shown(ok))
+      std::fprintf(stderr, "  %s, then 0.5 s of noise and %s, a bank in ten lost: its first picture after %.0f ms, the "
+                   "last one's bars off by %.0f\n", a->std.name, b->std.name, 1e3 * std::min(late, 99.), off);
   }
 }
 
@@ -381,6 +401,7 @@ static const TestCase kCases[] = {
     KP_CASE(a_noisy_signals_colour_runs_on_over_lost_rows),
     KP_CASE(lost_banks_while_acquiring),
     KP_CASE(many_lost_banks_while_acquiring),
+    KP_CASE(a_camera_of_the_other_standard_through_lost_banks),
     KP_CASE(a_banks_holes_keep_the_grid),
     KP_CASE(a_banks_holes_while_acquiring),
     KP_CASE(holes_reach_no_further_than_told),
