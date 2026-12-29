@@ -267,8 +267,8 @@
     <string name="usb_check_phone_slow">The phone can\'t keep up with %1$d MS/s.</string>
     <string name="usb_check_phone_slow_rate">Set SDR sample rate to 20.</string>
     <string name="usb_check_phone_slow_best">Set Diversity to Best.</string>
-    <string name="usb_check_neither">Neither rate holds up. Try another OTG adapter or cable with no hub, or another phone.</string>
-    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s drops less. Try another OTG adapter or cable with no hub, or another phone.</string>
+    <string name="usb_check_neither">Neither rate holds up. Try another OTG adapter or cable, a USB 3 hub in between (or none, if there is one), or another phone.</string>
+    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s drops less. Try another OTG adapter or cable, a USB 3 hub in between (or none, if there is one), or another phone.</string>
     <plurals name="usb_check_breaks">
         <item quantity="one">The USB connection broke %1$d time. Check the plug, or try another OTG adapter or cable.</item>
         <item quantity="other">The USB connection broke %1$d times. Check the plug, or try another OTG adapter or cable.</item>
