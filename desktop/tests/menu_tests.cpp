@@ -827,14 +827,15 @@ void the_tabs_stay_whatever_the_status_says() {
   }
 }
 
-// The sentences on other programs are whole over the tabs at the usual width and above it, with the longest name there is.
+// The sentences on other programs are whole over the tabs at the usual width and above it, with the longest name there is,
+// and so is the one on an adapter that keeps dropping off.
 // (In a narrower menu their end may be under the pointer, and on the Signal tab.)
 void what_is_said_of_other_programs_fits() {
   const std::string longest = "A program with a name of forty characters";
   const std::string now = tr(Txt::status_waiting_action);
   const std::vector<std::pair<std::string, std::string>> all = {
       {tr(Txt::link_in_use), now}, {tr(Txt::link_in_use_by, {"Google Chrome"}), now}, {tr(Txt::overload_by, {longest, 100}), ""},
-      {"HDZero 960x720p60 · 60 fps · 27 dB\n" + tr(Txt::status_usb_loses), ""}};
+      {tr(Txt::link_keeps_dropping), now}, {"HDZero 960x720p60 · 60 fps · 27 dB\n" + tr(Txt::status_usb_loses), ""}};
   for (const float width : {380.f, 440.f, 520.f, 640.f})
     for (const auto &[words, action] : all) {
       Stand d;

@@ -129,7 +129,7 @@
     <string name="status_in_use">Adapter in use</string>
     <string name="link_in_use_by">%1$s is using the adapter. Once you close it, the radio starts by itself.</string>
     <!-- the status, with Trying again: as soon as it is opened it is gone and back, over and over -->
-    <string name="link_keeps_dropping">The adapter keeps dropping off USB. Plug it straight into a USB 3 port of the computer, with no hub.</string>
+    <string name="link_keeps_dropping">The adapter keeps dropping off USB. Plug it straight into a USB 3 port, with no hub or USB-C adapter.</string>
 
     <!-- set-up on Windows: the adapter has Windows' own Wi-Fi driver, or Realtek's -->
     <string name="status_driver">Driver needed</string>

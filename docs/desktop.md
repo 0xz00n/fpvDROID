@@ -176,8 +176,9 @@ The line at the top of the menu says what is wrong and what to do about it. Beyo
 
 - **USB 2.0 in red, or HDZero needs USB 3.** Unplug the adapter and plug it into another USB 3 port, with no hub or
   extension.
-- **The adapter keeps dropping off USB.** Plug it straight into a USB 3 port of the computer, with no hub or extension. It is
-  opened again each time it comes back, so the picture may still come.
+- **The adapter keeps dropping off USB.** Plug it straight into a USB 3 port of the computer, with no hub or extension. A
+  USB-C to USB-A adapter can be the cause too: use a USB-A port if the computer has one, else try another such adapter. The
+  Wi-Fi adapter is opened again each time it comes back, so the picture may still come.
 - **Adapter in use.** Another program has it open: Play RX, a page in a browser, or on Linux a virtual machine. Only one can
   have it at a time. Close that program or page, and the radio starts by itself within a few seconds. fpvDROID names the
   program where the system lets it look: not one that runs as administrator or for another user, and none on a Mac. Of two

@@ -19,11 +19,11 @@ const char *name(LinkState s) {
 }
 struct ChipEngine : FakeEngine {
   std::function<std::string(const Adapter &)> on_switch;
-  std::function<bool(const Adapter &)> drops_off;  // ... in the middle of its open
+  std::function<std::string(const Adapter &)> drops_off;  // ... in the middle of its open, which fails with this ("": no)
   std::function<bool(const Adapter &)> held;       // another program has it
   std::string open(const Adapter &a) override {
     if (held(a)) open_results.push_front("permission denied opening the adapter (udev rule missing?)");
-    if (drops_off(a)) open_results.push_front("rtw_read: iostream stream error");
+    if (const std::string error = drops_off(a); !error.empty()) open_results.push_front(error);
     return FakeEngine::open(a);
   }
   std::string usb3_switch(const Adapter &a) override {
@@ -62,7 +62,7 @@ struct Fuzz {
   int64_t t0 = 0;
   bool tell_after = false, raced = false;  // the bus tells of a leaving before the call that caused it is back
   bool tell_late = false;                  // ... and after it
-  bool hubs = false;  // it is behind hubs: two in three times it drops off as it is opened, and is back at once
+  bool hubs = false;  // it is behind hubs: two in three times it drops off as it is opened, and is back at once or in seconds
   bool both = false;  // two are there at USB 2 from the start, and the user picks one or the other while they switch
   bool one_key = false;  // the picker has had the two of them under one key
   bool warm = false;     // the first one is at USB 3 from the start, as after a restart of the app
@@ -100,19 +100,19 @@ struct Fuzz {
       }
       return "failed: adapter not found";
     };
-    engine.drops_off = [this](const Adapter &a) {
-      if (!hubs || r(3) == 0) return false;
+    engine.drops_off = [this](const Adapter &a) -> std::string {
+      if (!hubs || r(3) == 0) return "";
       for (Dev &d : devs) {
         if (!d.present || d.adapter().key() != a.key()) continue;
         d.present = false, d.dropped = true, d.ok_at = -1;
-        d.back_at = system.now + 50 + r(300);
+        d.back_at = system.now + 50 + r(r(5) ? 300 : 6000);
         if (r(4) == 0) d.usb3 = d.tried = false;  // (its power dipped)
         say("drops off " + a.key());
         bus(false);
         (r(3) ? tell_after : tell_late) = true;
-        return true;
+        return r(8) ? "rtw_read: iostream stream error" : "claim failed (adapter busy?)";
       }
-      return false;
+      return "";
     };
     settings.update([&](Settings &s) { s.channel_mhz = 5760, s.band = 'F'; });
     t0 = system.now;

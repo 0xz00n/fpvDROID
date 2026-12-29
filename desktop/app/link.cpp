@@ -84,7 +84,7 @@ void Link::set(LinkStatus s) {
   if (s.state != LinkState::Setup) _setup_failed.clear();
   if (s.state == LinkState::Setup || s.state == LinkState::Failed) _drops = 0;  // (there is something else to say)
   // One status holds for an adapter that keeps dropping off, while it goes, comes, switches and is opened over and over.
-  if (_drops >= kDropAdviceCount && s.state != LinkState::Running) {
+  if (keeps_dropping() && s.state != LinkState::Running) {
     const LinkState meanwhile = s.state;
     s = LinkStatus{};
     s.state = LinkState::Waiting;
@@ -354,7 +354,7 @@ void Link::open(LinkState how, const std::string &note) {
     _switch_requests = 0;  // unplugged: the next one found is asked for USB 3 afresh
     _given_back = false;
     if (std::exchange(_switch_deadline, 0) == 0) {
-      if (_drops > 0 && _back_by == 0) _back_by = now() + kDropBackMs;
+      if (_drops > 0 && _back_by == 0) _back_by = now() + (keeps_dropping() ? kKeepsDroppingBackMs : kDropBackMs);
       return set(LinkState::NoAdapter, _adapters.empty() || other ? "" : tr(Txt::status_other_adapter_detail));
     }
     there = find();  // (another there may take its place now)
@@ -421,7 +421,8 @@ void Link::open(LinkState how, const std::string &note) {
                   return await_switch();
                 }
                 _opened_at = now();
-                if (taken(l->error)) return in_use(a, l->error);
+                // (Windows may refuse one that is about to drop off as well)
+                if (taken(l->error) && !may_be_a_drop()) return in_use(a, l->error);
                 if (!l->error.empty()) return fail_later(tr(Txt::link_no_start), l->error);
                 // _failures is not forgotten yet: a radio that opens and then never streams is still failing
                 _ran = true;
@@ -496,10 +497,8 @@ void Link::await_switch() {
 // the first time, then every kRetryMs, and less often once it keeps failing. It never gives up: the cause may be a
 // loose plug.
 void Link::fail_later(const std::string &message, const std::string &cause) {
+  if (running() || !may_be_a_drop()) _drops = 0;  // (a radio that ran has another trouble, too)
   _failures++;
-  // The first may be one more drop that the bus has yet to tell of. A radio that ran, or an adapter that has been there
-  // since the last failure, has another trouble.
-  if (running() || _failures > 1) _drops = 0;
   log("link: " + message + (cause.empty() ? "" : " (" + cause + ")") + " (failure " + std::to_string(_failures) + ")");
   give_up();
   const bool persistent = _failures >= kPersistentFailures;
@@ -563,17 +562,18 @@ void Link::give_up() {
 void Link::detached() {
   count_drop();
   give_up();
-  _failures = 0;
   _switch_requests = 0;
   _losses.clear();
   set(LinkState::NoAdapter);
   connect();
 }
 
-// It has gone from the bus: unplugged, or dropped off, as its being back at once will tell (kDropBackMs).
+// It has gone from the bus: unplugged, or dropped off, as its being back soon will tell (kDropBackMs,
+// kKeepsDroppingBackMs). Whatever failed before that is over.
 void Link::count_drop() {
   const bool counts = just_opened();
   _drops = counts ? _drops + 1 : 0;
+  _failures = 0;
   if (opening()) _opened_at = now();
   log("adapter detached" + (counts ? " while or soon after it was opened (" + std::to_string(_drops) + " in a row)" : ""));
 }
