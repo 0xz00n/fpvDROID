@@ -119,7 +119,7 @@ static void the_picture_stays_in_its_place() {
   for (size_t i = 0; i < x.size(); i++) {
     const double t = static_cast<double>(i) / kFs, cnr = t < 0.5 || t > 1.0 ? 30 : 2;
     const auto [r, q] = noise.normal2(std::sqrt(0.5 / std::pow(10, cnr / 10)));
-    x[i] += cf(static_cast<float>(r), static_cast<float>(q));
+    x[i] += kCarrier * cf(static_cast<float>(r), static_cast<float>(q));
   }
   // the mean place of the edge over the pictures [from, to): where the mean row crosses half way
   const auto edge = [](const std::vector<Picture> &p, size_t from, size_t to) {
@@ -170,7 +170,8 @@ static void a_moment_without_a_signal_leaves_nothing_behind() {
           ph = std::remainder(ph + 2 * M_PI * (sent.d[(at + i) / 2] + kAbove) * 1e6 / kFs40, 2 * M_PI);
           const auto [r, q] = noise.normal2(sd);
           const double t = static_cast<double>(at + i) / kFs40, size = t > goes && t < goes + gone ? 0 : 1;
-          x[i] = cf(static_cast<float>(size * std::cos(ph) + r), static_cast<float>(size * std::sin(ph) + q));
+          x[i] = kCarrier *
+                 cf(static_cast<float>(size * std::cos(ph) + r), static_cast<float>(size * std::sin(ph) + q));
         }
         fe.demod(x.data(), x.size(), d);
         fe.decode(d);
@@ -211,7 +212,7 @@ static void a_signal_that_goes_is_back_at_once() {
     for (size_t i = 0; i < x.size(); i++) {
       const double t = static_cast<double>(i) / kFs;
       const auto [r, q] = noise.normal2(std::sqrt(0.5 / 100));  // (20 dB)
-      x[i] = (t > 0.5 && t < 0.5 + gone ? cf{} : x[i]) + cf(static_cast<float>(r), static_cast<float>(q));
+      x[i] = (t > 0.5 && t < 0.5 + gone ? cf{} : x[i]) + kCarrier * cf(static_cast<float>(r), static_cast<float>(q));
     }
     const Watched w = watch(x, kAbove, DecoderOpts{}, kFollowed);
     // the last half second's pictures, but for the first three of them
@@ -410,7 +411,7 @@ static void a_burst_is_known_by_the_block_it_is_in() {
   for (size_t at = 9000000; at + 700 < x.size(); at += 33367)  // (ten a field)
     for (size_t i = at; i < at + 600; i++) {
       const auto [r, q] = noise.normal2(3);
-      x[i] = cf(static_cast<float>(r), static_cast<float>(q));
+      x[i] = kCarrier * cf(static_cast<float>(r), static_cast<float>(q));
     }
   PictureOpts p = kFollowed;
   p.hold_frames = 2;

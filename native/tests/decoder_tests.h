@@ -507,8 +507,18 @@ inline Signal coloured(double seconds, double hue,
   });
 }
 
+// How large a carrier is in the streams made here, in the adapter's 12-bit counts (DecoderOpts::full_scale), as a good
+// signal's samples are. What a test adds to such a stream, noise or a burst, is to be as many times larger too.
+// In 16-bit floats (half.h: an arm64 core's) the size matters: two samples in a row of under half a count are too small
+// for the discriminator there, which reads them too near 0 MHz (discriminator.h: Angle::least). The adapter's are not,
+// its noise alone being ten counts. Those of a carrier of 1 were, wherever a second way took most of it off: a sync
+// 1.60 MHz deep read as 1.81 (sync_levels_tests.cpp: a_fade_by_two_ways_is_over_with_it).
+// (A power of two: 32-bit floats give the same numbers as with a carrier of 1.)
+constexpr float kCarrier = 256;
+
 // The signal on its carrier, as the adapter gives it: FM with the discriminator's output as its frequency, the
-// carrier `above` MHz over the stream's middle, and white noise `cnr_db` under the carrier (in the whole stream).
+// carrier kCarrier large and `above` MHz over the stream's middle, and white noise `cnr_db` under the carrier (in the
+// whole stream).
 // (the signal's levels here are the test signal's: sync tip at -2 MHz, white near +4)
 inline std::vector<cf> on_a_carrier(const Signal &s, double cnr_db, double above) {
   std::vector<cf> x(s.d.size());
@@ -518,7 +528,7 @@ inline std::vector<cf> on_a_carrier(const Signal &s, double cnr_db, double above
   for (size_t i = 0; i < x.size(); i++) {
     ph = std::remainder(ph + 2 * M_PI * (s.d[i] + above) * 1e6 / kFs, 2 * M_PI);
     const auto [nr, ni] = noise.normal2(sd);
-    x[i] = cf(static_cast<float>(std::cos(ph) + nr), static_cast<float>(std::sin(ph) + ni));
+    x[i] = kCarrier * cf(static_cast<float>(std::cos(ph) + nr), static_cast<float>(std::sin(ph) + ni));
   }
   return x;
 }

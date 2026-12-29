@@ -700,8 +700,8 @@ static void a_weak_signal_under_its_tuning_is_acquired() {
       br = static_cast<float>(a * br + (1 - a) * r2 * 4);
       bi = static_cast<float>(a * bi + (1 - a) * q2 * 4);
       const double ph = 2 * M_PI * 8e6 / kFs * static_cast<double>(i);
-      x[i] = cf(static_cast<float>(r), static_cast<float>(q)) +
-             cf(br, bi) * cf(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph)));
+      x[i] = kCarrier * (cf(static_cast<float>(r), static_cast<float>(q)) +
+                         cf(br, bi) * cf(static_cast<float>(std::cos(ph)), static_cast<float>(std::sin(ph))));
     }
     FrontEnd fe(kFs, 0, [](const Frame &) {}, DecoderOpts{}, PictureOpts{});
     Demodulated d;
@@ -897,7 +897,7 @@ static void a_signal_upside_down_is_the_same_picture() {
     for (size_t at = 5000000; at + 900 < up.size(); at += 250000)
       for (size_t i = at; i < at + 900; i++) {
         const auto [r, q] = burst.normal2(3);
-        up[i] = cf(static_cast<float>(r), static_cast<float>(q));
+        up[i] = kCarrier * cf(static_cast<float>(r), static_cast<float>(q));
       }
     const std::vector<cf> down = over(up);
     for (const auto &[hold_torn, follow] : {std::pair(false, false), std::pair(true, false), std::pair(true, true)}) {
