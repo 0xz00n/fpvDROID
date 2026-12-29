@@ -15,4 +15,5 @@ ATTR{idVendor}=="2357", ATTR{idProduct}=="012d", TAG+="uaccess"
 ATTR{idVendor}=="2357", ATTR{idProduct}=="0138", TAG+="uaccess"
 # BUFFALO WI-U3-866DHP
 ATTR{idVendor}=="0411", ATTR{idProduct}=="03d0", TAG+="uaccess"
+ATTR{idVendor}=="0b05", ATTR{idProduct}=="19aa", TAG+="uaccess"
 LABEL="fpvdroid_end"

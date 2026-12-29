@@ -12,7 +12,7 @@ ClassGuid   = {88BAE032-5A81-49f0-BC3D-A4FF138216D6}
 Provider    = %Provider%
 CatalogFile = fpvdroid_winusb.cat
 ; (To be raised with every change here: a PC that has a package of this version already is not given another.)
-DriverVer   = 12/27/2026,1.0.1.0
+DriverVer   = 12/29/2026,1.0.2.0
 PnpLockdown = 1
 
 [Manufacturer]
@@ -27,6 +27,7 @@ PnpLockdown = 1
 %Adapter_2357_012D% = WinUsb_Install, USB\VID_2357&PID_012D
 %Adapter_2357_0138% = WinUsb_Install, USB\VID_2357&PID_0138
 %Adapter_0411_03D0% = WinUsb_Install, USB\VID_0411&PID_03D0
+%Adapter_0B05_19AA% = WinUsb_Install, USB\VID_0B05&PID_19AA
 
 ; Windows takes the driver of the lowest rank, and the feature score is the part of it that weighs most after the
 ; signature: before how well the ID fits, before the date. A driver that names none has FF (Windows' own for these
@@ -64,3 +65,4 @@ Adapter_2357_0116 = "TP-Link Archer T5U Plus video receiver (fpvDROID)"
 Adapter_2357_012D = "TP-Link Archer T3U video receiver (fpvDROID)"
 Adapter_2357_0138 = "TP-Link Archer T3U Plus video receiver (fpvDROID)"
 Adapter_0411_03D0 = "BUFFALO WI-U3-866DHP video receiver (fpvDROID)"
+Adapter_0B05_19AA = "ASUS USB-AC58 video receiver (fpvDROID)"

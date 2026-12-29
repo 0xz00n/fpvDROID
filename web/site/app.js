@@ -12,6 +12,7 @@ const ADAPTERS = [
   [0x2357, 0x012d], // TP-Link Archer T3U
   [0x2357, 0x0138], // TP-Link Archer T3U Plus
   [0x0411, 0x03d0], // BUFFALO WI-U3-866DHP
+  [0x0b05, 0x19aa], // ASUS USB-AC58
 ].map(([vendorId, productId]) => ({ vendorId, productId }));
 const isAdapter = (d) => ADAPTERS.some((a) => a.vendorId === d.vendorId && a.productId === d.productId);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

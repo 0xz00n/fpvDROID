@@ -12,6 +12,7 @@
     <usb-device vendor-id="0x2357" product-id="0x0138" />
     <!-- BUFFALO WI-U3-866DHP (RTL8812BU; tried with kepyur alone, docs/development.md) -->
     <usb-device vendor-id="0x0411" product-id="0x03d0" />
+    <usb-device vendor-id="0x0b05" product-id="0x19aa" />
     <!-- Realtek RTL8812BU -->
     <usb-device vendor-id="0x0bda" product-id="0xb812" />
 </resources>

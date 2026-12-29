@@ -75,7 +75,7 @@ Ids ids_in(const std::string &text, const char *pattern) {
 void one_list_of_adapters() {
   Ids app;
   for (const auto &a : kp::desk::kAdapterIds) app.emplace(a.vid, a.pid);
-  SAME(app.size(), 6u);
+  SAME(app.size(), 7u);
   CHECK(app == ids_in(read("../android/app/src/main/res/xml/device_filter.xml"),
                       R"re(vendor-id="0x([0-9a-f]{4})"\s+product-id="0x([0-9a-f]{4})")re"));
   CHECK(app ==

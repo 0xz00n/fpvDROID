@@ -16,6 +16,7 @@ inline constexpr AdapterId kAdapterIds[] = {
     {0x2357, 0x012d},  // TP-Link Archer T3U
     {0x2357, 0x0138},  // TP-Link Archer T3U Plus
     {0x0411, 0x03d0},  // BUFFALO WI-U3-866DHP
+    {0x0b05, 0x19aa},  // ASUS USB-AC58
 };
 inline bool known_adapter(int vid, int pid) {
   for (const AdapterId &a : kAdapterIds)
