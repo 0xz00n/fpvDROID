@@ -24,6 +24,14 @@
 // frame with nothing changed (no damage), and a display that skips such frames holds what it shows until something else
 // on the screen changes. A Pixel 10 Pro XL's picture stood still that way until the screen was tapped (v0.1.1), and a
 // Galaxy S24 FE showed none (v1.3.1, issue 218).
+//
+// Android never makes another buffer in place of the shared one. Once it wants the window's buffers otherwise than that one
+// is (their size, format or usage), a swap fails (the system's log: "dequeueBuffer: cannot re-allocate a shared buffer";
+// ours: EGL_BAD_SURFACE, on a Galaxy S24 Ultra), and only the end of the EGL surface lets go of that buffer. So at a failed
+// swap the screen makes another surface. Up to v1.4.0 it did not: in that phone's log every swap failed for 3 minutes, from
+// just after a plug-in until the app was started again. The window may stay in shared-buffer mode over that (leave), and
+// whether every driver then has a buffer for the next surface is not known: where they keep failing, front-buffer drawing
+// is given up on that window.
 #pragma once
 #include <EGL/egl.h>
 
@@ -42,12 +50,13 @@ public:
   // ... with an EGL config whose window surfaces can be made single-buffered: the screen picks such a one at its
   // fresh start of EGL on the window.
   static bool config_can(EGLDisplay dpy, EGLConfig cfg);
-  // On the surface just made (current in ctx, of config cfg), whose timing tells its window's frame number. True: it
-  // is on, and the surface shows black. Where the device cannot (no EGL_KHR_mutable_render_buffer, the surface stays
-  // double-buffered, or its swaps were lost), the log says so and the picture goes up as without it.
+  // On the surface just made (current in ctx, of config cfg), whose timing tells its window's frame number: on() says
+  // whether it came on, and the surface then shows black. Where the device cannot (no EGL_KHR_mutable_render_buffer, the
+  // surface stays double-buffered, its swaps were lost) or it was given up, the log says so and the picture goes up as
+  // without it. False: its swap failed (eglGetError), and the surface is no good.
   bool start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConfig cfg, const DisplayTiming &timing);
-  // Where it is on: off again, before the surface goes and its window gets another (Vsync switched on). The window
-  // would keep the one shared buffer for that next surface.
+  // Where it is on, or its start failed: off again, before the surface goes and its window gets another (Vsync switched
+  // on, a failed swap). The window would keep the one shared buffer for that next surface.
   void leave(EGLDisplay dpy, EGLSurface surf);
   // The surface is gone.
   void stop() {
@@ -62,6 +71,10 @@ public:
   // Those did not reach the compositor: the display may then show nothing new. Front-buffer drawing is to be left (a
   // fresh surface), and does not start again.
   bool swaps_lost() const { return _lost; }
+  // Its surfaces keep failing: it does not start again on this window ...
+  void give_up() { _given_up = true; }
+  // ... but may on another.
+  void new_window() { _given_up = false; }
 
 private:
   static constexpr int kChecks = 8;  // swaps without the frame number moving that make them lost
@@ -70,6 +83,7 @@ private:
 
   bool _on = false;
   bool _lost = false;    // swaps_lost: for good
+  bool _given_up = false;  // give_up: until new_window
   int _unchecked = 0;    // swaps left to see the frame number move in (0: none are checked)
   uint64_t _frame0 = 0;  // the window's next frame number once front-buffer drawing was on
 };

@@ -36,17 +36,19 @@ bool FrontBuffer::start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConf
   const char *why = !available(dpy)              ? "EGL has no EGL_KHR_mutable_render_buffer"
                     : !config_can(dpy, cfg)      ? "the EGL config cannot be single-buffered"
                     : _lost                      ? "its swaps do not reach the compositor"
+                    : _given_up                  ? "its surfaces keep failing"
                     : timing.frame_number() == 0 ? "whether its swaps reach the compositor cannot be seen"
                                                  : nullptr;
   if (why) {
     KP_LOGI("screen: no front-buffer drawing (%s): strips go up once a refresh", why);
-    return false;
+    return true;
   }
   if (!eglSurfaceAttrib(dpy, surf, EGL_RENDER_BUFFER, EGL_SINGLE_BUFFER)) {
     KP_LOGW("screen: front-buffer drawing: the surface cannot be single-buffered (0x%x)", eglGetError());
-    return false;
+    return true;
   }
-  // single-buffered from the next swap on: of a black screen
+  // single-buffered from the next swap on: of a black screen (if it fails, leave() has that to take back)
+  _on = true;
   EGLint w = 0, h = 0;
   eglQuerySurface(dpy, surf, EGL_WIDTH, &w);
   eglQuerySurface(dpy, surf, EGL_HEIGHT, &h);
@@ -55,7 +57,7 @@ bool FrontBuffer::start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConf
   glViewport(0, 0, std::max(w, 1), std::max(h, 1));
   glClearColor(0, 0, 0, 1);
   glClear(GL_COLOR_BUFFER_BIT);
-  eglSwapBuffers(dpy, surf);
+  if (!eglSwapBuffers(dpy, surf)) return false;
   EGLint buffer = 0;
   eglQueryContext(dpy, ctx, EGL_RENDER_BUFFER, &buffer);
   _on = buffer == EGL_SINGLE_BUFFER;
@@ -64,14 +66,14 @@ bool FrontBuffer::start(EGLDisplay dpy, EGLSurface surf, EGLContext ctx, EGLConf
     _frame0 = timing.frame_number();
     _unchecked = kChecks;
   }
-  return _on;
+  return true;
 }
 
 void FrontBuffer::leave(EGLDisplay dpy, EGLSurface surf) {
   if (!_on) return;
   eglSurfaceAttrib(dpy, surf, EGL_RENDER_BUFFER, EGL_BACK_BUFFER);
-  eglSwapBuffers(dpy, surf);  // double-buffered from this swap on
-  KP_LOGI("screen: front-buffer drawing off");
+  const bool off = eglSwapBuffers(dpy, surf);  // double-buffered from this swap on
+  KP_LOGI("screen: front-buffer drawing off%s", off ? "" : " with its surface: the window may stay in shared-buffer mode");
   stop();
 }
 
