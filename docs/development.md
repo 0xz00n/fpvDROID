@@ -22,6 +22,9 @@ The BUFFALO WI-U3-866DHP (`0411:03d0`, since 2026-12-27) is in Linux's `rtw88_88
 with it in kepyur's web version, best at 20 MS/s; at 40 the stream restarted (gilankpam/kepyur issue 36). Not tried with
 fpvDROID.
 
+The ASUS USB-AC58 (`0b05:19aa`, since 2026-12-29) is an RTL8822B in Realtek's driver and in Linux's too ("rev A1"). Analog
+video works with it on Windows (PR 235); HDZero, Android, Linux and macOS are not tried.
+
 An adapter's USB ID goes into these lists, which tests hold against each other:
 
 - the Android app's USB filter (`android/app/src/main/res/xml/device_filter.xml`): Android starts the app for what it
