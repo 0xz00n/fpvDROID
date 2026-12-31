@@ -1,7 +1,7 @@
 # The 8812BU's receive filter at 20 MS/s
 
 What the wifi-sdr patch changed in `Receiver::worker()` (`c.la.dfir`), and what it measured on air. wifi-sdr has
-it itself since 2026-12-09 ([snokvist/wifi-sdr#39](https://github.com/snokvist/wifi-sdr/pull/39): `Receiver::dfir_for`,
+it itself since 2026-12-09 ([snokvist/waybeam-sdr#39](https://github.com/snokvist/waybeam-sdr/pull/39): `Receiver::dfir_for`,
 at a fixed gain; with the chip's own gain control the BW20 set freezes the capture, so it keeps the 40 MHz one).
 
 ## What was wrong

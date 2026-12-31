@@ -111,6 +111,6 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.robolectric:robolectric:4.17")
-    robolectricSdk("org.robolectric:android-all-instrumented:15-robolectric-13954326-i7") { isTransitive = false }
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    robolectricSdk("org.robolectric:android-all-instrumented:15-robolectric-14663667-2-i7") { isTransitive = false }
 }

@@ -29,7 +29,7 @@ inline void unpack_words(const uint8_t *p, size_t n, cf *out) {
   }
 }
 
-// The same of path A (0: I [11:0], Q [23:12]) or path B (1: the same 24 bits up, kDmaBothPaths8822b).
+// The same of path A (0: I [11:0], Q [23:12]) or path B (1: the same 24 bits up, kDmaBothPaths).
 inline void unpack_path(int path, const uint8_t *p, size_t n, cf *out) {
   if (path)
     unpack_words<24>(p, n, out);

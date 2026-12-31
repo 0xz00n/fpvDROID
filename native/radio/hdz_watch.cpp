@@ -31,7 +31,7 @@ constexpr int kLastLineAgo = hdz::kLook;
 constexpr int kPopMs = 200;  // how long a thread waits for work before it looks about (at _stop, at its load)
 
 
-// One bank of 64-bit words -> int16 I, Q of path A (and of path B: its 12-bit values 24 bits up, kDmaBothPaths8822b),
+// One bank of 64-bit words -> int16 I, Q of path A (and of path B: its 12-bit values 24 bits up, kDmaBothPaths),
 // the 12-bit value x 16 as .cs16 recordings have it. "Is there a path B" is asked once, and each layout has its loop
 // through plain pointers: asked at every sample, the loop stays scalar on arm64 (18 instructions a sample where these
 // are 4, 8 samples a pass).

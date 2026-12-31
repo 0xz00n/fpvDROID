@@ -21,6 +21,7 @@
 #include "radio.h"
 #include "radio_clock.h"
 #include "receiver.h"
+#include "mt_card.h"  // for the Receiver's destructor; behind receiver.h, whose libusb.h has ssize_t on Windows
 #include "stream88xx.h"
 
 using namespace kp;

@@ -36,20 +36,11 @@ endif()
 include(cmake/deps.cmake)  # SDL3, Dear ImGui, libusb
 
 # ---- the core: as web/CMakeLists.txt takes it ----
-include(${FPVDROID_ROOT}/native/cmake/patches.cmake)
+set(KP_FW_KEPT ON)  # mipsel binutils are not asked for anywhere
+include(${FPVDROID_ROOT}/native/cmake/wifi-sdr.cmake)
 if(WIN32)  # how Windows reads from the adapter; to every other build of these sources it is nothing
   kp_apply_patch(${FPVDROID_ROOT}/third_party/wifi-sdr ${CMAKE_CURRENT_SOURCE_DIR}/../patches/wifi-sdr-0002-winusb-raw-io.patch
                  src/bulkin88xx.h "void raw_io()")
-endif()
-include(${FPVDROID_ROOT}/native/cmake/firmware.cmake)
-if(NOT WSDR_FW_PREBUILT)  # the adapter's own programs as kept, assembled: mipsel binutils are not asked for anywhere
-  set(WSDR_FW_PREBUILT ${KP_FIRMWARE_KEPT})
-  kp_firmware_is_current()
-endif()
-add_subdirectory(${FPVDROID_ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
-if(WIN32 OR APPLE)  # wifi-sdr's own recordings, in Linux's calls: the radio has its own (native/radio/recording.cpp)
-  set_source_files_properties(${FPVDROID_ROOT}/third_party/wifi-sdr/src/recording.cpp TARGET_DIRECTORY wsdrcore
-                              PROPERTIES HEADER_FILE_ONLY ON)
 endif()
 add_subdirectory(${FPVDROID_ROOT}/native/dsp dsp)
 include(${FPVDROID_ROOT}/native/radio/sources.cmake)

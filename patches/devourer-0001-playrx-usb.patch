@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index b321d4f..6be133f 100644
+index cdc836e..1fa9bb6 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -178,9 +178,14 @@ if(NOT DEVOURER_SANITIZE STREQUAL "")
+@@ -208,9 +208,14 @@ if(NOT DEVOURER_SANITIZE STREQUAL "")
      message(STATUS "devourer: sanitizer build (${DEVOURER_SANITIZE})")
  endif()
  
@@ -40,7 +40,7 @@ index a7447b7..dbe963f 100644
      /* Built transactionally: a slot whose transfer allocation failed must
       * never reach fill/submit, so on any failure the pool is torn back
 diff --git a/src/UsbTransport.h b/src/UsbTransport.h
-index c86a080..ef42f58 100644
+index 6f36af6..13e03a0 100644
 --- a/src/UsbTransport.h
 +++ b/src/UsbTransport.h
 @@ -10,6 +10,8 @@
@@ -52,7 +52,7 @@ index c86a080..ef42f58 100644
  #include <memory>
  #include <mutex>
  #include <vector>
-@@ -202,6 +204,21 @@ private:
+@@ -209,6 +211,21 @@ private:
     * disables pipelining at once but must keep the batch's verdict (its
     * write errors) for write_batch_end to return. */
    bool _batch = false;
@@ -74,7 +74,7 @@ index c86a080..ef42f58 100644
    bool _batch_open = false;
    int _batch_depth = 0; /* begin/end nest; the outermost pair owns the verdict */
    std::shared_ptr<AsyncPool> _aw = std::make_shared<AsyncPool>();
-@@ -311,17 +328,32 @@ template <typename T> T UsbTransport::ctrl_read(uint16_t reg_num) {
+@@ -318,17 +335,32 @@ template <typename T> T UsbTransport::ctrl_read(uint16_t reg_num) {
      _logger->error("rtw_read({:04x}) pipelined failed; reading synchronously",
                     reg_num);
    }
@@ -113,7 +113,7 @@ index c86a080..ef42f58 100644
    throw std::ios_base::failure("rtw_read");
    return 0;
  }
-@@ -330,11 +362,24 @@ template <typename T> bool UsbTransport::ctrl_write(uint16_t reg_num, T value) {
+@@ -337,11 +369,24 @@ template <typename T> bool UsbTransport::ctrl_write(uint16_t reg_num, T value) {
    /* Unsubmittable pipelined write -> synchronous, in order (see write32_wide). */
    if (_batch && async_write(reg_num, 0, &value, sizeof(T)))
      return true;
@@ -143,10 +143,10 @@ index c86a080..ef42f58 100644
      _aw->write_errors++; /* the fallback failed too (see write32_wide) */
    return ok;
 diff --git a/src/jaguar2/HalJaguar2.cpp b/src/jaguar2/HalJaguar2.cpp
-index a13811e..9ea0593 100644
+index 813f4a3..3fdd2f9 100644
 --- a/src/jaguar2/HalJaguar2.cpp
 +++ b/src/jaguar2/HalJaguar2.cpp
-@@ -462,10 +462,19 @@ void HalJaguar2::bb_write(uint32_t addr, uint32_t value) {
+@@ -466,10 +466,19 @@ void HalJaguar2::bb_write(uint32_t addr, uint32_t value) {
  }
  
  void HalJaguar2::rf_write(uint8_t path, uint32_t addr, uint32_t value) {
@@ -193,77 +193,3 @@ index 07c1bba..d0a5956 100644
  } /* namespace */
  
  HalmacJaguar2Fw::HalmacJaguar2Fw(RtlAdapter device, Logger_t logger,
-diff --git a/src/jaguar2/RtlJaguar2Device.cpp b/src/jaguar2/RtlJaguar2Device.cpp
-index 8a6d3a1..6f9d6a6 100644
---- a/src/jaguar2/RtlJaguar2Device.cpp
-+++ b/src/jaguar2/RtlJaguar2Device.cpp
-@@ -62,6 +62,7 @@ RtlJaguar2Device::~RtlJaguar2Device() {
-       (void)_station.clear(_device, _logger, "Jaguar2");
-   } catch (...) {
-   }
-+  usb_power_down(); /* last: the station clear above needs the chip powered */
- }
- 
- void RtlJaguar2Device::bring_up(SelectedChannel channel) {
-@@ -843,9 +844,7 @@ void RtlJaguar2Device::pcie_quiesce() {
-                   "DMA under it");
-   try {
-     std::lock_guard<std::mutex> lk(_reg_mu);
--    _device.rtw_write32(0x0608, 0);    /* RCR: accept nothing more */
--    _device.rtw_write16(0x0100, 0);    /* CR: MACRXEN/MACTXEN off */
--    _hal.power_off();                  /* card-disable: TRX DMA stops */
-+    power_down_locked();               /* card-disable: TRX DMA stops */
-     _device.rtw_write32(0x00B0, 0);    /* HIMR0: no further RX interrupts */
-   } catch (const std::exception &e) {
-     /* Left un-marked so the destructor's call retries the card-disable. */
-@@ -856,6 +855,32 @@ void RtlJaguar2Device::pcie_quiesce() {
-   _logger->info("Jaguar2 PCIe: DMA quiesced (card-disable) before transport teardown");
- }
- 
-+/* fpvDROID: the order of rtw88's rtw_mac_power_off and of Jaguar3's
-+ * rtw_hal_deinit. */
-+void RtlJaguar2Device::power_down_locked() {
-+  _device.rtw_write32(0x0608, 0); /* RCR: accept nothing more */
-+  _device.rtw_write16(0x0100, 0); /* CR: MACRXEN/MACTXEN off */
-+  _hal.power_off();               /* card-disable */
-+}
-+
-+/* fpvDROID: the chip powered down as the device goes, on USB too. Left
-+ * powered, an adapter plugged into a phone kept drawing from its battery after
-+ * the app had let it go: an LG G7 with the screen off drew 285 mA after a
-+ * session had closed it, 165 mA with the chip powered down (95 with a freshly
-+ * plugged adapter; most of the rest was its USB 3 link held awake). The next
-+ * bring-up's power_on() starts from power_off() anyway, so reopening is
-+ * unchanged. Best effort: the adapter may be gone. */
-+void RtlJaguar2Device::usb_power_down() {
-+  if (!_device.is_usb() || !_brought_up)
-+    return;
-+  try {
-+    std::lock_guard<std::mutex> lk(_reg_mu);
-+    power_down_locked();
-+  } catch (const std::exception &e) {
-+    _logger->info("Jaguar2 USB: power-down incomplete: {}", e.what());
-+  }
-+}
-+
- void RtlJaguar2Device::stop_dig() {
-   _dig_stop = true;
-   if (_dig_thread.joinable())
-diff --git a/src/jaguar2/RtlJaguar2Device.h b/src/jaguar2/RtlJaguar2Device.h
-index 0173275..1b7c744 100644
---- a/src/jaguar2/RtlJaguar2Device.h
-+++ b/src/jaguar2/RtlJaguar2Device.h
-@@ -433,6 +433,13 @@ private:
-    * (Stop() and the destructor; idempotent). */
-   void pcie_quiesce();
-   bool _pcie_quiesced = false;
-+  /* fpvDROID: RX filter closed, TRX off, card-disable: the chip's power-down,
-+   * shared by pcie_quiesce and usb_power_down. Caller holds _reg_mu. */
-+  void power_down_locked();
-+  /* fpvDROID: USB only: the chip powered down as the device goes (the
-+   * destructor), so that an adapter left plugged in stops drawing from its
-+   * host (a phone's battery). */
-+  void usb_power_down();
- 
-   void start_rx_loop(Action_ParsedRadioPacket packetProcessor, bool clear_stale);
- 

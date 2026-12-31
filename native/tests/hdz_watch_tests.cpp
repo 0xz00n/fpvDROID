@@ -53,7 +53,7 @@ constexpr double kSeconds = 0.3, kOffsetHz = 1e6;
 using Banks = std::vector<std::vector<uint8_t>>;
 
 // The transmitter on both antennas (B at 0.8 of A) as the adapter's banks: 64-bit words, path A's 12-bit I and Q in
-// the low 24 bits, path B's in the next 24 (kDmaBothPaths8822b). In the VTX mode `mode`; status: the mode its data
+// the low 24 bits, path B's in the next 24 (kDmaBothPaths). In the VTX mode `mode`; status: the mode its data
 // link says it is in (hdztx::Options::status; -1: no data link), and ratio its camera's shape (Options::ratio).
 // `seconds` of it, and of those `missing.pairs` samples after `missing.after_s` that are in no bank (they never reach
 // the watch). At snr_db over the noise, and B's noise b_noise_db over A's.

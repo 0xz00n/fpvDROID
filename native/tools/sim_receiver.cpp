@@ -37,6 +37,7 @@
 #include "bank_holes.h"
 #include "iq_file.h"
 #include "receiver.h"
+#include "mt_card.h"  // for the Receiver's destructor; behind receiver.h, whose libusb.h has ssize_t on Windows
 #include "recording_meta.h"
 #include "stream88xx.h"
 
@@ -272,7 +273,7 @@ void Receiver::worker() {
       const int ai = static_cast<int>(std::lround(re)), aq = static_cast<int>(std::lround(im));
       const uint64_t li = static_cast<uint64_t>(ai & 0xFFF);
       const uint64_t lq = static_cast<uint64_t>(aq & 0xFFF);
-      // path B (kDmaBothPaths8822b: I [35:24], Q [47:36]) = j * A / 2, `lead` samples on, plus its own noise
+      // path B (kDmaBothPaths: I [35:24], Q [47:36]) = j * A / 2, `lead` samples on, plus its own noise
       // (rounded by hand: two more calls of lround per sample are time this thread does not have)
       xs ^= xs << 13, xs ^= xs >> 17, xs ^= xs << 5;
       const std::complex<float> b = clean[i + lead];

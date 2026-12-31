@@ -5,7 +5,7 @@ The exact behaviour behind each tab, the web version, the source layout, and how
 settings.
 
 Android analog FPV receiver for spectating, a fork of [kepyur](https://github.com/gilankpam/kepyur). An RTL8812BU Wi-Fi adapter plugged into the phone (a generic one that reports `0bda:b812`, or a TP-Link Archer T4U v3)
-streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/wifi-sdr) (its `main`, with fpvDROID's
+streams 40 MS/s raw IQ through [wifi-sdr](https://github.com/snokvist/waybeam-sdr) (its `main`, with fpvDROID's
 patch: [patches/README.md](../patches/README.md)) and [devourer](https://github.com/OpenIPC/devourer); fpvDROID
 decodes the channel you pick (or scans the 5.8 GHz bands for one) in colour (NTSC and PAL; grey when the colour
 burst is too weak).
@@ -409,9 +409,9 @@ after 30 s behind another app (a quick look elsewhere comes back to the picture 
 opened and tuned again when the app returns. The screen is held on (FLAG_KEEP_SCREEN_ON) only between onStart
 and onStop: on a phone with no lock screen (the LG G7) the window counts as shown while the display sleeps, and
 the window manager kept its screen wake lock in the app's name all that while, which Android's battery pages
-report as the app's background use. Letting go of an RTL8812BU powers its chip down (devourer
-leaves it powered on USB) and lets its USB 3 link sleep again (a session has the chip refuse U1 and U2), both in
-fpvDROID's patches (patches/README.md, with what each saved on the LG G7).
+report as the app's background use. Letting go of an RTL8812BU powers its chip down and lets its USB 3 link sleep
+again (a session has the chip refuse U1 and U2), both once fpvDROID's patches and now devourer's and wifi-sdr's own
+(patches/README.md, with what each saved on the LG G7).
 
 An adapter comes up at USB 2 when it is plugged in, and is asked for USB 3 once (it restarts itself as a USB 3
 device; the request is repeated for every adapter newly plugged in, also one changed while the app was in the

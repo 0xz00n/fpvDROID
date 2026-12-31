@@ -14,8 +14,7 @@ add_compile_options(${KP_EXC} -msimd128)
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 set(FPVDROID_ROOT ${ROOT})
-include(${ROOT}/native/cmake/patches.cmake)  # the same wifi-sdr + devourer patches as the app (patches/)
-add_subdirectory(${ROOT}/third_party/wifi-sdr wifi-sdr EXCLUDE_FROM_ALL)
+include(${ROOT}/native/cmake/wifi-sdr.cmake)  # with the same patches as the app (patches/)
 # the stream's bulk-IN reads queued from JavaScript (wifi-sdr bulkin_js.h; worker.js wsdrBulkStart/Stop): libusb's
 # proxied transfers missed the chip's deadline at 20 MS/s (90.8 % of banks, 11 restarts in 20 s; this: 100 %, 0)
 target_compile_definitions(wsdrcore PRIVATE WSDR_JS_BULKIN)

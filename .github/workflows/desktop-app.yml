@@ -53,7 +53,7 @@ jobs:
       # devourer only: its own submodules are vendor driver trees the build does not use
       - name: Submodules
         run: |
-          git submodule update --init third_party/wifi-sdr
+          git submodule update --init third_party/libusb third_party/wifi-sdr
           git -C third_party/wifi-sdr submodule update --init external/devourer
       # The first two lines: what it is built with. The last two: ffmpeg and a renderer without a graphics card, for the
       # tests, and a screen for the window.

@@ -3,7 +3,7 @@
 # A patch that neither applies nor is already in means the submodule pin moved without the patch being
 # regenerated; that stops the configure rather than building an adapter driver without the fixes.
 #
-# The one implementation: included by native/CMakeLists.txt and web/CMakeLists.txt, and run on its own
+# The one implementation: included by wifi-sdr.cmake (for native/, desktop/ and web/), and run on its own
 # (cmake -P, which scripts/apply-patches.sh does) to patch the submodules for a build of wifi-sdr outside fpvDROID's.
 find_package(Git REQUIRED)
 if(NOT DEFINED FPVDROID_ROOT)  # run as a script: the repository root is two directories up

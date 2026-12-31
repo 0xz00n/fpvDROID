@@ -1,5 +1,5 @@
 diff --git a/src/bulkin88xx.h b/src/bulkin88xx.h
-index 065331c..cc07fed 100644
+index 02488bd..7c42177 100644
 --- a/src/bulkin88xx.h
 +++ b/src/bulkin88xx.h
 @@ -6,7 +6,9 @@
@@ -12,7 +12,7 @@ index 065331c..cc07fed 100644
  #include <deque>
  #include <stdexcept>
  #include <string>
-@@ -56,12 +58,33 @@ public:
+@@ -57,12 +59,33 @@ public:
        : _h(h), _ctx(ctx), _want(static_cast<size_t>(std::max(depth, 1))), _bytes(bytes) {}
    ~InOrderReader() { stop(); }
  

@@ -1,8 +1,8 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e1a19b1..09f343e 100644
+index 2cd2c96..f6b1fbc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -29,6 +29,12 @@ add_subdirectory(${DEVOURER_DIR} devourer EXCLUDE_FROM_ALL)
+@@ -54,6 +54,12 @@ add_subdirectory(${DEVOURER_DIR} devourer EXCLUDE_FROM_ALL)
  # ---- on-chip programs: foo.S -> foo.bin (linked at the chip's load address) -> fw/foo.h (C array) ----
  # 8822B programs run at IMEM 0x80000230 (after the vendor prologue); 8822C programs at 0x8003003c (after
  # the vendor IMEM entry stub, src/cpu8822c.h).
@@ -15,7 +15,7 @@ index e1a19b1..09f343e 100644
  find_program(MIPS_AS mipsel-linux-gnu-as REQUIRED)
  find_program(MIPS_LD mipsel-linux-gnu-ld REQUIRED)
  find_program(MIPS_OBJCOPY mipsel-linux-gnu-objcopy REQUIRED)
-@@ -59,6 +65,7 @@ if(PROJECT_IS_TOP_LEVEL)
+@@ -84,6 +90,7 @@ if(PROJECT_IS_TOP_LEVEL)
  else()
    add_custom_target(wsdr_fw DEPENDS ${WSDR_FW_HEADERS})
  endif()
@@ -24,21 +24,20 @@ index e1a19b1..09f343e 100644
  # ---- the receive core: both chips (8822B and 8822C streamers), consumed by the tools and by apps ----
  add_library(wsdrcore STATIC src/rtlreg.cpp src/session.cpp src/la88xx.cpp src/cpu88xx.cpp src/c2h88xx.cpp
 diff --git a/src/bulkin88xx.h b/src/bulkin88xx.h
-index da4729f..065331c 100644
+index cea5beb..02488bd 100644
 --- a/src/bulkin88xx.h
 +++ b/src/bulkin88xx.h
-@@ -12,6 +12,10 @@
+@@ -12,6 +12,9 @@
  #include <string>
  #include <vector>
  
 +#if defined(__linux__)
 +#include <time.h>
 +#endif
-+
- namespace wsdr {
+ #include "rest.h"
  
- // A cancelled transfer that did not reap in time: give it, and the buffer the kernel may still
-@@ -29,6 +33,15 @@ inline void orphan_transfer(libusb_transfer *x, std::vector<uint8_t> &&buf) {
+ namespace wsdr {
+@@ -31,6 +34,15 @@ inline void orphan_transfer(libusb_transfer *x, std::vector<uint8_t> &&buf) {
    x->callback = Orphan::done;
  }
  
@@ -54,7 +53,7 @@ index da4729f..065331c 100644
  #if defined(__EMSCRIPTEN__) && defined(WSDR_JS_BULKIN)
  } // namespace wsdr
  #include "bulkin_js.h" // the web build's reader: WebUSB transfers kept queued from JavaScript (web/README.md)
-@@ -68,8 +81,7 @@ public:
+@@ -70,8 +82,7 @@ public:
    size_t depth() const { return _slots.size(); } // transfers posted by start()
    // Transfers completed and waiting at the head (polls libusb once, without waiting).
    size_t ready() {
@@ -64,17 +63,17 @@ index da4729f..065331c 100644
      size_t n = 0;
      for (const size_t i : _fifo) {
        if (_slots[i].busy)
-@@ -90,8 +102,7 @@ public:
-     while (_slots[i].busy) {
-       // past the deadline, reap once more before giving up (the thread may have slept through it)
-       const bool late = std::chrono::steady_clock::now() >= dl;
+@@ -97,8 +108,7 @@ public:
+           break;
+         rx_rest();
+       }
 -      timeval tv{0, late ? 0 : 2000};
 -      const int rc = libusb_handle_events_timeout_completed(_ctx, &tv, nullptr);
 +      const int rc = pass(late ? 0 : 2000);
        if (rc < 0 && rc != LIBUSB_ERROR_INTERRUPTED)
          throw std::runtime_error(std::string("libusb events: ") + libusb_error_name(rc));
        if (late && _slots[i].busy)
-@@ -100,6 +111,10 @@ public:
+@@ -107,6 +117,10 @@ public:
      d = {_slots[i].buf.data(), _slots[i].x->actual_length, _slots[i].x->status};
      return true;
    }
@@ -85,7 +84,7 @@ index da4729f..065331c 100644
    void release() { // resubmit the head transfer at the tail
      const size_t i = _fifo.front();
      _fifo.pop_front();
-@@ -145,9 +160,36 @@ private:
+@@ -152,9 +166,36 @@ private:
      bool busy = false;
    };
    static void LIBUSB_CALL cb(libusb_transfer *x) { static_cast<Slot *>(x->user_data)->busy = false; }
@@ -123,7 +122,7 @@ index da4729f..065331c 100644
        _slots[i].busy = false;
        return rc;
      }
-@@ -165,6 +207,8 @@ private:
+@@ -172,6 +213,8 @@ private:
    size_t _bytes;
    std::vector<Slot> _slots;
    std::deque<size_t> _fifo;
@@ -147,10 +146,10 @@ index a76a03b..1eb31a5 100644
    void release() {
      const size_t i = slot(_head);
 diff --git a/src/fw/stream8822b.S b/src/fw/stream8822b.S
-index d34e3a3..4c91d18 100644
+index 9cd7e61..4ee3537 100644
 --- a/src/fw/stream8822b.S
 +++ b/src/fw/stream8822b.S
-@@ -199,7 +199,7 @@ bank:   lw      $3, 0x24($16)
+@@ -200,7 +200,7 @@ bank:   lw      $3, 0x24($16)
          sw      $2, 0($6)               # length | OWN
          li      $2, 0
          sw      $2, 4($6)
@@ -160,11 +159,11 @@ index d34e3a3..4c91d18 100644
          sw      $2, 20($6)
          lui     $2, 0x1000
 diff --git a/src/receiver.cpp b/src/receiver.cpp
-index c6653b1..040234e 100644
+index 7fbefc2..67b54d4 100644
 --- a/src/receiver.cpp
 +++ b/src/receiver.cpp
-@@ -4,6 +4,8 @@
- #include <algorithm>
+@@ -7,6 +7,8 @@
+ #include <cerrno>
  #include <cmath>
  #include <cstdio>
 +#include <cstdlib>
@@ -172,7 +171,7 @@ index c6653b1..040234e 100644
  #include <stdexcept>
  #include <tuple>
  
-@@ -19,6 +21,90 @@ using clk = std::chrono::steady_clock;
+@@ -33,6 +35,90 @@ static constexpr int kRecentreMs = 300;
  // pulse (StreamCfg::rxdma_pulse_us): the engine takes a 16 KiB packet in 38..49 us at USB 3.
  constexpr unsigned kRxdmaPulseUs = 100;
  
@@ -263,7 +262,7 @@ index c6653b1..040234e 100644
  double utc_now() {
    return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
  }
-@@ -180,6 +266,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
+@@ -208,6 +294,7 @@ const char *rx_gave_up_name(RxGaveUp g) {
    case RxGaveUp::StreamFailing: return "stream_failing";
    case RxGaveUp::RetuneFailing: return "retune_failing";
    case RxGaveUp::ReopenFailed: return "reopen_failed";
@@ -271,7 +270,7 @@ index c6653b1..040234e 100644
    }
    return "?";
  }
-@@ -215,7 +302,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
+@@ -247,7 +334,7 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
    o.port = port;
    o.sys_fd = sys_fd; // (Session::open then skips the USB reset)
    o.bw = cu && !initial.allow_gapped ? 20 : width_of(initial, cu); // 8812CU at 40 MS/s only gapped
@@ -280,7 +279,7 @@ index c6653b1..040234e 100644
    const Primary p = primary_for(centre, o.bw);
    o.channel = p.channel;
    o.offset = p.offset;
-@@ -263,10 +350,17 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
+@@ -295,10 +382,17 @@ void Receiver::open(uint16_t pid, const RxSettings &initial, int bus, const std:
    // USB 2: the fastest rate whose bank period holds the time a bank takes to ship on this link, as a short
    // gapped run measures it (FINDINGS "Measuring the link at open"; USB 3 is not measured: a 40 MS/s bank has
    // ~20 us to spare with its 4 us guard, continuous_guard_us), and no faster than a limit set
@@ -301,17 +300,31 @@ index c6653b1..040234e 100644
      _caps.min_rate_sel++;
    _open = true;
    std::lock_guard<std::mutex> l(_m);
-@@ -329,7 +423,7 @@ void Receiver::set(const RxSettings &s) {
+@@ -362,7 +456,7 @@ void Receiver::set(const RxSettings &s) {
      const auto hw = [&](const RxSettings &x) {
        const int w = width_of(x, _caps.cu);
        // (a gain the running stream follows by itself is no hardware change)
--      return std::make_tuple(channel_for(x.freq, w), w, x.rate_sel, x.agc,
-+      return std::make_tuple(channel_for(hw_freq(x), w), w, x.rate_sel, x.agc,
-                              x.agc || live_gain(x, !_sweep.empty()) ? 0 : igi_for(x.gain_db, _caps.cu),
-                              x.depth);
-     };
-@@ -338,7 +432,9 @@ void Receiver::set(const RxSettings &s) {
-     _live_igi = igi_for(n.gain_db, _caps.cu);
+-      return std::make_tuple(channel_for(x.freq, w, _mt != nullptr), w, x.rate_sel, x.agc,
++      return std::make_tuple(channel_for(hw_freq(x), w, _mt != nullptr), w, x.rate_sel, x.agc,
+                              live_gain(x, !_sweep.empty()) ? 0. : applied_gain_db(x), // (-1: AGC)
+                              x.depth, _mt && mt_one_chain(x),
+                              _mt && (x.rate_sel < 1 || mt_one_chain(x)) && x.chain == 1);
+@@ -370,11 +464,12 @@ void Receiver::set(const RxSettings &s) {
+     bool same_hw = hw(n) == hw(_set);
+     RxSettings k = n;
+     k.freq = _set.freq;
++    k.centre = _set.centre; // fpvDROID: ... or the centre asked for
+     if (_sweep.empty() && _st.state == RxState::Streaming && _cfg == _st.cfg && hw(k) == hw(_set)) {
+       // Only the frequency moved, against the running centre (RxSettings::max_shift_hz may have kept one
+       // that is not _set's nearest): the nearest centre is still the running one, or max_shift_hz keeps
+       // it, and the restart to the nearest one comes once the changes stop.
+-      const bool here = channel_for(n.freq, width_of(n, _caps.cu), _mt != nullptr) == _st.channel;
++      const bool here = channel_for(hw_freq(n), width_of(n, _caps.cu), _mt != nullptr) == _st.channel;
+       same_hw = here || (n.max_shift_hz > 0 && std::abs(n.freq - _st.centre_hz) < n.max_shift_hz);
+       // (only a frequency that moves puts the restart off: a repeated one or a live gain change does not)
+       if (here)
+@@ -387,7 +482,9 @@ void Receiver::set(const RxSettings &s) {
+     _live_gain_db = n.gain_db;
      if (same_hw)
        return; // nothing for the chip to do: keep streaming
 -    _last_change = clk::now();
@@ -321,7 +334,17 @@ index c6653b1..040234e 100644
      _cfg++;
    }
    _restart = true;
-@@ -429,14 +525,21 @@ void Receiver::worker() {
+@@ -496,7 +593,8 @@ void raise_worker_priority() { // (also receiver_mt7922.cpp)
+ }
+ 
+ void Receiver::worker() {
+-  raise_worker_priority();
++  // fpvDROID: no raise_worker_priority() here: the priority of this thread is the app's to set, beside its other threads'
++  // (native/radio/thread_placement.h, StreamThread at the first bank)
+   struct Done { // the worker ends (stop, Lost, Error): say so in the status
+     Receiver *r;
+     ~Done() {
+@@ -507,12 +605,19 @@ void Receiver::worker() {
    uint64_t seq = 0;
    int consecutive_faults = 0;
    // the last run ended a sweep step cleanly: the next step may drain for 2 ms (StreamCfg::drain_ms);
@@ -339,13 +362,19 @@ index c6653b1..040234e 100644
 +  bool unwedge_tried = false; // fpvDROID: the last run ended on the stall and this one is its one new start
 +  GiveUpClock give_up_clock(dbg.give_up_s); // fpvDROID, debug: WSDR_GIVE_UP_S
 +  bool give_up = false;
+   const auto open_anew = [&](const char *after) { // in place; false: it failed, and the state says so
+     const std::string failed = std::string("re-open after ") + after + " failed: ";
+     set_state(RxState::Opening);
+@@ -531,7 +636,7 @@ void Receiver::worker() {
+     return false;
+   };
    while (_active) {
 -    // Let a burst of setter calls settle before restarting.
 +    // Let a burst of sweep() calls settle before restarting.
      for (;;) {
        clk::time_point last;
        {
-@@ -471,6 +574,7 @@ void Receiver::worker() {
+@@ -577,6 +682,7 @@ void Receiver::worker() {
          }
          step = static_cast<int>(_sweep_step % _sweep.size());
          cur.freq = _sweep[step];
@@ -353,7 +382,7 @@ index c6653b1..040234e 100644
          pass = _sweep_pass;
          sweep_id = _sweep_id;
          dwell_s = _dwell_s;
-@@ -484,25 +588,29 @@ void Receiver::worker() {
+@@ -591,25 +697,29 @@ void Receiver::worker() {
        _st.pass = pass;
      }
      const int width = width_of(cur, _caps.cu);
@@ -364,13 +393,13 @@ index c6653b1..040234e 100644
      try {
        if (ch != _hw_channel || width != _hw_width) {
          const Primary p = primary_for(ch, width);
--        if (step >= 0 && !_caps.cu) // a sweep step on the 8822B: FastRetune where it applies
+-        if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not from a channel that is not known)
 -          _s->hop(p.channel, width, p.offset);
 -        else
 -          _s->tune(p.channel, width, p.offset);
 +        // fpvDROID: devourer does not say when a register write is lost, nor that one waited a reset out
 +        tune_over_reset(*_s, [&] {
-+          if (step >= 0 && !_caps.cu) // a sweep step on the 8822B: FastRetune where it applies
++          if (step >= 0 && !_caps.cu && _hw_channel) // a sweep step on the 8822B: FastRetune where it applies (not from a channel that is not known)
 +            _s->hop(p.channel, width, p.offset);
 +          else
 +            _s->tune(p.channel, width, p.offset);
@@ -389,7 +418,7 @@ index c6653b1..040234e 100644
        if (++consecutive_faults >= 5) { // a retune that never succeeds is fatal, like a stream that never runs
          set_state(RxState::Error, std::string("retune to channel ") + std::to_string(ch) + " keeps failing: " + e.what(),
                    RxGaveUp::RetuneFailing);
-@@ -526,6 +634,10 @@ void Receiver::worker() {
+@@ -633,6 +743,10 @@ void Receiver::worker() {
          continue; // stopped or changed while waiting: take the slot again from the top
      }
      StreamCfg c = stream_cfg(cur, width, _caps);
@@ -400,7 +429,7 @@ index c6653b1..040234e 100644
      if (step >= 0 && warm) // a sweep step's restart after a clean one (8822B; StreamCfg::drain_ms)
        c.drain_ms = 2;
      else if (after_fault && cfg == fault_cfg)
-@@ -547,10 +659,18 @@ void Receiver::worker() {
+@@ -656,10 +770,18 @@ void Receiver::worker() {
      // again 0.3 and 1.8 s after its two). The first stall costs the restart it costs now. It stays on across sweep
      // steps and in-place re-opens.
      c.rxdma_pulse_us = stall_seen && !_caps.cu && _caps.superspeed ? kRxdmaPulseUs : 0;
@@ -419,7 +448,7 @@ index c6653b1..040234e 100644
      BankMeta meta;
      meta.gen = gen;
      meta.cfg = cfg;
-@@ -588,6 +708,7 @@ void Receiver::worker() {
+@@ -697,6 +819,7 @@ void Receiver::worker() {
        if (!clean_start) {
          clean_start = true;
          consecutive_faults = 0;
@@ -427,7 +456,7 @@ index c6653b1..040234e 100644
          std::lock_guard<std::mutex> l(_m);
          _st.error.clear();
        }
-@@ -608,16 +729,26 @@ void Receiver::worker() {
+@@ -718,10 +841,16 @@ void Receiver::worker() {
        meta.gap = gap;
        meta.gain_db = bi.igi < 0 ? -1 : gain_of(bi.igi, _caps.cu);
        meta.stale = bi.stale;
@@ -444,7 +473,8 @@ index c6653b1..040234e 100644
          _st.ship_max_us = std::max(_st.ship_max_us, bi.ship_us);
          // A frequency change inside the same step needs no restart (set() leaves _cfg alone), so the
          // shift follows _set; after a hardware change (_cfg moved on) this run keeps its own frequency.
-         meta.shift_hz = (step < 0 && _cfg == cfg ? _set.freq : cur.freq) - centre;
+@@ -733,6 +862,10 @@ void Receiver::worker() {
+         }
        }
        _sink(bank, Stream8822b::kBankBytes, meta);
 +      if (give_up_clock.due()) { // (WSDR_GIVE_UP_S)
@@ -454,7 +484,20 @@ index c6653b1..040234e 100644
        if (step >= 0) {
          if (run_banks++ == 0)
            run_t0 = clk::now();
-@@ -643,6 +774,10 @@ void Receiver::worker() {
+@@ -748,10 +881,8 @@ void Receiver::worker() {
+     };
+     StreamStats ss;
+     try {
+-      // The fault may have been the kernel resetting the USB port, after which the chip accepts link sleep again
+-      // (Session::allow_link_sleep). A re-open refuses it too; the restarts and retunes in place are why it is here.
+-      if (consecutive_faults > 0)
+-        _s->allow_link_sleep(false);
++      // fpvDROID: the link's sleep is not refused again here after a fault (wifi-sdr does): Session::relink has done it,
++      // and tells a port reset by the bits that would clear (Session::port_reset).
+       ss = run_stream(*_s, _caps.cu, c, on_bank, &_restart);
+     } catch (const std::exception &e) {
+       ss.error = e.what();
+@@ -762,6 +893,10 @@ void Receiver::worker() {
        std::fprintf(stderr, "receiver: usbfs memory ran short, %u of %d bulk-IN transfers posted (usbcore.usbfs_memory_mb)\n",
                     ss.depth, c.depth);
      }
@@ -465,7 +508,7 @@ index c6653b1..040234e 100644
      if (ss.stalls && !stall_seen && !_caps.cu && _caps.superspeed) {
        stall_seen = true;
        std::fprintf(stderr, "receiver: RX-DMA stall; from the next start the chip frees it itself (an RX DMA pulse "
-@@ -652,12 +787,17 @@ void Receiver::worker() {
+@@ -771,12 +906,17 @@ void Receiver::worker() {
        std::lock_guard<std::mutex> l(_m);
        _st.start_retries += ss.start_retries;
        _st.rxdma_stalls += ss.stalls;
@@ -484,7 +527,7 @@ index c6653b1..040234e 100644
      if (step_done && !grid && gap_s > 0 && !_restart && _active) // (grid: the gap is before the slot's end)
        std::this_thread::sleep_for(std::chrono::duration<double>(gap_s));
      if (step_done || ss.error.empty() || _restart || !_active)
-@@ -667,10 +807,21 @@ void Receiver::worker() {
+@@ -786,10 +926,21 @@ void Receiver::worker() {
      RxState next = RxState::Starting;
      RxGaveUp gave_up = RxGaveUp::None;
      std::string why = "stream fault (restarting): " + ss.error;
@@ -508,20 +551,20 @@ index c6653b1..040234e 100644
        next = RxState::Error;
        gave_up = RxGaveUp::StreamFailing;
 diff --git a/src/receiver.h b/src/receiver.h
-index f8deb7f..4a2a9d5 100644
+index 097d583..9fa9149 100644
 --- a/src/receiver.h
 +++ b/src/receiver.h
-@@ -40,6 +40,9 @@ namespace wsdr {
+@@ -44,6 +44,9 @@ struct MtCard; // mt_card.h
  
  struct RxSettings {
    double freq = 5180e6; // requested centre
 +  // AnalogRX: where to put the hardware centre instead (the channel nearest it); 0 = nearest freq. The bank's
 +  // shift_hz is still freq - centre. Analog FM video must not sit on the chip's DC point (its DC filter eats it).
 +  double centre = 0;
-   int rate_sel = 5;     // fs = 80 MHz >> rate_sel: 5 = 2.5, 4 = 5, 3 = 10, 2 = 20, 1 = 40 MS/s; 0 = 80 MS/s
-                         // (8812BU, gapped only: 80 MHz width + vendor BW80 RX DFIR, ~77 MHz at -6 dB)
-   bool wide = true;     // at 40 MS/s: 40 MHz channel width (8812BU: + vendor BW40 RX DFIR; 8822C: devourer's
-@@ -62,6 +65,22 @@ struct RxSettings {
+   int rate_sel = 5;     // (at 2.5 MS/s a frequency more than 1.25 MHz from the 5 MHz raster is out of reach) fs = 80 MHz >> rate_sel: 5 = 2.5, 4 = 5, 3 = 10, 2 = 20, 1 = 40 MS/s; 0 = 80 MS/s
+                         // (8812BU, gapped only: 80 MHz width + vendor BW80 RX DFIR, ~77 MHz at -6 dB);
+                         // -1 = 160 MS/s (MT7922, gapped only)
+@@ -79,6 +82,22 @@ struct RxSettings {
                          // a run posts what fits (64 at least) and says so on stderr
  };
  
@@ -543,11 +586,11 @@ index f8deb7f..4a2a9d5 100644
 +
  struct RxCaps {
    uint16_t pid = 0;
-   bool cu = false;          // Jaguar3 (RTL8822C / RTL8822E: path B elsewhere in the LA word), USB 2 rates only
-@@ -83,7 +102,9 @@ const char *rx_state_name(RxState s);
+   bool cu = false;          // Jaguar3 (RTL8822C / RTL8822E), USB 2 rates only
+@@ -120,7 +139,9 @@ const char *rx_state_name(RxState s);
  //   StreamFailing  five stream runs in a row failed (with the in-place re-opens between them)
  //   RetuneFailing  five retunes in a row failed
- //   ReopenFailed   an in-place re-open after stream faults failed
+ //   ReopenFailed   an in-place re-open after stream faults or a silent chip failed
 -enum class RxGaveUp { None, AdapterLost, StreamFailing, RetuneFailing, ReopenFailed };
 +//   Wedged         fpvDROID: the RX-DMA stall came back on the one new start after it (StreamStats::wedged): opening
 +//                  the adapter again recovers it (an adapter opened from an fd is not re-opened in place)
@@ -555,7 +598,7 @@ index f8deb7f..4a2a9d5 100644
  const char *rx_gave_up_name(RxGaveUp g);
  
  struct BankMeta {
-@@ -110,12 +131,18 @@ struct BankMeta {
+@@ -148,6 +169,9 @@ struct BankMeta {
                           // descriptors and last-sample sentinel), which are not IQ. Blank or drop the bank, as for
                           // a glitch. A run's first two banks are not checked (the ring has no previous contents
                           // the stream knows), so they come with false.
@@ -563,10 +606,11 @@ index f8deb7f..4a2a9d5 100644
 +                         // them) never came, or came cut short, and is zeros; the rest is whole
 +                         // (StreamCfg::keep_short). Two at most (Stream8822b::kMaxHoles).
    double gain_db = -1;   // fixed gain this bank was captured at, as the chip has it (gain_step steps); < 0:
-                          // chip AGC, or a gain change was under way (the 8812BU applies a gain change while
+                          // chip AGC, or a gain change was under way (the 8812BU, 8812CU, MT7922 and MT7921 apply a gain change while
                           // it streams: see Receiver::set)
-   // When the bank's first sample was captured (system clock, s since the Unix epoch: comparable between
-   // hosts as far as their clocks are synchronised, e.g. chrony). See CaptureClock.
+@@ -155,6 +179,9 @@ struct BankMeta {
+   // hosts as far as their clocks are synchronised, e.g. chrony): CaptureClock's stamp plus utc_ahead(), so it
+   // follows a step of the system clock at the next bank, also backwards.
    double t_utc = 0;
 +  double end_us = 0;     // fpvDROID (from the Play RX fork): on the adapter's own clock, from the bank's last sample
 +                         // to its last packet shipped (BankInfo::end_us); with the time the bank came in, when its
@@ -574,7 +618,7 @@ index f8deb7f..4a2a9d5 100644
  };
  
  // The system clock (s since the Unix epoch): what BankMeta::t_utc and SweepGrid are on.
-@@ -199,13 +226,23 @@ struct RxStatus {
+@@ -243,13 +270,23 @@ struct RxStatus {
    uint64_t late_steps = 0;
    uint64_t drops = 0;    // banks dropped within runs instead of a restart (BankMeta::gap), as they happen
    uint64_t stale = 0;    // banks delivered stale (BankMeta::stale; a run's first two are not checked), since open()
@@ -599,7 +643,7 @@ index f8deb7f..4a2a9d5 100644
  };
  
  class Receiver {
-@@ -224,6 +261,10 @@ public:
+@@ -268,6 +305,10 @@ public:
    // The fastest rate the next opens may stream continuously (e.g. 2.5e6 for a host known to carry no more),
    // over what the link measures: faster ones are gapped. 0 (the default): what the link measures.
    void limit_continuous(double fs) { _limit_fs = fs; }
@@ -610,7 +654,7 @@ index f8deb7f..4a2a9d5 100644
    bool is_open() const { return _open; }
    RxCaps caps() const { return _caps; }
  
-@@ -270,8 +311,10 @@ public:
+@@ -344,8 +385,10 @@ public:
        return 20;
      // 8812BU at 20 MS/s: 40 MHz too, but not at the ends of 5 GHz, where the 40 MHz centres stop 10 MHz
      // short (18/231 against 16/233) and would leave the frequency at or past fs/2
@@ -620,19 +664,28 @@ index f8deb7f..4a2a9d5 100644
 +  // fpvDROID: the frequency the hardware centre is put nearest (RxSettings::centre, else freq)
 +  static double hw_freq(const RxSettings &s) { return s.centre > 0 ? s.centre : s.freq; }
    int lowest_rate_sel(const RxSettings &s) const {
-     return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.min_rate_sel;
+     return s.allow_gapped ? std::min(_caps.min_rate_sel, _caps.gapped_min_rate_sel) : _caps.fastest(s);
    }
-@@ -282,7 +325,7 @@ public:
-     return s;
+@@ -353,7 +396,7 @@ public:
+   RxSettings normalized(RxSettings s) const {
+     // Folded: only where it is, and an 8822C's 80 MHz channel is always above its primary one (devourer), so not below 2442 MHz
+     if (mt_pid(_caps.pid) ? !(_caps.folds20 && s.rate_sel == 2 && !mt_one_chain(s))
+-                          : s.rate_sel != 4 || (_caps.cu && (_caps.min_rate_sel > 4 || channel_for(s.freq, 80) < 7)))
++                          : s.rate_sel != 4 || (_caps.cu && (_caps.min_rate_sel > 4 || channel_for(hw_freq(s), 80) < 7)))
+       s.folds = false;
+     s.rate_sel = std::clamp(s.rate_sel, lowest_rate_sel(s), _caps.max_rate_sel);
+     s.gain_db = std::clamp(s.gain_db, 0.0, _caps.gain_max);
+@@ -364,7 +407,7 @@ public:
+   // mt: a MediaTek card (mt_pid(RxCaps::pid)), up to 6440 MHz (the MT7921 gives an Error above 5945); the Realtek
+   // chips stop at 6165.
+   static double centre_for(const RxSettings &s, bool cu, bool mt = false) {
+-    return centre_of(channel_for(s.freq, width_of(s, cu), mt));
++    return centre_of(channel_for(hw_freq(s), width_of(s, cu), mt));
    }
-   // The hardware centre (Hz) for these settings; freq - centre_for is BankMeta::shift_hz.
--  static double centre_for(const RxSettings &s, bool cu) { return centre_of(channel_for(s.freq, width_of(s, cu))); }
-+  static double centre_for(const RxSettings &s, bool cu) { return centre_of(channel_for(hw_freq(s), width_of(s, cu))); }
    // freq lies inside the captured band, centre_for +- fs/2 (outside: another frequency's signal, shifted).
-   static bool in_reach(const RxSettings &s, bool cu) {
-     return std::abs(s.freq - centre_for(s, cu)) <= rate_of(s.rate_sel) / 2 + 1;
-@@ -335,7 +378,7 @@ private:
-   std::chrono::steady_clock::time_point _last_change{};
+   static bool in_reach(const RxSettings &s, bool cu, bool mt = false) {
+@@ -431,7 +474,7 @@ private:
+                                                         // restart to the nearest one then ({}: none due)
    RxStatus _st;
    int _hw_channel = 0, _hw_width = 20;
 -  double _limit_fs = 0;
@@ -641,7 +694,7 @@ index f8deb7f..4a2a9d5 100644
    double _dwell_s = 0, _gap_s = 0;
    SweepGrid _grid;
 diff --git a/src/rtlreg.h b/src/rtlreg.h
-index f338067..7cc591f 100644
+index 999332c..45bfb5d 100644
 --- a/src/rtlreg.h
 +++ b/src/rtlreg.h
 @@ -13,10 +13,12 @@
@@ -657,7 +710,7 @@ index f338067..7cc591f 100644
  
  namespace wsdr {
  
-@@ -75,4 +77,40 @@ private:
+@@ -84,4 +86,40 @@ private:
  
  std::string hex32(uint32_t v);
  
@@ -699,7 +752,7 @@ index f338067..7cc591f 100644
 +
  } // namespace wsdr
 diff --git a/src/session.cpp b/src/session.cpp
-index 81d8a5a..35e25df 100644
+index 833e923..3b04dff 100644
 --- a/src/session.cpp
 +++ b/src/session.cpp
 @@ -1,7 +1,9 @@
@@ -712,7 +765,7 @@ index 81d8a5a..35e25df 100644
  #include <stdexcept>
  
  #include "UsbOpen.h"
-@@ -52,13 +54,37 @@ static void check_width(bool j3, int bw) {
+@@ -52,6 +54,16 @@ static void check_width(bool j3, int bw) {
      throw std::invalid_argument("5 / 10 MHz widths: RTL8822B only");
  }
  
@@ -729,28 +782,17 @@ index 81d8a5a..35e25df 100644
  Session::Session(Logger_t logger) : _log(std::move(logger)), _s(_log) {}
  
  Session::~Session() {
-+  // fpvDROID: the USB 3 link may sleep again once the session is over (open() has the chip refuse U1 and U2,
-+  // below): an adapter left plugged into a phone otherwise holds its idle link awake. Best effort: the adapter
-+  // may be gone. devourer then powers the chip down as the device goes (fpvDROID's devourer patch).
+@@ -59,7 +71,8 @@ Session::~Session() {
+   // nothing sets the bits back until the port is reset, which an open by fd never does: an adapter left plugged
+   // into a host that asks for link sleep (a phone) kept its idle link in U0 and drew from the host's battery.
+   // Best effort: the adapter may be gone.
+-  if (_reg) {
++  // fpvDROID: not on a computer (kComputer, above).
 +  if (_reg && !kComputer) {
-+    try {
-+      allow_link_sleep(true);
-+    } catch (...) {
-+    }
-+  }
-   _reg.reset();
-   _s.close();
- }
- 
-+void Session::allow_link_sleep(bool allow) {
-+  if (_ss && _chip == "RTL8822B")
-+    _reg->m8(0xFF08, 0x18, allow ? 0x18 : 0);
-+}
-+
- void Session::open(const OpenOpts &o) {
-   if (!o.pid)
-     throw std::invalid_argument("pid required");
-@@ -118,14 +144,23 @@ void Session::open(const OpenOpts &o) {
+     try {
+       allow_link_sleep(true);
+     } catch (...) {
+@@ -135,14 +148,23 @@ void Session::open(const OpenOpts &o) {
    }
    std::shared_ptr<devourer::UsbDeviceLock> lock;
    // (never a USB reset on a granted fd: it can re-enumerate the device and invalidate the fd)
@@ -776,7 +818,7 @@ index 81d8a5a..35e25df 100644
  
    devourer::DeviceConfig cfg;
    cfg.tuning.thermal_track = o.thermal_track;
-@@ -135,13 +170,27 @@ void Session::open(const OpenOpts &o) {
+@@ -152,13 +174,27 @@ void Session::open(const OpenOpts &o) {
    // users own bulk-IN and want fixed gain. The switch (tuning.j3_runtime_thread, OpenIPC/devourer#498)
    // is required: the pinned devourer (external/devourer) has it, and a build without it must fail.
    cfg.tuning.j3_runtime_thread = false;
@@ -805,19 +847,16 @@ index 81d8a5a..35e25df 100644
    _bw = o.bw;
    _offset = o.offset;
    // Before any streamer runs (host register traffic is only safe then). The 8822C reads it with an efuse
-@@ -161,8 +210,9 @@ void Session::open(const OpenOpts &o) {
-   // 40 MS/s, a bank ships in up to 194 us in place of 181. One U2 exit in ~2400 fails and the port is reset.
+@@ -179,6 +215,8 @@ void Session::open(const OpenOpts &o) {
    // With the bits clear the chip refuses and the link stays in U0. (A USB reset sets them again, so this goes
-   // after the bring-up at every open. FINDINGS "USB 3 link sleep".)
--  if (_ss && _chip == "RTL8822B")
--    _reg->m8(0xFF08, 0x18, 0);
-+  allow_link_sleep(false);
+   // after the bring-up at every open; the destructor sets them back. FINDINGS "USB 3 link sleep".)
+   allow_link_sleep(false);
 +  if (port_reset()) // fpvDROID: they do not stay clear
 +    no_reset_mark();
  }
  
  void Session::tune(int channel, int bw, int offset) {
-@@ -182,4 +232,41 @@ void Session::hop(int channel, int bw, int offset) {
+@@ -198,4 +236,41 @@ void Session::hop(int channel, int bw, int offset) {
    _offset = offset;
  }
  
@@ -860,23 +899,29 @@ index 81d8a5a..35e25df 100644
 +
  } // namespace wsdr
 diff --git a/src/session.h b/src/session.h
-index 75c6874..35abc38 100644
+index 8178f82..2d640ea 100644
 --- a/src/session.h
 +++ b/src/session.h
-@@ -34,6 +34,9 @@ inline constexpr UsbAlias kUsbAliases[] = {
-     {0x2357, 0x0138, kPid8812bu}, // TP-Link Archer T3U Plus
+@@ -41,6 +41,8 @@ inline constexpr UsbAlias kUsbAliases[] = {
      {0x2357, 0x0115, kPid8812bu}, // TP-Link Archer T4U v3 (tested in gilankpam/kepyur)
      {0x2357, 0x012d, kPid8812bu}, // TP-Link Archer T3U (the same chip; not yet tested)
-+    {0x2357, 0x0116, kPid8812bu}, // fpvDROID: TP-Link Archer T5U Plus (the same chip by its USB id; not yet tested)
+     {0x2357, 0x0116, kPid8812bu}, // TP-Link Archer T5U Plus (Linux's rtw88_8822bu takes this id; not yet tested)
 +    {0x0411, 0x03d0, kPid8812bu}, // fpvDROID: BUFFALO WI-U3-866DHP (tried with gilankpam/kepyur alone)
 +    {0x0b05, 0x19aa, kPid8812bu}, // fpvDROID: ASUS USB-AC58 (RTL8812BU by its USB id; not yet tested)
  };
  
  // The Realtek pid a USB descriptor stands for: its own pid under 0bda, an alias's, else 0.
-@@ -100,10 +102,35 @@ public:
+@@ -107,14 +109,40 @@ public:
    // 3.8 dB once seen came from a live-hop replica, not from FastRetune); the level settles within about
    // 2 ms of a hop. The 8822C/E path is not measured: Receiver uses this on the 8822B only.
    void hop(int channel, int bw, int offset);
+-  // USB 3 link sleep (U1 / U2) on a SuperSpeed 8822B: refused by open(), allowed again by the destructor. A reset of
+-  // the USB port allows it too, so the Receiver refuses it again after a fault. Nothing on other chips or at USB 2.
++  // USB 3 link sleep (U1 / U2) on a SuperSpeed 8822B: refused by open(), allowed again by the destructor
++  // (fpvDROID: not on a computer, session.cpp). A reset of the USB port allows it too, so it is refused again after a
++  // fault (fpvDROID: by relink()). Nothing on other chips or at USB 2.
+   // Only between stream runs; throws UsbError.
+   void allow_link_sleep(bool allow);
 +  // fpvDROID: after a fault (`fault`, for the log): whether the chip answers, given kLinkBack to come back
 +  // (answers_again). False: the adapter is lost.
 +  bool link_back(const std::string &fault);
@@ -909,18 +954,8 @@ index 75c6874..35abc38 100644
    std::unique_ptr<Reg> _reg;
    bool _ss = false;
    std::string _chip;
-@@ -111,6 +138,9 @@ private:
-   int _bw = -1, _offset = -1; // as last tuned (-1: unknown, after a tune that failed part-way)
-   bool _j3 = false; // 8822C / 8822E: no narrowband widths (Stream8822c keeps the full LA clock)
-   bool _thermal = true;
-+  // fpvDROID: 0xFF08 bits 3-4, the 8822B's acceptance of the host's U1 / U2 requests on a USB 3 link: refused
-+  // by open() (why: there), allowed again by the destructor, but not on a computer. Nothing on other chips or at USB 2.
-+  void allow_link_sleep(bool allow);
- };
- 
- } // namespace wsdr
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index 79b4e8a..0e653ed 100644
+index dafa37c..1dae444 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -2,10 +2,10 @@
@@ -935,7 +970,7 @@ index 79b4e8a..0e653ed 100644
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -34,8 +34,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -36,8 +36,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -971,7 +1006,7 @@ index 79b4e8a..0e653ed 100644
  
  size_t chunk_off(int k) { return Stream8822b::kPrefix + static_cast<size_t>(k) * Stream8822b::kChunk; }
  
-@@ -102,26 +128,536 @@ bool c2h_pending(Reg &r) {
+@@ -104,26 +130,536 @@ bool c2h_pending(Reg &r) {
    }
  }
  
@@ -1524,7 +1559,7 @@ index 79b4e8a..0e653ed 100644
  StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const BankInfo &)> &on_bank,
                               const std::atomic<bool> *stop) {
    StreamStats st;
-@@ -135,7 +671,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -137,7 +673,9 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    LaRingCfg la_cfg = _c.la;
    la_cfg.filter_rx = false; // rx->apply(true) sets the same MAC RX path just before each configure()
    Cpu8822b cpu(r);
@@ -1535,7 +1570,7 @@ index 79b4e8a..0e653ed 100644
    const uint32_t period5 = 512u << (_c.la.rate_sel + _c.clk_shift);
    const int32_t guard5 = _c.guard_us * 5;
    // StreamCfg::skip_late_us in fifths (never in gapped mode, where every round starts afresh)
-@@ -147,9 +685,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -149,9 +687,6 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    uint8_t data_desc[24], trl_desc[24];
    desc(data_desc, kChunk);
    desc(trl_desc, kTrailerPayload);
@@ -1545,7 +1580,7 @@ index 79b4e8a..0e653ed 100644
    const auto t0 = clk::now();
    Marks *mk = _c.marks;
    const auto mark = [&](Marks::tp Marks::*m) {
-@@ -343,284 +878,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -346,284 +881,66 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
      la.snapshot(); // before cpu.load(): its SRAM writes move the debug window (0x0106 / 0x0140)
      start();
  
@@ -1567,7 +1602,7 @@ index 79b4e8a..0e653ed 100644
 -      return -1;
 -    };
 -    // StreamCfg::drop_late: whether bank seq may be dropped. After the first banks, not when more than a
--    // kDropShare-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
+-    // StreamCfg::drop_share-th of the banks of the last kDropWindowS (64 banks at least) would then be dropped.
 -    const uint32_t window = std::max<uint32_t>(64, static_cast<uint32_t>(kDropWindowS * 1e6 / period_us()));
 -    std::deque<uint32_t> recent; // the banks dropped within the window
 -    const auto may_drop = [&](uint32_t seq) {
@@ -1577,7 +1612,7 @@ index 79b4e8a..0e653ed 100644
 -        return true;
 -      while (!recent.empty() && seq - recent.front() >= window)
 -        recent.pop_front();
--      if ((recent.size() + 1) * kDropShare > window)
+-      if ((recent.size() + 1) * _c.drop_share >= window)
 -        return false;
 -      recent.push_back(seq);
 -      return true;
@@ -1881,7 +1916,7 @@ index 79b4e8a..0e653ed 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -628,6 +945,10 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -631,6 +948,10 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    }
    st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
    mark(&Marks::stopping);
@@ -1889,10 +1924,10 @@ index 79b4e8a..0e653ed 100644
 +  // down none of that would reach it, and the next run would take the registers this one leaves for the chip's own.
 +  const bool failed = !st.error.empty();
 +  st.lost = failed && !_s.link_back(st.error);
+   bool rests = false;
    try {
-     cpu.halt();
-   } catch (...) {
-@@ -635,6 +956,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+     // The program to rest, and the CPU stays on until the next one is loaded: the LTE-coex mailbox answers only while it is, and the IQK of a
+@@ -660,6 +981,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    mark(&Marks::halted);
    rd.stop();
    mark(&Marks::cancelled);
@@ -1908,7 +1943,7 @@ index 79b4e8a..0e653ed 100644
    if (rx)
      rx->restore();
 diff --git a/src/stream88xx.h b/src/stream88xx.h
-index abf0ebd..696c090 100644
+index a624c72..14bc544 100644
 --- a/src/stream88xx.h
 +++ b/src/stream88xx.h
 @@ -6,10 +6,11 @@
@@ -1925,20 +1960,22 @@ index abf0ebd..696c090 100644
  //   staleness live data: the descriptors and the last-sample sentinel the CPU wrote last revolution
  //             must have been overwritten by the ADC (if not, that part of the bank is old data);
  //             synthetic data: exact pattern match outside those windows
-@@ -59,9 +60,9 @@ struct StreamCfg {
+@@ -59,18 +60,19 @@ struct StreamCfg {
    // part's descriptor before it went out, or the chip sent its trailer a part early ("framing"): its samples
    // are partly newer than the rest, and the stream is still in step after it (the trailer's seq checks).
    // Within the first kStartGraceBanks banks of a run always (behind a USB hub the first bank goes out late),
--  // later unless more than a kDropShare-th of the last kDropWindowS's banks would then be dropped (a pause of up
+-  // later unless more than a drop_share-th of the last kDropWindowS's banks would then be dropped (a pause of up
 -  // to ~125 ms passes at any rate; a host that keeps falling behind still ends the run, as before). The banks after a drop keep their numbers (BankInfo::seq steps over it). Off: any such
 -  // bank ends the run (probes, and recordings, which must have no gap).
 +  // later too. The banks after a drop keep their numbers (BankInfo::seq steps over it). fpvDROID: the framing
 +  // (BankAssembler, below) drops such banks whatever this says, with its own limits on how many end the run
 +  // (kLostRunUs, kLostShare); drop_late only lets the onboard program skip a late bank (skip_late_us).
    bool drop_late = false; // (8822B; Stream8822c ignores it)
+-  uint32_t drop_share = 4; // (1: the run goes on as long as one bank comes in kDropWindowS)
++  uint32_t drop_share = 4; // (fpvDROID: not asked: kLostShare lets more go than any value of it)
    // Called on the stream thread for each bank dropped, as it happens (StreamStats only comes back when the
    // run ends, and a run that drops a bank now and then may not end). seq: the bank's number; why: its fault.
-@@ -69,7 +70,8 @@ struct StreamCfg {
+   std::function<void(uint32_t seq, const std::string &why)> on_drop;
    // The on-chip program skips a bank that would start more than this many us after it is due: it could not
    // go out whole before the ADC is back at its start, and shipping it would leave the next ones late too (a
    // pause then costs ~5x its overrun at 40 MS/s: the link has ~20 % headroom). The next bank goes on time;
@@ -1948,7 +1985,7 @@ index abf0ebd..696c090 100644
    // About period - guard - the link's shipping time (set by the Receiver). 0: never; never in gapped mode, and
    // only with drop_late.
    double skip_late_us = 0;
-@@ -79,6 +81,16 @@ struct StreamCfg {
+@@ -80,6 +82,16 @@ struct StreamCfg {
    // ~350 us at high speed. The Receiver sets 100 once a run has met the stall (StreamStats::stalls).
    // Stream8822c ignores it.
    unsigned rxdma_pulse_us = 0;
@@ -1965,7 +2002,7 @@ index abf0ebd..696c090 100644
    // Experiments only (fast-retune-probe, src/wsdr_hop.cpp); both off by default.
    Marks *marks = nullptr;         // 8822B: timestamps of the start and stop phases
    std::vector<uint32_t> tab_words; // 8822B: written after the live-gain table; while the stream runs register
-@@ -99,6 +111,12 @@ struct BankInfo {
+@@ -100,6 +112,12 @@ struct BankInfo {
    bool pattern_bad = false; // synthetic: payload differs from the fill pattern
    int igi = -1;            // fixed gain the bank was captured at, both paths (-1: chip AGC, or a live
                             // gain change may be part-way through the bank)
@@ -1978,7 +2015,7 @@ index abf0ebd..696c090 100644
  };
  
  struct StreamStats {
-@@ -116,6 +134,20 @@ struct StreamStats {
+@@ -117,6 +135,20 @@ struct StreamStats {
    double late_max_us = 0, ship_max_us = 0, end_max_us = 0;
    double wall_s = 0;
    std::string error;       // empty unless the stream stopped on a fault
@@ -1999,18 +2036,17 @@ index abf0ebd..696c090 100644
  };
  
  // What the on-chip program writes behind the trailer's prefix (stream8822b.S, "Trailer payload"). Times are
-@@ -138,12 +170,13 @@ public:
+@@ -139,12 +171,13 @@ public:
    static constexpr size_t kPrefix = 128;
    static constexpr size_t kChunk = 16352;
    static constexpr size_t kTrailerPayload = kPrefix + sizeof(TrailerStamps);
 -  // StreamCfg::drop_late: the first banks of a run are always dropped when late; after them, a drop that would
--  // make more than a kDropShare-th of the banks of the last kDropWindowS (64 banks at least) dropped ends the run.
+-  // make more than a StreamCfg::drop_share-th of the banks of the last kDropWindowS (64 banks at least) dropped ends the run.
 -  // In time, not banks: a bank is 205 us at 40 MS/s and 3.3 ms at 2.5 MS/s.
--  static constexpr uint32_t kStartGraceBanks = 4, kDropShare = 4;
--  static constexpr double kDropWindowS = 0.5;
 +  // The first banks of a run are always dropped when late (fpvDROID: after them, BankAssembler's limits say when
 +  // dropped banks end the run).
-+  static constexpr uint32_t kStartGraceBanks = 4;
+   static constexpr uint32_t kStartGraceBanks = 4;
+-  static constexpr double kDropWindowS = 0.5;
    static constexpr unsigned kMaxStrays = 256; // drop_late: skipped transfers (MAC RX frames, pieces) in one bank: more end the run
 +  // fpvDROID (StreamCfg::keep_short): the data packets a bank may be short of and still be handed on. With three of
 +  // its four gone there is no bank to speak of.
@@ -2018,7 +2054,7 @@ index abf0ebd..696c090 100644
  
    Stream8822b(Session &s, const StreamCfg &c) : _s(s), _c(c) {}
    double fs() const { return 80e6 / (1u << (_c.la.rate_sel + _c.clk_shift)); }
-@@ -158,6 +191,109 @@ private:
+@@ -159,6 +192,109 @@ private:
    StreamCfg _c;
  };
  
@@ -2125,6 +2161,19 @@ index abf0ebd..696c090 100644
 +  uint32_t _had_at = 0, _had_n = 0, _had_lost = 0;
 +};
 +
- // 8822B LA dma_type with both RX paths in one word: path A I/Q [11:0]/[23:12], path B [35:24]/[47:36],
- // post-DFIR at every rate; B leads A by ~146 ns (FINDINGS "8822B dual-path tap"). dma_type 0 is A alone.
- constexpr int kDmaBothPaths8822b = 4;
+ // LA dma_type with both RX paths in one word: path A I/Q [11:0]/[23:12], path B [35:24]/[47:36], post-DFIR at every
+ // rate. 8822B: B leads A by ~146 ns (FINDINGS "8822B dual-path tap"). 8822C: by nothing (FINDINGS "8822C: both antennas").
+ // dma_type 0 is A alone (on the 8822C A twice: [55:32] is A before the DFIR).
+diff --git a/web/site/wsdr_bulkin.js b/web/site/wsdr_bulkin.js
+index 2c901e9..647978b 100644
+--- a/web/site/wsdr_bulkin.js
++++ b/web/site/wsdr_bulkin.js
+@@ -10,7 +10,7 @@
+ 
+ // The adapters the reader looks for among the opened WebUSB devices (vendor, product).
+ export const ADAPTERS = [[0x0bda, 0xb812], [0x0bda, 0xc812], [0x0bda, 0xa81a], [0x2357, 0x0115], [0x2357, 0x0116],
+-  [0x2357, 0x012d], [0x2357, 0x0138]];
++  [0x2357, 0x012d], [0x2357, 0x0138], [0x0411, 0x03d0], [0x0b05, 0x19aa]]; // fpvDROID: the last two, as in kUsbAliases
+ // As the native reader's kMinDepth: a run whose first reads hit the browser's (the kernel's usbfs) memory limit keeps
+ // what it posted, if that is this many or more.
+ const MIN_DEPTH = 64;

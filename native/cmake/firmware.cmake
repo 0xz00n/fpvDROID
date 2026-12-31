@@ -2,9 +2,9 @@
 # assembles them with mipsel binutils, which do not exist for Windows. Each is the header wifi-sdr's build makes, under a
 # line with the SHA-256 of the source it was made of (patches applied; line ends as in git).
 #
-# native/CMakeLists.txt takes them on Windows and desktop/CMakeLists.txt on every system: both include this, and stop where
-# a source is no longer that one. Where they are assembled, ctest's "firmware" runs it as a script, which compares what
-# was built with what is kept:
+# native/CMakeLists.txt takes them on Windows and desktop/CMakeLists.txt on every system (KP_FW_KEPT, wifi-sdr.cmake), and
+# the configure stops where a source is no longer that one. Where they are assembled, ctest's "firmware" runs this as a
+# script, which compares what was built with what is kept:
 #   cmake -DBUILT=build/desktop/wifi-sdr/fw -P native/cmake/firmware.cmake
 # and with -DKEEP=ON ahead of the -P what was built is kept, after a change to a source (or to its patch).
 if(NOT DEFINED FPVDROID_ROOT)  # run as a script: the repository root is two directories up

@@ -345,12 +345,13 @@ The way to the adapter: [libusb](https://github.com/libusb/libusb), its sources 
 Public License, version 2.1 or (at your option) any later version. To use another libusb in its place, build the app from its
 own sources with that one.
 
-- The Android app and the web version have 1.0.29, from the submodule `third_party/libusb` ([the license's
-  text](https://github.com/libusb/libusb/blob/v1.0.29/COPYING); [building](docs/development.md#build)).
-- The desktop app has 1.0.30, fetched by the build. On Windows a header of fpvDROID's (`desktop/platform/usb_thread.h`) is
-  compiled in with one of its files, and raises the priority of the thread that finished transfers come through. The
-  license's text comes with every package as `LICENSE-libusb.txt`, and with [its
-  sources](https://github.com/libusb/libusb/blob/v1.0.30/COPYING) ([building](docs/desktop.md#building)).
+All have 1.0.30, from the submodule `third_party/libusb` ([the license's
+text](https://github.com/libusb/libusb/blob/v1.0.30/COPYING)).
+
+- The Android app and the web version: [building](docs/development.md#build).
+- The desktop app: [building](docs/desktop.md#building). On Windows a header of fpvDROID's (`desktop/platform/usb_thread.h`)
+  is compiled in with one of its files, and raises the priority of the thread that finished transfers come through. The
+  license's text comes with every package as `LICENSE-libusb.txt`.
 
 ## Inter
 

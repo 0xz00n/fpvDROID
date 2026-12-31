@@ -233,8 +233,8 @@ kepyur has since taken fpvDROID's analog decoder and its low-latency drawing, so
 - [kepyur](https://github.com/gilankpam/kepyur) is the app fpvDROID is forked from.
 - [hdzero-goggle](https://github.com/hd-zero/hdzero-goggle) is the source of the OSD font (MIT:
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)) and of the OSD's layout.
-- [wifi-sdr](https://github.com/snokvist/wifi-sdr) and [devourer](https://github.com/OpenIPC/devourer) make the
-  adapter deliver raw radio samples.
+- [waybeam-sdr](https://github.com/snokvist/waybeam-sdr) (formerly wifi-sdr) and
+  [devourer](https://github.com/OpenIPC/devourer) make the adapter deliver raw radio samples.
 
 ## Building
 

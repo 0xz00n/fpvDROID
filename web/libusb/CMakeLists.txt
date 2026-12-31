@@ -21,7 +21,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/libusb-1.0.pc
 "prefix=${CMAKE_INSTALL_PREFIX}
 Name: libusb-1.0
 Description: libusb (Emscripten/WebUSB)
-Version: 1.0.29
+Version: 1.0.30
 Libs: -L\${prefix}/lib -lusb-1.0
 Cflags: -I\${prefix}/include/libusb-1.0 -I\${prefix}/include
 ")
