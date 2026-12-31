@@ -955,7 +955,7 @@ index 8178f82..2d640ea 100644
    bool _ss = false;
    std::string _chip;
 diff --git a/src/stream88xx.cpp b/src/stream88xx.cpp
-index dafa37c..1dae444 100644
+index dafa37c..f047d3a 100644
 --- a/src/stream88xx.cpp
 +++ b/src/stream88xx.cpp
 @@ -2,10 +2,10 @@
@@ -970,7 +970,16 @@ index dafa37c..1dae444 100644
  #include <optional>
  #include <span>
  #include <stdexcept>
-@@ -36,8 +36,34 @@ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000
+@@ -29,15 +29,41 @@ constexpr uint32_t kTrailerOcp = 0x18701000u; // RX SRAM; C2H address 0x1000
+ // window on this page, so register kIgiTabReg + v reads v while the stream runs.
+ constexpr uint32_t kIgiTabOcp = kTrailerOcp + 0x800;
+ constexpr uint16_t kIgiTabReg = 0x8800;
+-constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S), and says so with
+-constexpr uint32_t kAtRest = 0x5A;     // ... this
++constexpr uint16_t kRestReg = 0x01F0;  // HMEBOX_E0: not 0: the program comes to rest after its bank (stream8822b.S). fpvDROID: never asked to, but
++                                       // ... cleared at every start: the program looks there after each bank, and a value left over would stop the stream
+ constexpr uint32_t kBankCpu[2] = {0xB87A0000u, 0xB87B0000u};
+ constexpr uint32_t kBankC2h[2] = {0x16000u, 0x06000u}; // TXFF 0x20000 / 0x30000 aliases
  constexpr uint8_t kSentinel[8] = {0xE1, 0xF1, 0x47, 0x5E, 0xA5, 0xA5, 0xA5, 0xA5}; // stream8822b.S
  
  constexpr unsigned kStartRetries = 2;
@@ -1916,18 +1925,44 @@ index dafa37c..1dae444 100644
          break;
      }
    } catch (const std::exception &e) {
-@@ -631,6 +948,10 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+@@ -631,35 +948,28 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
    }
    st.wall_s = std::chrono::duration<double>(clk::now() - t0).count();
    mark(&Marks::stopping);
+-  bool rests = false;
 +  // fpvDROID: a run that failed waits for the chip before the chip is put back as it was, below: with the USB link
 +  // down none of that would reach it, and the next run would take the registers this one leaves for the chip's own.
 +  const bool failed = !st.error.empty();
 +  st.lost = failed && !_s.link_back(st.error);
-   bool rests = false;
++  // fpvDROID: halted, whatever ended the run. wifi-sdr lets the program come to rest after its bank (kRestReg) and leaves the CPU on, for the
++  // calibration that goes with a change between 5 and 2.4 GHz, which fpvDROID never makes. MEASURED on an LG G7+, 12 to 16 scans each by turns
++  // (a scan's every step is a run): 1830 banks lost a scan with it, 750 without.
    try {
-     // The program to rest, and the CPU stays on until the next one is loaded: the LTE-coex mailbox answers only while it is, and the IQK of a
-@@ -660,6 +981,14 @@ StreamStats Stream8822b::run(const std::function<bool(const uint8_t *, const Ban
+-    // The program to rest, and the CPU stays on until the next one is loaded: the LTE-coex mailbox answers only while it is, and the IQK of a
+-    // channel set goes through that. With the CPU off it waited for minutes, or ended with no TX IQK and now and then no RX IQK.
+-    // MEASURED, 5806 MHz <-> 2.4 GHz: 7 of 82 IQKs after 40 MS/s and 52 of 52 after 5 MS/s with the CPU switched off, none of 241 so.
+-    // (While it streams a write often lands with the data of the control read before it: so one that is not 0)
+-    // Only once it says so is it at rest: it looks after each bank, and waits for the DMA before that (up to 200 ms in a stall)
+-    if (st.error.empty() && r.r32(0x0100) != 0) {
+-      r.w32(kRestReg, 1);
+-      const auto until = clk::now() + std::chrono::microseconds(static_cast<int>(2 * period_us()) + 10000);
+-      while (!rests && clk::now() < until) {
+-        try {
+-          rests = r.r32(kRestReg) == kAtRest;
+-        } catch (...) { // (the chip refuses a control transfer now and then: asked again)
+-        }
+-        if (!rests)
+-          std::this_thread::sleep_for(std::chrono::microseconds(50));
+-      }
+-    }
+-  } catch (...) {
+-  }
+-  try {
+-    if (!rests)
+-      cpu.halt();
++    cpu.halt();
+   } catch (...) {
+   }
    mark(&Marks::halted);
    rd.stop();
    mark(&Marks::cancelled);

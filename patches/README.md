@@ -45,10 +45,6 @@ well, which the builds here leave out (`WSDR_MT7921U`). What fpvDROID relies on 
   [#624](https://github.com/OpenIPC/devourer/pull/624)). One left plugged into a phone held its idle link awake and kept its
   chip on: an LG G7 with the screen off, after a session, drew 285 mA with neither, 165 with the power-down alone, 111-113
   with both (95 with a freshly plugged adapter, at USB 2).
-- **A run ends with the onboard program at rest and the chip's processor on** (`kRestReg` in `stream88xx.cpp`): the program
-  answers after the bank in hand, two banks and 10 ms at most, and only one that does not answer is halted, as every run was
-  before. A run that failed is still halted. With the processor off, the calibration that goes with a change of band could
-  fail or wait for minutes.
 - **A chip that has stopped answering is not written back to register by register**, a second each (`Reg::give_up`): after two
   timeouts in a row the adapter is lost (`RxGaveUp::AdapterLost`), or on a computer opened anew if it answers again.
 - **A tune's register writes are read back** and done again where they did not hold (devourer, 8822B), and a bring-up waits
@@ -164,6 +160,15 @@ Their comments are marked `fpvDROID:`. How each was found, and what it measured 
 - **A retune starts at once.** A change of settings (`Receiver::set`) no longer waits until 30 ms after the call, which
   is wifi-sdr's settle for a burst of calls (`sweep()` keeps it): 10-30 ms off every retune, so off each step of the
   app's scan, each step of the Spectrum tab and every channel change.
+- **A run ends with the chip's processor halted.** wifi-sdr lets the onboard program come to rest after its bank and leaves
+  the processor on (`kRestReg` in `stream88xx.cpp`), because the calibration that goes with a change between 5 and 2.4 GHz
+  could fail or wait for minutes without it. fpvDROID never leaves 5 GHz, and on an LG G7+ it cost scans, whose every step is
+  a run: with the program at rest a scan lost 1830 banks and took 4.9 s, halted 750 and 4.6 s, and 940 and 4.5 s before
+  wifi-sdr had it (2026-12-31, 40 MS/s, 12 to 16 scans each from three or four fresh starts, by turns). One version's starts
+  differ a lot: 1660 to 2068 banks a scan at rest, 236 to 1226 halted, 495 to 1726 before, so the last two are not told
+  apart. A watch lost none either way. The banks go to the RX-DMA stall ([c2h-wedge.md](c2h-wedge.md)): by the logs of those
+  scans 6.1 steps a scan began in it at rest (none of the first bank's four parts came whole), 1.8 halted and 1.9 before,
+  and all three had some 1.6 RX DMA pulses for each bank lost. How the program at rest brings the stall on is not known.
 - **An open walks the adapter's EFUSE once.** `Session::open` asked for the chip's name before the bring-up, which on
   the 8822B walks the whole EFUSE (0.2-0.37 s on a Pixel 8 Pro); the bring-up walks it again for itself. The name is
   asked for after it. With the radio tables' shorter waits (the devourer patch, in the table above), the log goes from
