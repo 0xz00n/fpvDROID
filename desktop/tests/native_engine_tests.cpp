@@ -21,6 +21,7 @@
 #include "app/json.h"
 #include "app/radio_status.h"
 #include "radio/crc32.h"
+#include "radio/recording.h"
 #include "decoder_tests.h"  // native/tests: the signal, and CHECK
 #include "log.h"
 #include "shell/native_engine.h"
@@ -260,6 +261,12 @@ void the_picture_comes_and_goes() {
 void a_capture_is_in_its_zip() {
   namespace fs = std::filesystem;
   using kp::desk::DevState;
+  // No longer than the radio's queue for its packer holds, so that none of it is left out however late the packer gets
+  // a core: it has no raised priority, as the radio's other threads have. (MEASURED 2026-12-31, two cores with three
+  // busy programs on them: up to 0.37 s late. What a full queue leaves out is native/tests/radio_tests.cpp's.)
+  constexpr double kSeconds = 0.2;
+  constexpr auto kSamples = int64_t(kSeconds * 40e6);
+  static_assert((kSamples + kp::BankHoles::kBank) * 8 <= kp::Recording::kRawQueueBytes);  // (its last block a whole one)
   struct Now final : kp::desk::Worker {
     void run(const char *, std::function<void()> job, std::function<void()> done) override { job(), done(); }
   } worker;
@@ -277,7 +284,7 @@ void a_capture_is_in_its_zip() {
     kp::desk::DevTools dev(r.engine, settings, system, worker, worker, [](const std::string &) {});
     CHECK(r.engine.open(kSim).empty());
     r.engine.watch(5769e6, true, false);
-    dev.start_capture(0.3, false);
+    dev.start_capture(kSeconds, false);
     CHECK(wait_for([&] {
       dev.poll();
       return dev.state().capture >= DevState::Capture::Saved;
@@ -299,8 +306,12 @@ void a_capture_is_in_its_zip() {
     CHECK(field(0, 4) == 0x04034b50 && zip.substr(samples, 4) == "PK48");
     CHECK(kp::crc32(0, zip.data() + samples, size) == field(14, 4));
     CHECK(field(next, 4) == 0x04034b50);
-    const auto meta = Json::parse(zip.substr(next + 30 + field(next + 26, 2), field(next + 18, 4)));
-    CHECK(meta && (*meta)["pk48_bytes"].whole() == int64_t(size) && (*meta)["samples"].whole() == 12000000);
+    const std::string json = zip.substr(next + 30 + field(next + 26, 2), field(next + 18, 4));
+    const auto meta = Json::parse(json);
+    const bool whole = meta && (*meta)["pk48_bytes"].whole() == int64_t(size) &&
+                       (*meta)["samples"].whole() == kSamples && (*meta)["left_out"].whole() == 0;
+    CHECK(whole);
+    if (!whole) std::fprintf(stderr, "  %zu bytes, and the .json: %s\n", size, json.c_str());
   } else {
     CHECK(!"there is a zip");
   }

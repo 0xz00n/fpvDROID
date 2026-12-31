@@ -38,6 +38,7 @@
 #include <unistd.h>
 #endif
 
+#include "radio/thread_placement.h"
 #include "record/clip_file.h"
 #include "record/clip_fragments.h"
 #include "record/clip_picture.h"
@@ -1734,6 +1735,10 @@ int main(int argc, char **argv) {
   if (argc > 4 && std::string(argv[1]) == "child")
     return a_child_that_is_ended(argv[2], EncoderKind(std::atoi(argv[3])), std::atoi(argv[4]));
 #endif
+  // This thread is the decoder in all that follows, with the priority of the app's own. Each picture kept wakes the
+  // clip's thread, which on a busy computer takes the core of one that is no more than its equal: a keep() that takes
+  // long, and has waited for nothing.
+  kp::boost_thread("decode");
   if (argc > 1 && std::string(argv[1]) == "cost") {
     Folder f("cost");
     cost_of_a_picture();
