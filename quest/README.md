@@ -1,10 +1,8 @@
 # fpvDROID for Meta Quest
 
-Plug a [supported RTL8812BU adapter](../README.md#what-you-need) into your Quest to watch a 5.8 GHz FPV feed.
+fpvDROID XR lets you watch 5.8 GHz analog and HDZero video on a Quest 2, 3 or 3S.
+Plug a [supported RTL8812BU adapter](../README.md#what-you-need) into the headset and tune to your channel.
 You can move and resize the picture and turn on **Passthrough** to see your radio and the room around you.
-
-We've flown analog NTSC on a Quest 2. This port is experimental. PAL, HDZero, Quest 3 and Quest 3S still
-need testing on hardware.
 
 ## Installing
 
@@ -294,6 +292,9 @@ adb shell /data/local/tmp/quest_input_test
 </details>
 
 ### On the headset
+
+Flight testing so far covers analog NTSC on Quest 2. PAL, HDZero, Quest 3 and Quest 3S haven't been
+tested on hardware yet.
 
 Check USB reconnection, scanning and channel changes. After a sustained signal loss,
 check that Auto-record stops and starts again when the picture returns. For NTSC at 120 Hz,
