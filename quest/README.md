@@ -216,8 +216,6 @@ hold different parts of the same app.
   along with the interface to Kotlin. [CMake](native/CMakeLists.txt) links that code with fpvDROID's
   radio, analog and HDZero decoders and USB support. It reuses the receiver patches and firmware.
 
-The phone and desktop apps build without the `quest/` directory.
-
 <details>
 <summary>Getting the picture from the decoder to the screen</summary>
 
