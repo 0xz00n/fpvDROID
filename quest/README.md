@@ -8,29 +8,20 @@ need testing on hardware.
 
 ## Installing
 
-Use the **Quest APK**. The phone download (`fpvdroid.apk`) is a separate app.
-If you need the Quest APK, [build it first](#building).
+Use the **fpvDROID XR** APK for Quest. The phone app is a separate APK.
+For instructions on compiling the viewer yourself, see [Building](#building).
 
-On your computer, get [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)
-and add the folder containing `adb` to your path.
+On your computer, add `adb` from [Android SDK Platform Tools](https://developer.android.com/tools/releases/platform-tools)
+to your path.
 
 1. [Enable Developer Mode](https://developers.meta.com/vr/documentation/android-apps/enable-developer-mode/)
    on the headset. Connect it to your computer with a USB data cable.
 2. Run `adb devices` on the computer. Put on the headset and allow USB debugging if prompted.
    Run `adb devices` again and check that the headset shows up as `device`.
-3. Install **one** APK. For a downloaded file, run `adb install -r "path/to/your.apk"` using its actual
-   path. For a local build, run one of the commands below from the repository root.
-
-**Debug** includes a moving test picture you can try without a receiver.
+3. Run the following command with the path to your Quest APK.
 
 ```sh
-adb install -r quest/android/app/build/outputs/apk/debug/app-debug.apk
-```
-
-**Release** is the usual choice for flying.
-
-```sh
-adb install -r quest/android/app/build/outputs/apk/release/app-release.apk
+adb install -r "path/to/your.apk"
 ```
 
 Once ADB reports `Success`, disconnect the USB cable and plug the receiver into the headset. Open
@@ -144,12 +135,21 @@ Windows uses the adapter firmware already assembled in the repository. Other hos
 the MIPS tools `as`, `ld` and `objcopy`. Set `FPVDROID_MIPS_PREFIX` if their prefix differs from
 `mipsel-linux-gnu-`.
 
-Run the Gradle command for the APK you want, then follow the [installation steps](#installing).
+Run the Gradle command for the APK you want.
 
 ```sh
 gradle -p quest/android assembleDebug
 gradle -p quest/android assembleRelease
 ```
+
+### Installing a local build
+
+Follow the [USB debugging steps](#installing), then run the command for your build from the repository root.
+
+| Build | Command |
+| --- | --- |
+| Debug | `adb install -r quest/android/app/build/outputs/apk/debug/app-debug.apk` |
+| Release | `adb install -r quest/android/app/build/outputs/apk/release/app-release.apk` |
 
 ### Signing
 
