@@ -1,0 +1,113 @@
+name: fpvDROID XR release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: xr-release
+
+jobs:
+  build:
+    if: github.repository == '0xz00n/fpvDROID' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Receiver submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+      - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+      - name: Build and test the release
+        run: |
+          nix-shell --run 'quest/build.sh release'
+          nix-shell --run 'gradle --no-daemon -p quest/android testReleaseUnitTest lintRelease'
+          header=$(find "$HOME/.gradle/caches" -path '*/include/openxr/openxr.h' -print -quit)
+          test -n "$header"
+          cmake -S quest/native/tests -B build/quest-tests -DCMAKE_BUILD_TYPE=Release \
+            -DOPENXR_INCLUDE_DIR="$(dirname "$(dirname "$header")")"
+          cmake --build build/quest-tests -j 2
+          test -x build/quest-tests/quest_input_test
+          ctest --test-dir build/quest-tests --output-on-failure --no-tests=error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: xr-build
+          path: quest/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    environment: xr-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: xr-build
+      - name: Check the package and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)
+          test -x "$tools/apksigner"
+          echo "$tools" >> "$GITHUB_PATH"
+          "$tools/aapt" dump badging app-release.apk > badging
+          grep -F "package: name='com.fpvdroid.app.quest'" badging
+          grep -Fx "native-code: 'arm64-v8a'" badging
+          unzip -tq app-release.apk lib/arm64-v8a/libfpvdroid.so lib/arm64-v8a/libopenxr_loader.so
+          version=$(sed -n "s/^package: .*versionName='\([^']*\)'.*/\1/p" badging)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "xr-v$version" >/dev/null 2>&1; then
+            echo "::error::An XR release already exists for $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "APK=fpvDROID-XR-$version.apk" >> "$GITHUB_ENV"
+      - name: Replace the build signature with the XR release signature
+        env:
+          KEYSTORE: ${{ secrets.XR_KEYSTORE }}
+          STORE_PASSWORD: ${{ secrets.XR_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/xr.p12"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          apksigner sign --ks "$key" --ks-key-alias fpvdroid --ks-pass env:STORE_PASSWORD \
+            --v4-signing-enabled false --out "$APK" app-release.apk
+      - name: Verify the release certificate and alignment
+        run: |
+          set -euo pipefail
+          apksigner verify --verbose --print-certs "$APK" | tee certificate
+          grep -Fx 'Signer #1 certificate SHA-256 digest: be021a76b6391831cc8f2ad0dcae179622d7ebe16d7266b7a6f6e41ce92ca988' certificate
+          zipalign -c -P 16 4 "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+      - name: Draft the XR release for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<EOF
+          Watch and record 5.8 GHz analog or HDZero video on Meta Quest with a [supported USB receiver](https://github.com/$GH_REPO/blob/$GITHUB_SHA/README.md#what-you-need).
+
+          Download **$APK** below. See the [Quest guide](https://github.com/$GH_REPO/blob/$GITHUB_SHA/quest/README.md) for installation and controls, or [watch the demo](https://youtu.be/fJHuvTWRI2Y).
+
+          If you installed a development build signed with a different key, back up your recordings before uninstalling it. Uninstalling clears app settings.
+
+          Flight testing covers analog NTSC on Quest 2. Quest 3, Quest 3S, PAL and HDZero still need hardware testing.
+          EOF
+          gh release create "xr-v$VERSION" "$APK" "$APK.sha256" --draft --target "$GITHUB_SHA" \
+            --title "fpvDROID XR $VERSION" --notes-file notes.md
