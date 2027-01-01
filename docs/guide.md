@@ -118,7 +118,8 @@ The picture is in colour, and drops to black and white when the colour signal is
 
 Auto levels learns the camera's black and white from the picture, since few cameras keep to the standard's levels.
 The darkest and brightest the camera has sent are drawn as black and white. The range only ever widens, so a dull scene
-after a bright one is not stretched. It learns from a clean signal only, so noise can't throw it off.
+after a bright one is not stretched. It learns from a clean signal only, so noise can't throw it off, and it leaves out
+the OSD's text and the flight controller's start-up logo, which are whiter than the camera's picture.
 
 ### HDZero
 

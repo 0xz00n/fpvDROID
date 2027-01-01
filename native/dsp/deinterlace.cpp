@@ -272,7 +272,7 @@ void FieldFrames::begin(int field, PictureOpts pic) {
 }
 
 uint32_t *FieldFrames::row(int64_t k, bool held) {
-  _beside = held || k < _std->window.lit_from || k >= _std->window.lit_to;
+  _beside = held || !_std->window.lit(k);
   if (_beside) return _spare.data();
   return reinterpret_cast<uint32_t *>((_field == 0 ? _a : _b).data()) + static_cast<size_t>(k) * _w;
 }

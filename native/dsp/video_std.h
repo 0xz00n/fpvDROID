@@ -1,5 +1,6 @@
 // fpvDROID: the two analog standards the decoder knows, and what it keeps of each line and field.
 #pragma once
+#include <cstdint>
 
 namespace kp {
 
@@ -17,6 +18,7 @@ struct PictureWindow {
   int first_line;   // its top line, counted from the line of the field's first broad pulse ...
   int lines;        // ... and how many lines it takes from each field, the field's rows: 0 .. lines - 1 ...
   int lit_from, lit_to;  // ... of which those outside [lit_from, lit_to) are black in the frame
+  constexpr bool lit(int64_t row) const { return row >= lit_from && row < lit_to; }
   constexpr int frame_lines() const { return 2 * lines; }  // a frame's height: both fields' lines
 };
 
@@ -28,6 +30,7 @@ struct VideoStd {
   PictureWindow window;
   const char *name;
   constexpr double field_hz() const { return 1e6 / (T_us * (field_lines + 0.5)); }  // fields a second
+  constexpr double lit_lines_hz() const { return field_hz() * (window.lit_to - window.lit_from); }  // ... and lit lines
 };
 
 // Across, the window is BT.601's line (720 samples at 13.5 MHz, from `lead` samples after the hsync: 122 for 525
