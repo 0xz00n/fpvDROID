@@ -66,44 +66,42 @@ adapter disappears during the switch and times out, the next attempt can use USB
 it takes two such timeouts to fall back. In a normal release build, **Retry** takes the place of **Scan**
 when there's no receiver.
 
-## Building the Quest APK
+## Building
 
-The Quest app is an Android app with its own Gradle project. Gradle runs CMake to compile the C++
-code and packages it with the Kotlin code and resources in one APK. You don't need to build the phone app.
-
-### What you need on your computer
-
-On Windows we used JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358
-and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path. Gradle
-fetches the OpenXR loader from Maven.
-
-Windows uses the adapter firmware already assembled in this repository. Other hosts need `xxd` and the
-MIPS tools `as`, `ld` and `objcopy`. If their prefix differs from `mipsel-linux-gnu-`, set
-`FPVDROID_MIPS_PREFIX`. The [Nix shell](../shell.nix) sets it for you.
-
-### Build and install
-
-Run these commands from the repository root. The first two fetch the receiver code. The last one
-builds the debug APK, runs the Android unit tests and checks the code with Android Lint.
+Get the submodules as in [development.md](../docs/development.md#build). From the root of this checkout,
+use the same [Nix shell](../shell.nix) as the phone app and run the Quest script.
 
 ```sh
-git submodule update --init third_party/libusb third_party/wifi-sdr
-git -C third_party/wifi-sdr submodule update --init external/devourer
-gradle -p quest/android assembleDebug testDebugUnitTest lintDebug
+nix-shell
+quest/build.sh           # quest/android/app/build/outputs/apk/debug/app-debug.apk
+quest/build.sh release   # quest/android/app/build/outputs/apk/release/app-release.apk
 ```
+
+Pick either command. Each builds one APK. Gradle runs CMake for the C++ code and packages it with the
+Kotlin code and resources. You don't need to build the phone app first.
+
+### Windows and other setups without Nix
+
+On Windows we used JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358
+and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path.
+Windows uses the adapter firmware already assembled in the repository. Other hosts need `xxd` and
+the MIPS tools `as`, `ld` and `objcopy`. Set `FPVDROID_MIPS_PREFIX` if their prefix differs from
+`mipsel-linux-gnu-`.
+
+With the same submodules checked out, run Gradle directly from the repository root.
+
+```sh
+gradle -p quest/android assembleDebug
+gradle -p quest/android assembleRelease
+```
+
+### Installing
 
 With the headset connected and USB debugging authorised, install the debug APK with ADB.
 
 ```sh
 adb install -r quest/android/app/build/outputs/apk/debug/app-debug.apk
 ```
-
-To build just the APK, use either of these commands.
-
-| Command | APK |
-| --- | --- |
-| `gradle -p quest/android assembleDebug` | `quest/android/app/build/outputs/apk/debug/app-debug.apk` |
-| `gradle -p quest/android assembleRelease` | `quest/android/app/build/outputs/apk/release/app-release.apk` |
 
 Both builds install as **fpvDROID XR** (`com.fpvdroid.app.quest`, arm64-v8a). For release signing, set
 `FPVDROID_KEYSTORE` and `FPVDROID_KEYSTORE_PASSWORD` as for the phone app. Without a keystore the build
@@ -197,6 +195,13 @@ the signal still supports the timing grid.
 </details>
 
 ## Testing
+
+Run the Android unit tests and lint separately from the APK build.
+
+```sh
+gradle -p quest/android testDebugUnitTest lintDebug
+gradle -p quest/android testReleaseUnitTest lintRelease
+```
 
 ### C++ tests
 
