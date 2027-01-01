@@ -115,7 +115,7 @@ class ReceiverSettingsTest : ReceiverSteps() {
         assertEquals(0, fake.count("close"))
     }
 
-    /** A complete status with C++'s nan / -inf in the measurements (an idle antenna's dB, a load): shown, no crash. */
+    /** A non-finite frame rate in a full status must display as zero, even while locked. */
     @Test
     fun nanAndInfInTheMeasurementsOfAFullStatusDoNotCrash() {
         running()
@@ -125,12 +125,14 @@ class ReceiverSettingsTest : ReceiverSteps() {
             .replace(Regex("\"snr_db\":[^,]*"), "\"snr_db\":-nan")
             .replace(Regex("\"snr_a\":[^,]*"), "\"snr_a\":-inf")
             .replace(Regex("\"fps\":[^,]*"), "\"fps\":inf")
-        assertTrue(bad, bad.contains("dsp_load\":nan") && bad.contains("snr_db\":-nan"))
+        assertTrue(bad, bad.contains("dsp_load\":nan") && bad.contains("snr_db\":-nan") && bad.contains("fps\":inf"))
+        val malformed = RadioStatus.parse(bad)
+        assertEquals(0.0, checkNotNull(malformed.video).fps, 0.0)
         repeat(3) { fake.rawStatus += bad }
         advance(1000)
         assertEquals(State.RUNNING, link.state)
-        val detail = QuestFlightInfo({ InfoDetail.FULL }) { "R1" }.update(0, status)
-        assertTrue(detail, detail.contains("0 fps"))
+        val detail = QuestFlightInfo({ InfoDetail.FULL }) { "R1" }.update(0, malformed)
+        assertTrue(detail, Regex("""\b0 fps\b""").containsMatchIn(detail))
     }
 
     /** A pilot whose frequency came out as nan (the scan's measurement, not the app's): no crash. */
