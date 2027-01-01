@@ -1,22 +1,82 @@
 # fpvDROID for Meta Quest
 
-This experimental Android app presents the receiver picture in OpenXR. It targets Quest 2, 3 and 3S with arm64-v8a, hand tracking, passthrough, analog and HDZero reception, and DVR. Hardware testing so far covers Quest 2.
+Plug a [supported RTL8812BU adapter](../README.md#what-you-need) into the headset and use it to watch your
+5.8 GHz FPV feed. The picture sits in a window you can move and resize. Turn on **Passthrough** if you want
+to see your radio and the room around the picture.
 
-In fullscreen, raise your active hand and aim at the picture with your thumb and index finger apart to see the laser and controls hint. Pinch or tap the picture to open the menu. Aim away to hide the hint. To move the window, start a pinch on the handle beneath the picture, either directly or with the laser. Pinches on the picture and controls leave the window in place.
+This port is experimental. We've flown analog NTSC on a Quest 2. The app also supports PAL, HDZero,
+Quest 3 and Quest 3S, but those still need testing on hardware.
 
-**Settings → Hand tracking** lets you choose your active hand and prevent accidental pinches while holding a radio. Set **Filter scope** to **Fullscreen only** (default), **Always** to include menus, or **Off**. By default, raise your palm to 35 cm below the headset or higher and aim for 150 ms. Once active, your palm can drop another 5 cm before pointing turns off. Adjust all three values here. Direct touch and controllers still work below the threshold.
+## Watching
 
-**Show height plane** previews the threshold on this page only. The grid turns mint at or above the threshold, amber below it and grey when the palm is untracked. To calibrate, select **Start**, rest your active hand on the radio within five seconds and hold still for one second. **Apply** saves the suggested height. Leave the page to discard it.
+Open **fpvDROID XR** and allow USB access when the headset asks. Pick your band and channel or use **Scan**.
+Choose **Watch** to hide the menu. The [fpvDROID guide](../docs/guide.md) covers the receiver and picture
+settings shared with the phone app.
 
-When the DVR starts recording, the timer appears for three seconds and then becomes a steady red dot in the upper-right corner. Open **Settings → DVR** to see elapsed time. A fullscreen warning can hide the brief save notice after recording stops.
+- To get the menu back, point at the picture with your thumb and index finger apart. When you see the laser
+  and the pinch hint, pinch once. You can also reach out and tap the picture.
+- To move the window, pinch the handle underneath it. You can grab it with the laser or with your fingertips.
+  Let go where you want it. A pinch on the picture itself leaves the window in place.
+- **Screen** changes the size of the window. **Refresh** lists the rates the headset offers.
 
-## Build
+### If the menu opens while you're holding the radio
 
-The Windows build was tested with JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358 and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path. Gradle fetches the OpenXR loader from Maven.
+Open **Settings → Hand tracking**. Choose the hand you point with (right by default), then set the
+laser to come on only when you lift that hand off the radio.
 
-Windows uses the repository's assembled adapter firmware. Other hosts need `xxd` and three MIPS tools (`as`, `ld` and `objcopy`). The default MIPS prefix is `mipsel-linux-gnu-`. Set `FPVDROID_MIPS_PREFIX` if the tools have a different prefix. The repository's [Nix shell](../shell.nix) sets it for you.
+1. Under **Calibration**, choose **Start**. You have five seconds to put your hand back on the sticks.
+2. Hold it there for a second, then choose **Apply** to save the suggested height. Leaving the page
+   discards the suggestion.
+3. Turn on **Show height plane** to check it. The grid goes from amber to mint as you lift your palm
+   through it. Grey means the headset has lost track of your palm. The grid only appears on this page.
 
-From the repository root, initialize the same receiver sources as the Android app and build the viewer.
+The defaults are 35 cm below the headset and 150 ms of aiming with an open hand. Once the laser comes on,
+your palm can drop another 5 cm before it goes off. You can adjust all three.
+
+**Filter scope** defaults to **Fullscreen only**. Choose **Always** to include menus, or **Off** to
+disable the filter. Touch and controllers work at any height.
+
+### Vsync and frame pacing
+
+On analog video, **Vsync** decides when to show each field. Leave it on for a complete field at a time.
+Turn it off to see new lines as they arrive. This can show part of the next field sooner, at the cost of
+a visible seam in motion.
+
+If you notice a regular stutter on NTSC, try **120 Hz** with **Vsync** on, then enable **Frame pacing**
+under **Settings → Picture**. That's the only combination where frame pacing takes effect. It can
+smooth out the motion at the cost of showing some fields one refresh later.
+
+### Recording
+
+The DVR records the receiver picture. After three seconds the timer shrinks to a red dot in the top right.
+Open **Settings → DVR** to check the elapsed time. A warning can cover the brief save notice in fullscreen.
+
+With **Auto-record** on, the DVR stops after ten seconds without a live picture or in analog search.
+This applies even if you started the clip yourself. You may still see snow during that time. The decoder
+can also keep following a weak signal for up to five seconds before it goes back to searching.
+Turn off **Auto-record** if you want to keep recording through a longer outage.
+
+### If you only get black and white
+
+Check the USB connection first. On USB 2 you get monochrome analog at 5 MS/s. Colour and HDZero need USB 3.
+**Settings → Signal → Sample rate** sets the analog rate on USB 3.
+
+Changes to **USB mode** take effect when you reconnect the adapter. **Auto** tries USB 3 first. If the
+adapter disappears during the switch and times out, the next attempt can use USB 2. Once USB 3 has worked,
+it takes two such timeouts to fall back. In a normal release build, **Retry** takes the place of **Scan**
+when there's no receiver.
+
+## Building
+
+On Windows we used JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358
+and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path. Gradle
+fetches the OpenXR loader from Maven.
+
+Windows uses the adapter firmware already assembled in this repository. Other hosts need `xxd` and the
+MIPS tools `as`, `ld` and `objcopy`. If their prefix differs from `mipsel-linux-gnu-`, set
+`FPVDROID_MIPS_PREFIX`. The [Nix shell](../shell.nix) sets it for you.
+
+From the repository root, initialise the receiver submodules and build the Quest app.
 
 ```sh
 git submodule update --init third_party/libusb third_party/wifi-sdr
@@ -24,36 +84,96 @@ git -C third_party/wifi-sdr submodule update --init external/devourer
 gradle -p quest/android assembleDebug testDebugUnitTest lintDebug
 ```
 
-Debug and release both install as **fpvDROID XR** (`com.fpvdroid.app.quest`). The debug output is `quest/android/app/build/outputs/apk/debug/app-debug.apk`. Use `assembleRelease` for `quest/android/app/build/outputs/apk/release/app-release.apk`. Release builds use the Android project's signing environment variables or the local debug key for testing.
+| Gradle task | APK |
+| --- | --- |
+| `assembleDebug` | `quest/android/app/build/outputs/apk/debug/app-debug.apk` |
+| `assembleRelease` | `quest/android/app/build/outputs/apk/release/app-release.apk` |
+
+Both builds install as **fpvDROID XR** (`com.fpvdroid.app.quest`, arm64-v8a). For release signing, set
+`FPVDROID_KEYSTORE` and `FPVDROID_KEYSTORE_PASSWORD` as for the phone app. Without a keystore the build
+uses the local debug key. R8 removes unused code and resources. [quest.pro](android/app/quest.pro) keeps
+the callbacks OpenXR looks up by name.
 
 ## Developer tools
 
-The default release keeps signal readings, USB recovery, recording and all viewing controls. With no receiver connected, the Scan button becomes Retry. R8 removes unused code and resources. [quest.pro](android/app/quest.pro) preserves the callbacks the OpenXR loop looks up by name.
+Debug builds have a moving test picture you can use without a receiver.
+**Signal → Developer options** has the USB check, IQ capture and manual log export. On USB 3 the check runs for a minute each at
+40 and 20 MS/s. Stay on the page until it finishes. On USB 2 it saves a report without running either test.
 
-Debug builds include a test pattern when disconnected and a Developer options button under Signal. This opens the USB check, IQ capture and manual log export. To include these tools in a release build, pass `-PquestTools=true` to `assembleRelease`. This leaves automatic receiver logging off. Timing traces require a separate debug flag.
+To include those tools in a release build, use `gradle -p quest/android assembleRelease -PquestTools=true`.
+Automatic receiver logging stays off.
 
-## Integration with fpvDROID
+With a signal locked, **Signal** can show picture delay in either build. It measures from the estimated
+sample time at the adapter until `eglSwapBuffers` returns. The headset still has to display the picture.
+Measuring glass-to-glass latency takes a separate optical test.
 
-* [Native build](native/CMakeLists.txt) consumes the existing DSP and HDZero libraries, radio source list, receiver patches, firmware selection and USB support. The Android phone target and other platforms have no dependency on the Quest project.
-* [Android build](android/app/build.gradle.kts) selects Android helpers, tests, icons, USB device IDs and OSD assets from the phone tree. The Quest activity, panel, hand interaction, OpenXR session, renderer and JNI bridge live here. Some Kotlin, DVR and renderer code still diverges from the phone implementation.
-* [Field delivery](native/render/field_delivery.h) lets the analog decoder deinterlace incrementally. With Vsync on, only the finished field is posted. No intermediate pixel pointer survives the callback. With Vsync off, each strip is posted. The mode is latched at the start of a field. HDZero uses its own delivery path. During automatic channel selection the radio uses the user's strip setting until the receiver identifies the source.
-* The screen owns a copy of incoming rows because the decoder can reuse them as soon as its callback returns. DVR still uses the shared radio's picture keeper. The Quest path disables the radio's optional two-field concealment. The user's torn-line setting remains separate.
+<details>
+<summary>How to read a timing trace</summary>
 
-At 120 Hz with Vsync off, a new NTSC strip can arrive during texture upload. The render thread tries once to include an adjacent strip if its midpoint was last updated two successful strip submissions ago. The check uses a nonblocking lock and skips long uploads, incomplete pictures, pending DVR conflicts and stream changes. It takes no extra refresh pulse. Whole fields, PAL, HDZero and other refresh rates bypass this check.
+Build with `gradle -p quest/android assembleDebug -PquestTiming=true`. Install the debug APK, run
+the viewer and pull the trace with ADB. Release builds never write these traces.
 
-## USB and optional timing
+```sh
+adb exec-out run-as com.fpvdroid.app.quest cat files/quest-trace.csv
+```
 
-Signal → USB mode applies on reconnect. Auto initially tries USB 3. If the adapter disappears during the switch, Auto allows a USB 2 connection on the next attempt. After a successful SuperSpeed connection it takes two such timeouts to fall back. USB 2 carries monochrome analog video at 5 MS/s. Signal → Sample rate controls the analog rate on USB 3. In builds with developer tools, the USB check tests 40 and 20 MS/s for a minute each on USB 3. On USB 2 it saves a report without running either test. Leaving that page stops the check.
+A worker drains bounded queues into the app's private files. At 64 MiB the current file becomes
+`files/quest-trace.previous.csv`. Check the dates if you've updated the app, as old traces can survive
+an update. The trace contains no audio or video.
 
-With a locked signal, the Signal page can show picture delay from the adapter's estimated sample time to the return of `eglSwapBuffers`. This works without a trace.
+| Format 2 record | What it tells you |
+| --- | --- |
+| T | Pairs monotonic nanoseconds with wall-clock milliseconds. |
+| B | Rows received and the first and last sample times. |
+| Q | A submission, keyed by its first B timestamp. The optional 13th numeric field is the B key of an extra strip picked up during upload, or zero. |
+| G | EGL timestamps reported later, matched to Q by swap completion time. |
+| X | OpenXR layers, menu and passthrough state. |
+| D | A queue overflowed. |
 
-Only debug builds with `-PquestTiming=true` write timing traces. A background worker drains bounded queues to the app's private `files/quest-trace.csv`. At 64 MiB it rotates the file to `files/quest-trace.previous.csv`. Older files can survive an update, so check the timestamps. No video or audio is saved by this diagnostic. Read the trace with `adb exec-out run-as com.fpvdroid.app.quest cat files/quest-trace.csv`.
+The later of rendering completion and latch gives an estimate of when the picture was ready for the
+compositor. The row ranges tell you what the decoder delivered. They can't tell you which lines it lost
+internally.
 
-In format 2 the T records anchor monotonic nanoseconds to wall-clock milliseconds. B records give received row ranges and their first and last sample times. Q records identify submissions by their first B timestamp. An optional thirteenth numeric Q field gives the B key of a single extra strip included during upload, or zero. G records contain delayed EGL timestamps keyed by Q swap completion. X records distinguish the XR layers, menu and passthrough. D signals queue overflow. Delivered ranges do not reveal decoder-internal missing lines. The later of rendering completion and latch estimates compositor readiness. Optical latency requires a separate measurement.
+</details>
 
-## Native regression tests
+## How it fits into fpvDROID
 
-The tests use the repository's signal generator and compare moving NTSC and PAL fields, including pixels and timestamps. They also cover a Vsync switch in either direction, an interrupted field, an untimed final strip, digital passthrough and picking up a strip while preserving DVR copies. On Windows use Ninja and Clang by adding `-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++` to the first command. Run these commands from the repository root.
+The [native build](native/CMakeLists.txt) uses the same radio sources, DSP and HDZero libraries, receiver
+patches, firmware and USB support as the other ports. The [Android build](android/app/build.gradle.kts)
+picks up helpers, tests, icons, adapter IDs and OSD assets from the phone project. The activity, menus,
+hand tracking, OpenXR session and JNI bridge live here. Some Kotlin, DVR and rendering code differs from
+the phone app. The other ports build independently of this directory.
+
+<details>
+<summary>Getting the picture from the decoder to the screen</summary>
+
+The analog decoder can deinterlace a field a strip at a time. [FieldDelivery](native/render/field_delivery.h)
+takes the Vsync setting at the start of each field. With Vsync on, it keeps the timing information from
+each strip and posts the finished field. With Vsync off, it posts each strip. During automatic channel
+selection the radio uses the selected strip setting until it identifies the source. HDZero has its own path.
+
+The screen copies the rows it needs before the callback returns, when the decoder is free to reuse them.
+The DVR gets its pictures through the shared radio's picture keeper. The Quest viewer disables the radio's
+optional two-field concealment. The torn-line setting still works independently.
+
+At 120 Hz with Vsync off, an NTSC strip can arrive during the previous upload.
+The renderer checks once for an adjacent strip whose midpoint last changed two successful strip submissions
+ago. It takes the strip only if the lock is free, without waiting for another refresh. It skips this check
+after long uploads, on incomplete pictures or stream changes, and when a pending DVR copy would conflict.
+Whole fields, PAL, HDZero and other refresh rates bypass it.
+
+If the first thing the receiver does after opening is watch a channel, the viewer accepts pictures
+immediately. This shortcut only applies if you haven’t scanned or swept the spectrum first. On a channel change the viewer ignores
+pictures for 120 ms to let the previous channel drain. Reapplying signal settings on the same channel
+skips that wait. While the analog decoder coasts through a dropout it doesn't separately report whether
+the signal still supports the timing grid.
+
+</details>
+
+## Tests
+
+Run the native tests from the repository root. On Windows add
+`-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++` to the first command.
 
 ```sh
 cmake -S quest/native/tests -B build/quest-tests -DCMAKE_BUILD_TYPE=Release
@@ -61,14 +181,18 @@ cmake --build build/quest-tests --config Release
 ctest --test-dir build/quest-tests -C Release --output-on-failure
 ```
 
-With OpenXR headers available the build also includes `quest_input_test` for tracking loss, pinch release, touch and controller query failures. Set `-DOPENXR_INCLUDE_DIR=<directory containing openxr/openxr.h>` if CMake cannot find the headers. This test uses simulated input and needs no runtime.
+`field_delivery_test` uses the repository's signal generator to compare pixels and timestamps on moving
+NTSC and PAL pictures. It switches Vsync both ways, interrupts a field, supplies a final strip without
+timing and checks digital delivery and DVR copies during strip pickup.
 
-For Android, configure that same project with the NDK toolchain, `ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-29` and `ANDROID_STL=c++_static`. Run `field_delivery_test` and, when enabled, `quest_input_test` on the device.
+If CMake finds the OpenXR headers it also builds `quest_input_test`. Set `OPENXR_INCLUDE_DIR` to the
+directory containing `openxr/openxr.h` if needed. The test simulates tracking loss, pinch release, touch
+and failed controller queries. It runs without an OpenXR runtime.
 
-## Limitations under evaluation
+To run these tests on a headset, configure the same project with the NDK toolchain,
+`ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-29` and `ANDROID_STL=c++_static`. Run the resulting
+executables on the device.
 
-The decoder can coast through a dropout for up to five seconds. With Auto-record enabled, ten seconds without a live picture feed or in analog search stops the recording, even if static is still visible. This timeout also applies to clips started with the Record button. Turn off Auto-record to disable the timeout.
-
-The decoder does not report an unsupported grid separately during coasting. The viewer accepts video immediately if a watch starts directly after the receiver opens. An intervening scan or spectrum sweep clears that exception. Switching channels uses a 120 ms guard against late pictures from the previous channel. Reapplying signal settings on the same channel skips this guard.
-
-Quest 2 flight comparisons cover analog reception in earlier builds. For a new revision, check sustained loss, recording stop and restart, USB reattachment, scan transitions, frame pacing at 120 Hz and progressive delivery with passthrough on and off. HDZero, Quest 3 and Quest 3S still need hardware verification.
+On the headset, check USB reconnection, scanning and channel changes. After a sustained signal loss,
+check that Auto-record stops and starts again when the picture returns. At 120 Hz, try frame pacing
+and progressive updates with passthrough on and off.
