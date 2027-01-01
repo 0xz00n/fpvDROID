@@ -162,8 +162,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_idle(JNIEnv *, jobject) {
   if (g_radio) g_radio->idle();
 }
 
-// The Spectrum tab: no picture while it sweeps, so the preview shows the channel's card (as in a scan), not a
-// frame that looks live.
+// A spectrum sweep interrupts reception. Clear the last picture so it cannot pass for live video.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_sweep(JNIEnv *, jobject, jdouble lo_hz, jdouble hi_hz) {
   end_dvr_clip();
   if (g_radio) g_radio->sweep(lo_hz, hi_hz);

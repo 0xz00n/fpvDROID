@@ -37,8 +37,9 @@ private fun UsbDevice.matches(other: UsbDevice?) = other != null && deviceName =
 
 /**
  * The adapter's whole life: found, permitted, switched to USB 3, opened, watched over while it runs, and
- * brought back when anything goes wrong. Nothing here waits for the user where trying again may help: a failed
- * start is tried again by itself, a radio that stops delivering is closed and reopened, and every wait has an end.
+ * brought back when anything goes wrong. A failed start is retried automatically and a radio that stops
+ * delivering is closed and reopened. A USB permission request can remain pending until the user answers
+ * or the adapter is detached.
  * What would only go the same way again is left, with the reason said ([State.FAILED]).
  *
  * All of it runs on the main thread except the native calls that block (open, close, the USB 3 switch), which

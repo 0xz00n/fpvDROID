@@ -141,8 +141,7 @@ android {
                     test.systemProperty("fpvdroid.shots", it)
                     test.outputs.upToDateWhen { false }
                 }
-                // Robolectric's own downloader gets HTTP 429 from Maven Central's mirror here: let Gradle fetch the
-                // Android 15 framework jar and run Robolectric offline against it
+                // Let Gradle cache the Android 15 framework jar so Robolectric can run offline.
                 test.inputs.files(robolectricSdk)
                 test.doFirst {
                     test.systemProperty("robolectric.offline", "true")

@@ -250,7 +250,9 @@ private:
     _clear.store(true, std::memory_order_release);
     if (_waitingForStrip) _xr->cancelStrip();
   }
-  static constexpr double kStaleSeconds = PictureAge::stall;  // retire frozen pixels at the XR warning deadline
+  // Picture expiry and the XR warning use the same interval. The warning can start earlier
+  // because it tracks coverage of the whole picture.
+  static constexpr double kStaleSeconds = PictureAge::stall;
 
   // The newest regular post (including a late strip) sets the deadline.
   // A blocked attach or a redraw must not give pending video another 100 ms.

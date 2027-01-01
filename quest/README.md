@@ -8,11 +8,15 @@ In fullscreen, raise your active hand and aim at the picture with your thumb and
 
 **Show height plane** previews the threshold on this page only. The grid turns mint at or above the threshold, amber below it and grey when the palm is untracked. To calibrate, select **Start**, rest your active hand on the radio within five seconds and hold still for one second. **Apply** saves the suggested height. Leave the page to discard it.
 
-When the DVR starts recording, the timer appears for three seconds and then becomes a steady red dot in the upper-right corner. Open **Settings → DVR** to see elapsed time. When recording stops, the app shows the save result.
+When the DVR starts recording, the timer appears for three seconds and then becomes a steady red dot in the upper-right corner. Open **Settings → DVR** to see elapsed time. A fullscreen warning can hide the brief save notice after recording stops.
 
 ## Build
 
-From the repository root, initialize the same receiver sources as the Android app. Use the Android toolchain in [development.md](../docs/development.md), including the NDK, CMake and JDK. The OpenXR loader comes from Maven. Windows uses the repository's assembled adapter firmware. Other hosts need the MIPS tools described in the development guide.
+The Windows build was tested with JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358 and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path. Gradle fetches the OpenXR loader from Maven.
+
+Windows uses the repository's assembled adapter firmware. Other hosts need `xxd` and three MIPS tools (`as`, `ld` and `objcopy`). The default MIPS prefix is `mipsel-linux-gnu-`. Set `FPVDROID_MIPS_PREFIX` if the tools have a different prefix. The repository's [Nix shell](../shell.nix) sets it for you.
+
+From the repository root, initialize the same receiver sources as the Android app and build the viewer.
 
 ```sh
 git submodule update --init third_party/libusb third_party/wifi-sdr
@@ -35,7 +39,7 @@ Debug builds include a test pattern when disconnected and a Developer options bu
 * [Field delivery](native/render/field_delivery.h) lets the analog decoder deinterlace incrementally. With Vsync on, only the finished field is posted. No intermediate pixel pointer survives the callback. With Vsync off, each strip is posted. The mode is latched at the start of a field. HDZero uses its own delivery path. During automatic channel selection the radio uses the user's strip setting until the receiver identifies the source.
 * The screen owns a copy of incoming rows because the decoder can reuse them as soon as its callback returns. DVR still uses the shared radio's picture keeper. The Quest path disables the radio's optional two-field concealment. The user's torn-line setting remains separate.
 
-At 120 Hz with Vsync off, a new NTSC strip can arrive during texture upload. The render thread tries once to include an adjacent strip if its midpoint last changed two draws ago. The check uses a nonblocking lock and skips long uploads, incomplete pictures, pending DVR conflicts and stream changes. It takes no extra refresh pulse. Whole fields, PAL, HDZero and other refresh rates bypass this check.
+At 120 Hz with Vsync off, a new NTSC strip can arrive during texture upload. The render thread tries once to include an adjacent strip if its midpoint was last updated two successful strip submissions ago. The check uses a nonblocking lock and skips long uploads, incomplete pictures, pending DVR conflicts and stream changes. It takes no extra refresh pulse. Whole fields, PAL, HDZero and other refresh rates bypass this check.
 
 ## USB and optional timing
 
@@ -63,6 +67,8 @@ For Android, configure that same project with the NDK toolchain, `ANDROID_ABI=ar
 
 ## Limitations under evaluation
 
-The decoder can coast through a dropout for up to five seconds. The DVR loss timer starts when the receiver reports analog search. An unsupported grid during coasting is not separately reported. The shared decoder has no speculative NTSC previews, per-line loss map or retune generation. The first watch after a fresh open accepts the picture immediately because the old receiver workers have joined. Live retunes use a 120 ms guard.
+The decoder can coast through a dropout for up to five seconds. With Auto-record enabled, ten seconds without a live picture feed or in analog search stops the recording, even if static is still visible. This timeout also applies to clips started with the Record button. Turn off Auto-record to disable the timeout.
+
+The decoder does not report an unsupported grid separately during coasting. The first watch after a fresh open accepts the picture immediately because the old receiver workers have joined. Switching channels uses a 120 ms guard against late pictures from the previous channel. Reapplying signal settings on the same channel skips this guard.
 
 Quest 2 flight comparisons cover analog reception in earlier builds. For a new revision, check sustained loss, recording stop and restart, USB reattachment, scan transitions, frame pacing at 120 Hz and progressive delivery with passthrough on and off. HDZero, Quest 3 and Quest 3S still need hardware verification.

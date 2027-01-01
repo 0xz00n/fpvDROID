@@ -147,7 +147,7 @@ public:
   void take_for_upload(TakenPicture &t) { transfer(t, true); }
 
   // One NTSC strip can arrive during GL upload. Pick it up only when the
-  // midpoint is due (last seen two refreshes ago). Never replace a pending
+  // midpoint is due (last updated two successful strip submissions ago). Never replace a pending
   // DVR copy or infer new rows from an old picture after interruption.
   Rows take_due_strip(TakenPicture &t, const ChangedRows &previous, const ChangedRows &older) {
     const Rows r = _came.rows.part[0];
