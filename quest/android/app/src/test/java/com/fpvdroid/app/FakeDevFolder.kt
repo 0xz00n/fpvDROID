@@ -7,7 +7,7 @@ class FakeDevFolder : DevFolder {
     class Saved(val mime: String, val bytes: ByteArray)
 
     val files = java.util.concurrent.ConcurrentHashMap<String, Saved>()
-    /** A file whose name begins so fails as it is written. */
+    /** Simulate a publication failure for names with this prefix. */
     @Volatile var failOn: String? = null
     /** A file written is not yet stored until this is let go. */
     @Volatile var slow: java.util.concurrent.CountDownLatch? = null

@@ -43,7 +43,7 @@ At 120 Hz with Vsync off, a new NTSC strip can arrive during texture upload. The
 
 ## USB and optional timing
 
-Signal → USB mode applies on reconnect. Auto initially tries USB 3. If the adapter disappears during the switch, Auto allows a USB 2 connection on the next attempt. After a successful SuperSpeed connection it takes two such timeouts to fall back. USB 2 carries monochrome analog video at 5 MS/s. Signal → Sample rate controls the analog rate on USB 3. In builds with developer tools, the USB check tests 40 and 20 MS/s for a minute each. Leaving that page stops the check.
+Signal → USB mode applies on reconnect. Auto initially tries USB 3. If the adapter disappears during the switch, Auto allows a USB 2 connection on the next attempt. After a successful SuperSpeed connection it takes two such timeouts to fall back. USB 2 carries monochrome analog video at 5 MS/s. Signal → Sample rate controls the analog rate on USB 3. In builds with developer tools, the USB check tests 40 and 20 MS/s for a minute each on USB 3. On USB 2 it saves a report without running either test. Leaving that page stops the check.
 
 With a locked signal, the Signal page can show picture delay from the adapter's estimated sample time to the return of `eglSwapBuffers`. This works without a trace.
 
@@ -69,6 +69,6 @@ For Android, configure that same project with the NDK toolchain, `ANDROID_ABI=ar
 
 The decoder can coast through a dropout for up to five seconds. With Auto-record enabled, ten seconds without a live picture feed or in analog search stops the recording, even if static is still visible. This timeout also applies to clips started with the Record button. Turn off Auto-record to disable the timeout.
 
-The decoder does not report an unsupported grid separately during coasting. The first watch after a fresh open accepts the picture immediately because the old receiver workers have joined. Switching channels uses a 120 ms guard against late pictures from the previous channel. Reapplying signal settings on the same channel skips this guard.
+The decoder does not report an unsupported grid separately during coasting. The viewer accepts video immediately if a watch starts directly after the receiver opens. An intervening scan or spectrum sweep clears that exception. Switching channels uses a 120 ms guard against late pictures from the previous channel. Reapplying signal settings on the same channel skips this guard.
 
 Quest 2 flight comparisons cover analog reception in earlier builds. For a new revision, check sustained loss, recording stop and restart, USB reattachment, scan transitions, frame pacing at 120 Hz and progressive delivery with passthrough on and off. HDZero, Quest 3 and Quest 3S still need hardware verification.

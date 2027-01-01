@@ -34,8 +34,8 @@ void main() {
 // The four omitted corners contribute at most 1/64 of the total weight.
 // Its window may have round corners (the menu's preview): outside them nothing, along them a pixel's share of it, for
 // the black it is drawn on.
-// With LAYERED, a program of its own: what lies over the picture (HDZero's OSD, a PictureLayer) laid on it, one more
-// sample a pixel. The program without it is the one every other picture is drawn with, as it was.
+// LAYERED samples HDZero's OSD as well. Without a layer, square corners can use the rectangular
+// shader when available. The plain shader also handles rounded corners.
 const char *kVideoFs = R"(
 precision highp float;
 in vec2 v_uv;
@@ -294,7 +294,7 @@ bool VideoRenderer::draw(int view_w, int view_h, const ViewOpts &o, const Scene 
 
   const Rect &box = s.preview.box;
   const float t = std::clamp(s.inset, 0.f, 1.f);
-  // in the preview the card is dimmed, so that the menu's status reads over it
+  // Dim the card as it moves into the menu preview.
   constexpr float kCardInPreview = 0.4f;
   const float card_level = 1 - (1 - kCardInPreview) * t;
   const float vw = static_cast<float>(view_w), vh = static_cast<float>(view_h);

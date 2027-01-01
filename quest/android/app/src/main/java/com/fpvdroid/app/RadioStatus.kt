@@ -3,10 +3,10 @@ package com.fpvdroid.app
 import org.json.JSONObject
 
 /**
- * What the decoder has locked to, as the status's "std" names it ([names]): an analog standard, or the HDZero modes
+ * Formats recognised in the "std" status field ([names]): an analog standard, or the HDZero modes
  * of one raster and rate (native/dsp/hdz/mode.h). [width] x [height]: the pictures the decoder draws of it (analog:
  * its 720 samples a line by PictureWindow::frame_lines), [fps] of them a second (analog: its fields, each drawn as a
- * picture). [title] is how the menu says it.
+ * picture). [title] groups formats that have several status names.
  */
 enum class VideoStd(val title: String, val hdzero: Boolean, val width: Int, val height: Int, val fps: Int,
                     private vararg val names: String) {
@@ -18,7 +18,7 @@ enum class VideoStd(val title: String, val hdzero: Boolean, val width: Int, val 
     HDZERO_1080P30("HDZero 1080p30", true, 1440, 1080, 30, "HDZero 1080p30");
 
     companion object {
-        /** What the status's "std" names; null: none of these (or nothing locked). */
+        /** Return null for an unknown format. Lock status is reported separately. */
         fun named(std: String) = entries.firstOrNull { std in it.names }
         /** A channel's: HDZero's modes, or the analog standards. */
         fun of(hdzero: Boolean) = entries.filter { it.hdzero == hdzero }

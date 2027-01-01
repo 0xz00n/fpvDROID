@@ -267,7 +267,7 @@ private:
     // Usually the texture is complete and no pixels need touching. If rows
     // age out during a partial stream, blank them in BOTH the texture and the
     // CPU picture used to reconstruct a replacement surface. A third disjoint
-    // range may also have expanded to a whole upload containing decoder history.
+    // range may also have expanded to a whole upload containing retained rows.
     if (expired || (age.missing && t.came.rows.all(_h))) {
       if (!_owner.empty()) restore(t);
       const size_t stride = static_cast<size_t>(_w) * 4;
@@ -333,7 +333,7 @@ private:
   }
 
   // While doing partial uploads each row's newest copy lives in one of the two buffers.
-  // Empty means all rows are current in t. Only a full read needs to consult this map.
+  // Empty means all rows are current in t. Strip pickup, expiry and full reads use this map.
   uint8_t _front = 0;
   bool _interrupted = false, _expanded = false;
   double _last = 0;

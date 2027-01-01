@@ -4,17 +4,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * A channel the Spectrum tab marks: an analog one ([channel], which tuning it watches), or one of a digital system's
- * (no [channel]: there is no picture to be had from it). [wide]: one of a mode that takes 40 MHz or more (DJI V1/V2
- * at 50 Mbps, the O3's and O4's widest), which DJI numbers apart from the narrow ones.
+ * A Spectrum marker carries [channel] for analog tuning. HDZero markers use a frequency lookup instead.
+ * DJI markers are for reference. [wide] distinguishes the separately numbered wide DJI modes.
  */
 data class Marker(val name: String, val mhz: Double, val wide: Boolean = false, val channel: Channel? = null)
 
 /**
- * Where the Spectrum tab puts a frequency: on [plan][Plan]'s channel [marker], and on the analog [channel] it would
- * tune. Its [name] is what it is shown as, and what picking it tunes is that same channel (or the frequency
- * itself, on none), unless it is [digital]. [kind]: what the radio recognised the signal there to be ([Carrier.kind]),
- * said before the channel's name ("DJI CH3", "HDZero R4").
+ * A frequency on the Spectrum page, its nearest matching [marker] and any analog [channel].
+ * [kind] identifies a detected carrier and prefixes its displayed [name]. A [digital] spot can
+ * be tuned only when it matches a supported HDZero channel.
  */
 data class Spot(val mhz: Double, val marker: Marker?, val channel: Channel?, val kind: SignalKind? = null) {
     val name: String get() = (marker?.name ?: channel?.name ?: "${mhz.roundToInt()}").let { if (kind != null) "${kind.label} $it" else it }

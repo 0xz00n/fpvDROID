@@ -64,7 +64,7 @@ internal data class OptionsPage(
     val editing: Boolean = false
 ) {
     fun target(x: Int, y: Int): Int {
-        // XR reports a negative coordinate when the hand is off the panel.
+        // XR passes x = -1 when there is no pointer hit.
         if (x < 0 || y < 0) return -1
         for (i in tiles.indices) if (tiles[i].enabled && tiles[i].contains(x, y)) return i
         return -1
@@ -211,7 +211,7 @@ internal class QuestOptions(val s: Settings, private val prefs: SharedPreference
             s.hdzero = !s.hdzero
             bandChannel ?: channels.first()
         } else {
-            // A band change keeps the slot, a channel change advances it. Start off-grid watches at slot one.
+            // A band change wraps the slot into the new band. Off-grid watches start at slot one.
             val index = channels.indexOfFirst { it.mhz == s.channelMhz }
             if (row == 0) stepBand(step)
             val list = channels
@@ -511,7 +511,7 @@ internal class QuestOptions(val s: Settings, private val prefs: SharedPreference
                 strip(Option.SWEEP, "Spectrum", if (sweep) "Stop sweep" else "Start sweep", 2,
                     "Sweeping interrupts video. Stop to return to the last channel.", false)
                 tiles += Tile(Option.GRAPH, "", "", 60, 365, 1480, 242,
-                    help = "Select a peak or channel marker to tune.")
+                    help = "Tune analog or HDZero peaks and markers.")
 
                 // The four strongest carriers, left to right as on the graph.
                 val carriers = graph?.carriers.orEmpty().sortedByDescending { it.snrDb }.take(4).sortedBy { it.mhz }

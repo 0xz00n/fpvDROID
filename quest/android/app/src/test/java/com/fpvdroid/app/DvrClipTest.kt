@@ -159,7 +159,7 @@ fun <T> asTimeGoesBy(work: () -> T): T {
     }
 }
 
-/** What becomes of a clip under way when something goes wrong ([DvrClip.drain]): the file is finished with what it has. */
+/** Which failures let [DvrClip.drain] finish a partial clip and which discard it. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [ShadowDvrInput::class, ShadowMic::class])
 class DvrClipTest {
@@ -514,10 +514,10 @@ class DvrClipTest {
         assertFinishedWith(1, 2)
     }
 
-    /** ... also when it was the encoder that failed, which then cannot be stopped: that is no error of the clip's. */
+    /** A failed codec stop must still let the input worker exit. */
     @Test
     @Config(shadows = [ShadowDvrInput::class, ShadowKilledCodec::class])
-    fun anEncoderThatWasKilledCostsNoClip() {
+    fun workerExitsEvenIfCodecStopFails() {
         assertThrows(IllegalStateException::class.java) { codec.stop() }
         val worker = Thread { while (!ShadowDvrInput.detached) Thread.sleep(1) }.apply { start() }
         clip.end(codec, Surface(SurfaceTexture(0)), worker)

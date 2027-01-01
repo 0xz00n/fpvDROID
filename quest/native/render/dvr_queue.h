@@ -64,7 +64,7 @@ public:
     std::shared_ptr<const PictureLayer> layer;  // what lies over it (Frame::layer)
     uint64_t shown_id = 0;                      // the screen's number for it (Screen::post; 0: it has none)
     std::chrono::steady_clock::time_point kept_at;
-    int64_t captured_ns = 0;  // steady clock, the picture's last line; whenever the encoder takes it
+    int64_t captured_ns = 0;  // steady clock time of the last sample, or enqueue time if unavailable
   };
 
   DvrQueue(int width, int height) : _width(width), _height(height) {}
@@ -118,15 +118,14 @@ public:
     }
     const unsigned w = _write.load(std::memory_order_relaxed);
     auto &p = _slots[w];
-    // (a slot's storage may still be the decoder's picture before, for its strips' lower lines: Frame::rest)
     const unsigned r = _read.load(std::memory_order_acquire);
     if (next(w) == r) {
       ++dropped;
       return;
     }
     if (p.rgbx.use_count() != 1) {
-      // A slow display may still be reading a picture the encoder has
-      // released. With room to enqueue, next(w) is also producer-owned.
+      // PictureInHand::before can still own the previous picture. Frame::rest borrows its rows.
+      // With room to enqueue, next(w) is also producer-owned.
       auto &spare = _slots[next(w)].rgbx;
       if (spare.use_count() != 1) {
         ++dropped;

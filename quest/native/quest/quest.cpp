@@ -53,7 +53,8 @@ struct Panel {
 #include "passthrough.h"
 
 // One Viewer for the life of the session, on the thread that entered from QuestActivity. Only this thread
-// uses env. Surface attachment and the refresh pulse are the two links to the screen's render thread.
+// uses env. It attaches the surface and sends refresh pulses. The render thread reports picture freshness
+// through RefreshGate.
 class Viewer {
   JNIEnv *env;
   jobject app;
@@ -359,9 +360,10 @@ class Viewer {
 #ifdef FPVDROID_QUEST_TRACE
       const auto beforePanel = Clock::now();
 #endif
-      // QuestActivity.frame reads the pointer in the 1600 by 900 panel, with x = -1 off the panel. It returns
-      // PanelState.options plus two flags. Bits 0–1 give the size, 2–6 the menu, recentre, room, overlay and
-      // 4:3 crop, 7–22 the rate index, 23 the hand, 24 the recording marker and 25 the hint on the handle.
+      // QuestActivity.frame uses a 1600 by 900 canvas. Handle hits extend below it. With no hit, x is -1.
+      // The low word carries PanelState.options plus two flags. Bits 0–1 give the size, 2–6 the menu,
+      // recentre, room, overlay and 4:3 crop, 7–22 the rate index, 23 the hand, 24 the recording trace
+      // marker and 25 the hint on the handle.
       const bool unfilteredRay = hands.rayActive && !hands.thresholdCm;
       const auto flags = env->CallLongMethod(app, tick, hud.surface, keys, lastRate, pointing ? int(hands.u * 1600) : -1,
                                              int(hands.v * 900), int(hands.activate), int(hands.captured >= 0),

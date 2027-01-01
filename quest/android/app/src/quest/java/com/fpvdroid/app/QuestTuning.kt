@@ -3,7 +3,7 @@ package com.fpvdroid.app
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** A frequency for the menu, to the nearest 0.1 MHz. The radio gets the full measurement. */
+/** Round to 0.1 MHz for display. Scan results retain their full precision for tuning. */
 internal fun questMHz(mhz: Double): String {
     val tenths = (mhz * 10).roundToInt()
     val whole = tenths / 10

@@ -509,7 +509,7 @@ class QuestActivity : Activity(), UsbLink.Events {
 
     /**
      * Called on the XR thread. A handle grab pins the panel coordinates until release.
-     * When [pointerX] is -1 the pointer is off the panel and [pointerY] is ignored.
+     * Handle hits can have [pointerY] above 900. A [pointerX] of -1 means no hit.
      * Check a press against the panel last submitted before choosing this frame's layers. By the time the UI
      * thread acts on it, a previous press may have changed the control again.
      *

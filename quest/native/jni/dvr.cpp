@@ -1,13 +1,9 @@
 // Android DVR input, for analog and HDZero pictures alike. The activity owns a Session until both codec workers finish.
-// The decoder keeps each picture shown in the session's queue (keep_dvr_picture, the Radio's PictureKeeper). The input
-// worker, alone with the codec's EGL surface in a context of its own, draws each picture resized into the encoder
-// (Session::run). It finds the picture on the GPU already: the screen uploaded it, and copies its lines there, as
-// they come, to a texture of the picture's own that the two contexts share (dvr_share.h DvrTextures, which has the
-// worker's steps too). Only what the screen did not have of it is uploaded from the queue's picture: lines the next
-// picture had overwritten before the screen looked (a screen most of a picture behind), or all of a picture the
-// screen passed by. What lies over the picture on the screen (Frame::layer: HDZero's OSD) is not in it: the worker
-// lays it on, in a clip that records it (Session::record_layer), from a texture of its own that takes only the lines
-// that change.
+// The radio offers decoded pictures to keep_dvr_picture independently of display success. The queue can
+// drop pictures under load. The input worker draws queued pictures into the encoder's EGL surface in its
+// own context. It reuses rows copied by the screen when available (dvr_share.h), uploading missing rows
+// or the entire picture from the queue otherwise. For clips with HDZero OSD the worker adds Frame::layer
+// from a separate texture.
 // A clip ends at detach: the app's Stop, or end_dvr_clip when the picture goes elsewhere; or when the picture's size
 // changes (another standard or HDZero mode: DvrQueue::changed). Either way its queue is drawn out first.
 #include "dvr.h"
@@ -50,7 +46,7 @@ EGLContext create_encoder_context(bool priority, Create create) {
 }
 
 struct Session;
-// The screen's side of the shared textures. Its thread only tries the lock, after a present.
+// The presentation callback only tries this lock. A screen context change waits for it.
 std::mutex share_m;
 EGLContext screen_context = EGL_NO_CONTEXT;  // under share_m, as are the next two
 uint64_t screen_contexts = 0;                // another number with each: a new one may have an old one's handle
@@ -73,7 +69,7 @@ struct Session {
   kp::LayerTexture layer;               // what lies over the pictures, where it is recorded
   kp::DvrResample resample;
   kp::CoreKeeper cores;  // the input worker's: on the slow cores (kp::calm_thread)
-  int64_t pts_ns = 0;    // the last picture's time: when it was captured (the sound's clock too: MicSound)
+  int64_t pts_ns = 0;    // presentation time, advanced by at least one microsecond per picture
 
   // On the input worker: its EGL context on the encoder's surface, out_w x out_h. A raster of fewer lines than the
   // decoder's (NTSC's 480 or HDZero 540's 528, for encoders that take only multiples of 16) leaves out as many at the
@@ -205,9 +201,9 @@ struct Session {
 
 // The sessions as the decode thread and the controls see them. A session is attached (active: it takes pictures)
 // once its encoder's surface has opened, not at begin(): opening the MediaStore file and starting the codec take a
-// while, and pictures kept before then would only fill the queue and count as drops. gate is taken only to attach
-// and to detach; the decoder only tries it, and a picture that finds it taken is not the clip's. Detach therefore
-// waits out the last keep() before the activity can dispose of the session.
+// while, and pictures kept before then would only fill the queue and count as drops. The gate protects
+// registration, attachment and detachment. The decoder skips a picture if the gate is busy.
+// Detach waits out the last keep() before the activity can dispose of the session.
 std::mutex gate;
 std::atomic<Session *> active{nullptr};
 Session *begun = nullptr;  // under gate: the session begun and not detached yet, attached or not

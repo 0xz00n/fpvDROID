@@ -1,4 +1,4 @@
-// The Touch bindings in Viewer::bind (quest.cpp), read together once per focused frame.
+// The Touch bindings in Viewer::bind (quest.cpp), polled together on focused frames that render.
 #pragma once
 #include <openxr/openxr.h>
 #include "controller_input.h"

@@ -244,8 +244,8 @@ internal class SoundFrames {
         if (waiting.size > MOST) waiting.removeFirst()
     }
 
-    /** The frames up to the picture at [pictureUs], given to [write] with their times. The first such picture is the
-     * clip's start: of the sound before it only the last frame is written, which reaches into the clip. */
+    /** Write through [pictureUs] while retaining the newest frame for [end]. The first picture sets
+     * the clip's start. Keep at most one frame beginning before it to cover that boundary. */
     fun upTo(pictureUs: Long, write: (ByteArray, Long) -> Unit) {
         if (startUs < 0) startUs = pictureUs
         while (waiting.size > 1 && waiting[1].atUs <= startUs) waiting.removeFirst()
@@ -265,7 +265,7 @@ internal class SoundFrames {
     }
 
     companion object {
-        /** The newest 30 s, for a picture that stays away: all of it is written at once when that is back. */
+        /** Keep up to 30 seconds of audio while waiting for pictures to resume. */
         const val MOST = 30 * RATE / BLOCK
     }
 }

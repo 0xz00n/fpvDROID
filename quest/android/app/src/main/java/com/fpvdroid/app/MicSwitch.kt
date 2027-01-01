@@ -6,7 +6,7 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 
 /**
- * The DVR tab's Record microphone. [Settings.dvrMic] is on only while Android allows the app the microphone, which it is
+ * The DVR tab's Microphone switch. [Settings.dvrMic] is on only while Android allows the app the microphone, which it is
  * asked for in one place: when the switch is turned on ([turnOn]). Android gives its answer to the [activity], which
  * passes it on ([answered]). [show]: the switch is to follow the setting.
  */

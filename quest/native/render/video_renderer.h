@@ -30,8 +30,7 @@ struct Preview {
 struct Scene {
   Preview preview;
   float inset = 0;     // 0 = the picture where the view settings put it ... 1 = in the preview, laid out there by
-                       // aspect and fit alone, black all round; in between it moves. The card is dimmed there,
-                       // under the menu's status.
+                       // aspect and fit alone, black all round. The card dims as it moves into the preview.
   bool live = true;    // show the card when the receiver has no live picture
   float bright = 1;    // brightness of the video only, independent of the card and controls
   std::string label;   // what the card says: the chosen channel ("R8"), or "" for NO SIGNAL
@@ -39,7 +38,7 @@ struct Scene {
 
 class VideoRenderer {
 public:
-  // With a current ES 3 context. False if a shader does not build.
+  // Requires a current ES 3 context. Only the plain shader is mandatory.
   bool init();
   // Frees the GL objects (context current), or forgets them (context already gone).
   void destroy(bool context_alive = true);
@@ -50,7 +49,7 @@ public:
   // What is shown over the picture from now on (HDZero's OSD), stretched over all of it; null: nothing.
   void set_layer(std::shared_ptr<const PictureLayer> layer) { _layer = std::move(layer); }
   // The picture's lines [lo, hi), without the layer, into the same lines of another texture of its size (of any
-  // context of the share group), on the GPU. False: not that size, or no picture.
+  // context of the share group), on the GPU. Fails on missing video, size mismatch, invalid rows or GL error.
   bool copy_lines(unsigned texture, int width, int height, int lo, int hi);
   void clear();  // no picture: the NO SIGNAL card until the next upload
   // Clear the next window back buffer early. Only between a successful

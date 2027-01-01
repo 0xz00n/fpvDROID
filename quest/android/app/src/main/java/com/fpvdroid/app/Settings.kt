@@ -12,7 +12,7 @@ data class Channel(val band: Char, val number: Int, val mhz: Int) {
 }
 
 object Channels {
-    /** A signal within this of a channel's frequency is on that channel (VTXs are a few MHz out at worst). */
+    /** Nominal channel matching limit in MHz. [nearest] also applies its 0.01 MHz margin. */
     const val SAME_CHANNEL_MHZ = 4.0
 
     /** Band letter to long name, in the order the picker shows them (Raceband first: by far the most common). */
@@ -35,7 +35,7 @@ object Channels {
     /** Ignore a missing or obsolete band before looking up its channels. */
     fun savedBand(value: String?) = value?.singleOrNull()?.takeIf { it in table }
 
-    /** The channel a frequency belongs to: within [maxOff] MHz, the nearest; [preferBand] wins a tie (F8 and R7 share 5880). */
+    /** Search [preferBand] first. An offset must beat [maxOff] or the current best by more than 0.01 MHz. */
     fun nearest(mhz: Double, preferBand: Char? = null, maxOff: Double = 6.0): Channel? {
         var best: Channel? = null
         var bestOff = maxOff
@@ -111,7 +111,7 @@ class Settings(private val prefs: SharedPreferences) {
     // before Auto, the rate was a switch ("rate40", on by default): on was 40 with the fallback, which is Auto
     var sampleRate by pref("sample_rate", if (prefs.getBoolean("rate40", true)) SampleRate.AUTO else SampleRate.R20)
     var usbMode by pref("usb_mode", UsbMode.AUTO)
-    // Remaining USB 3 switch attempts in Auto, kept across unplugging and app restarts.
+    // USB 3 switch timeouts left in Auto. Unplugging after USB 2 restores at least one chance.
     var usb3Chances by pref("usb3_chances", 1)
     // a saved Off (antenna A alone) is Best, the cheap one now; before Off, Diversity was a switch ("diversity", on
     // by default): on is Combine, off Best
@@ -132,7 +132,7 @@ class Settings(private val prefs: SharedPreferences) {
     var spectrumSystem by pref("spectrum_marks", ChannelSystem.ANALOG)
     var djiModel by pref("dji_model", 0)                     // index in Plans.dji
 
-    /** The channel picked is [ch]; on none, the frequency [mhz] itself (a transmitter off every channel); as HDZero or not. */
+    /** Choose [ch] or round an off-channel [mhz] to the nearest whole MHz. */
     fun choose(ch: Channel?, mhz: Double, hdz: Boolean) {
         channelMhz = ch?.mhz ?: mhz.roundToInt()
         if (ch != null) band = ch.band

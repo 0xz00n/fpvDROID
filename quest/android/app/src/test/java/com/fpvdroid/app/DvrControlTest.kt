@@ -391,7 +391,7 @@ class DvrControlTest : ReceiverSteps() {
         assertTrue(analog.all { DvrEncoders.supports(formats, it, false, custom) })
         assertFalse(analog.all { DvrEncoders.supports(formats, it, false, custom.copy(custom = 21_000_000)) })
         assertEquals(9_000_000, balanced.target(DvrFormat(720, 536, 90), hevc))
-        // A 16:9 camera's clip is a raster of its own: no encoder for it, no recording offered.
+        // The 16:9 raster needs its own encoder support.
         assertTrue(DvrEncoders.candidates(formats, VideoStd.NTSC, true, balanced).isEmpty())
         assertFalse(DvrEncoders.supports(formats, VideoStd.NTSC, true, balanced))
 

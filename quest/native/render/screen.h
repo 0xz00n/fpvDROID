@@ -38,9 +38,8 @@
 
 namespace kp {
 
-// One thread owns the EGL context and everything GL. Others hand it things under _m: a frame (post), a window
-// (set_window, which waits until the old one has been let go), the view settings, the menu backdrop, where the
-// menu's preview is and what the card says where there is no picture.
+// The render thread owns the EGL context. Other threads pass frames, windows, view settings and
+// preview and card changes under _m.
 class Screen {
   using Clock = std::chrono::steady_clock;
 
@@ -68,8 +67,8 @@ public:
     _th.join();
   }
 
-  // The Surface to draw on, or nullptr when it is going away. Takes the reference. Returns once the render
-  // thread no longer touches the previous window: the app may destroy its Surface right after.
+  // Takes the window reference, or nullptr to detach. Wait up to 1.5 seconds for the render
+  // thread to acknowledge the change so a stopped renderer cannot hang the UI.
   void set_window(ANativeWindow *w) {
     std::unique_lock<std::mutex> l(_m);
     if (_win_next_set && _win_next) ANativeWindow_release(_win_next);  // never picked up
@@ -151,7 +150,7 @@ public:
     if (!enabled) _cv.notify_one();
   }
 
-  // The picture's delay over the last second or so (latency.h), as JSON for the app.
+  // Picture delay for the last completed reporting interval (latency.h), as JSON for the app.
   std::string latency_json() {
     LatencyStats s;
     {
@@ -781,7 +780,7 @@ private:
   bool _card_retry = false;     // same rearm rule, independent of EGL surface recovery
   Clock::time_point _last_attach{};
   int _attach_failures = 0;  // deferred attempts since last successful swap, capped at 800 ms idle
-  TakenPicture _picture;       // the picture in hand, whole (rows go up as they change; all of it after a GL restart)
+  TakenPicture _picture;       // changed rows for a partial upload, all rows for a full upload
   DrawingThreads _threads;     // this one and the GPU driver's, off the USB's core
   // the picture's delay (latency.h)
   LatencyMeter _lat;

@@ -30,11 +30,11 @@ internal object DvrInput {
     external fun stopped(handle: Long): Boolean
     /** The input worker's EGL context on the encoder's [surface] (its raster [width] x [height]); false: not usable. */
     external fun open(handle: Long, surface: Surface, width: Int, height: Int): Boolean
-    /** The input worker: every picture into the encoder, at the time it was captured (CLOCK_MONOTONIC), until the clip
-     * ends. 0: detached, 1: picture size changed, -1: a graphics error. */
+    /** Submit queued pictures with increasing timestamps, using enqueue time if capture time is missing.
+     * Returns 0 on detach, 1 on a size change and -1 on a graphics error. */
     external fun run(handle: Long): Int
     external fun close(handle: Long)
-    /** After both workers: the clip's native side let go. Returns the pictures dropped (the queue full). */
+    /** Release native state after both workers finish. Count drops from a full queue or unavailable buffers. */
     external fun dispose(handle: Long): Int
     /** Ask for nice 10 and the slow cores for the calling thread (kp::calm_thread). */
     external fun calmThread(what: String)
@@ -99,7 +99,7 @@ internal fun <T : Any> startDvrCandidate(candidates: List<DvrCandidate>, start: 
  */
 internal class DvrClip(private val context: Context, private val std: VideoStd, private val wide: Boolean,
                        private val osd: Boolean, private val mic: Boolean, private val policy: DvrBitrate) : Clip {
-    @Volatile private var abandoned = false   // the encoder failed or the file could not be written: no end of stream
+    @Volatile private var abandoned = false   // teardown has begun, skip the end-of-stream signal
     @Volatile private var inputError: Exception? = null
     @Volatile private var eosAt = 0L
     @Volatile private var inputChanged = false
@@ -141,7 +141,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
         if (stopping) throw CancellationException(str(R.string.dvr_no_pictures))
     }
 
-    /** What went wrong, said to the user by a toast (a failure of Android's own says it in Android's words). */
+    /** The headset notice uses Android's own message when available. */
     private fun str(id: Int): String = context.getString(id)
     private fun words(e: Exception): String = e.message ?: e.javaClass.simpleName
 
@@ -258,9 +258,9 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     }
 
     /**
-     * The encoder's output into the MP4, until its end, and the [sound] up to each picture after it. What has been
-     * written is kept: an error after the first picture, or the headset's storage running low, only ends the clip there.
-     * The answer says why it did (null: it was stopped).
+     * Drain the encoder into the MP4 and keep [sound] in step with each picture. On a read error or low
+     * storage, try to finish the clip with the pictures already written. Finalizing the MP4 can still fail.
+     * Return the reason for cutting the clip short, or null for a normal stop.
      */
     internal fun drain(codec: MediaCodec, mux: MediaMuxer, sound: MicSound?): String? {
         val info = MediaCodec.BufferInfo()

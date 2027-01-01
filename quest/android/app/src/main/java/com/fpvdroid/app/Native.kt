@@ -102,7 +102,7 @@ interface Engine {
     fun recording(): String
     /** What the radio says of itself, as JSON: [RadioStatus.parse] reads it. */
     fun status(): String
-    /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
+    /** Pass null to detach. The wait for the render thread to acknowledge the change is bounded. */
     fun setSurface(surface: Surface?)
     /** The quick menu's moving test picture, available without a receiver. */
     fun testCard(on: Boolean)

@@ -17,7 +17,7 @@ struct Recenter {
     if ((flags & valid) != valid) return false;
     const bool place = pending;
     pending = false;
-    // QuestActivity handles one action per frame. Don't replace another key with the notice.
+    // QuestActivity handles one controller action per frame. Don't replace another key with the notice.
     if (confirmation && focused && !keys) {
       keys = 16;
       confirmation = false;

@@ -17,9 +17,9 @@ interface Recorder {
     fun free(): Long?
     /**
      * Start a clip of the picture, in [std], shown at 16:9 if [wide], with HDZero's OSD in it if [osd] (an analog
-     * OSD is part of the picture) and what the headset's microphone hears as its sound if [mic] (which Android must
-     * allow; a microphone that fails leaves the clip without sound). [done] says on the UI thread what became of it
-     * (saved, or what failed). Throws when no clip could be started.
+     * OSD is part of the picture). [mic] requests audio when Android permits it. If the microphone fails,
+     * video can continue with any sound already written. [done] reports the result on the UI thread.
+     * Throws when no clip could be started.
      */
     fun start(std: VideoStd, wide: Boolean, osd: Boolean, mic: Boolean, bitrate: DvrBitrate, done: (String) -> Unit): Clip
 }

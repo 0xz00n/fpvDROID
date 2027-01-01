@@ -64,7 +64,7 @@ class UsbLink(context: Context, private val engine: Engine, private val events: 
         REOPENING,    // the same, at once, because the USB data path wedged, stalled or stopped answering while
                       // still plugged in ([message] says which): a gap of a few seconds that fixes itself, not
                       // trouble to open the menu for unless it ends anywhere but in RUNNING
-        RUNNING,      // on USB 3, or on USB 2 where that is all there is ([usb2])
+        RUNNING,      // on USB 3 or USB 2 ([usb2]), whether selected or negotiated
         WAITING,      // something failed; trying again shortly ([message] says what)
         FAILED,       // something failed that trying again by itself will not fix ([message])
     }

@@ -149,7 +149,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_scan(JNIEnv *, jobject, jdou
   if (g_screen) g_screen->clear();
 }
 
-// fresh: another channel (the old picture goes at once), not the same one again after a settings change
+// A fresh watch ends DVR input and clears the old picture, even on the same channel after a restart.
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_watch(JNIEnv *, jobject, jdouble hz, jboolean fresh,
                                                           jboolean hdzero) {
   if (fresh) end_dvr_clip();
@@ -181,7 +181,7 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_streamTest(JNIEnv *, jobject
 }
 #endif
 
-// The setters that return a jboolean: true when the radio says a watch must be started again to have the change.
+// Watch rate, gain and offset tuning return true when the change requires restarting the watch.
 JNIEXPORT jboolean JNICALL Java_com_fpvdroid_app_Native_setWatchRate(JNIEnv *, jobject, jint rate_sel,
                                                                      jboolean may_fall_back) {
   return g_radio && g_radio->set_watch_rate(rate_sel, may_fall_back);
@@ -225,7 +225,7 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_Native_pictureGeneration(JNIEnv *,
   return g_screen ? g_screen->picture_generation() : 0;
 }
 
-// Sample to swap return over the last second (render/latency.h), as JSON.
+// Sample to swap return for the last completed reporting interval (render/latency.h), as JSON.
 JNIEXPORT jstring JNICALL Java_com_fpvdroid_app_Native_latency(JNIEnv *env, jobject) {
   const std::string s = g_screen ? g_screen->latency_json() : std::string("{}");
   return env->NewStringUTF(s.c_str());
