@@ -66,7 +66,12 @@ adapter disappears during the switch and times out, the next attempt can use USB
 it takes two such timeouts to fall back. In a normal release build, **Retry** takes the place of **Scan**
 when there's no receiver.
 
-## Building
+## Building the Quest APK
+
+The Quest app is an Android app with its own Gradle project. Gradle runs CMake to compile the C++
+code and packages it with the Kotlin code and resources in one APK. You don't need to build the phone app.
+
+### What you need on your computer
 
 On Windows we used JDK 17, Gradle 8.11.1, Android SDK Platform 35, Build Tools 35.0.1, NDK 28.2.13676358
 and CMake 3.31.6. Set `ANDROID_HOME` to the SDK directory and put Git and Gradle on your path. Gradle
@@ -76,7 +81,10 @@ Windows uses the adapter firmware already assembled in this repository. Other ho
 MIPS tools `as`, `ld` and `objcopy`. If their prefix differs from `mipsel-linux-gnu-`, set
 `FPVDROID_MIPS_PREFIX`. The [Nix shell](../shell.nix) sets it for you.
 
-From the repository root, initialise the receiver submodules and build the Quest app.
+### Build and install
+
+Run these commands from the repository root. The first two fetch the receiver code. The last one
+builds the debug APK, runs the Android unit tests and checks the code with Android Lint.
 
 ```sh
 git submodule update --init third_party/libusb third_party/wifi-sdr
@@ -84,10 +92,18 @@ git -C third_party/wifi-sdr submodule update --init external/devourer
 gradle -p quest/android assembleDebug testDebugUnitTest lintDebug
 ```
 
-| Gradle task | APK |
+With the headset connected and USB debugging authorised, install the debug APK with ADB.
+
+```sh
+adb install -r quest/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+To build just the APK, use either of these commands.
+
+| Command | APK |
 | --- | --- |
-| `assembleDebug` | `quest/android/app/build/outputs/apk/debug/app-debug.apk` |
-| `assembleRelease` | `quest/android/app/build/outputs/apk/release/app-release.apk` |
+| `gradle -p quest/android assembleDebug` | `quest/android/app/build/outputs/apk/debug/app-debug.apk` |
+| `gradle -p quest/android assembleRelease` | `quest/android/app/build/outputs/apk/release/app-release.apk` |
 
 Both builds install as **fpvDROID XR** (`com.fpvdroid.app.quest`, arm64-v8a). For release signing, set
 `FPVDROID_KEYSTORE` and `FPVDROID_KEYSTORE_PASSWORD` as for the phone app. Without a keystore the build
@@ -136,13 +152,23 @@ internally.
 
 </details>
 
-## How it fits into fpvDROID
+## What the Quest app shares with fpvDROID
 
-The [native build](native/CMakeLists.txt) uses the same radio sources, DSP and HDZero libraries, receiver
-patches, firmware and USB support as the other ports. The [Android build](android/app/build.gradle.kts)
-picks up helpers, tests, icons, adapter IDs and OSD assets from the phone project. The activity, menus,
-hand tracking, OpenXR session and JNI bridge live here. Some Kotlin, DVR and rendering code differs from
-the phone app. The other ports build independently of this directory.
+The Quest uses the same receiver and video decoders as the other ports. Once the decoder has a picture,
+the Quest code draws it in a window in front of you. OpenXR handles the headset, hand tracking and
+passthrough.
+
+If you're looking through the source, the two directories under `quest/` are parts of the same app.
+
+- **`quest/android/`** contains the Kotlin code for the menus, settings, USB connection and recording
+  controls. The [Gradle file](android/app/build.gradle.kts) also pulls in selected code, icons, adapter
+  IDs and on-screen display assets from the phone app, along with some of its tests.
+- **`quest/native/`** contains the C++ code for OpenXR, video display and the encoder input, plus the
+  interface between Kotlin and C++. The [CMake file](native/CMakeLists.txt) links that code with
+  fpvDROID's radio, analog and HDZero decoders and USB support. It uses the same receiver patches and
+  firmware as the other ports.
+
+The phone and desktop apps build without the `quest/` directory.
 
 <details>
 <summary>Getting the picture from the decoder to the screen</summary>
@@ -170,9 +196,12 @@ the signal still supports the timing grid.
 
 </details>
 
-## Tests
+## Testing
 
-Run the native tests from the repository root. On Windows add
+### C++ tests
+
+You can run these tests on your computer without a headset. They're separate from the APK build.
+Run the commands from the repository root. On Windows add
 `-G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++` to the first command.
 
 ```sh
@@ -193,6 +222,8 @@ To run these tests on a headset, configure the same project with the NDK toolcha
 `ANDROID_ABI=arm64-v8a`, `ANDROID_PLATFORM=android-29` and `ANDROID_STL=c++_static`. Run the resulting
 executables on the device.
 
-On the headset, check USB reconnection, scanning and channel changes. After a sustained signal loss,
+### On the headset
+
+Check USB reconnection, scanning and channel changes. After a sustained signal loss,
 check that Auto-record stops and starts again when the picture returns. At 120 Hz, try frame pacing
 and progressive updates with passthrough on and off.
