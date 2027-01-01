@@ -1,0 +1,70 @@
+name: Quest Nix check
+
+on:
+  push:
+    branches: [ci/quest-nix]
+
+permissions:
+  contents: read
+
+jobs:
+  quest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Receiver submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+          test -x quest/build.sh
+      - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+      - name: Enter the repository Nix shell
+        run: nix-shell --run 'java -version && gradle --version && df -h .'
+      - name: Debug APK
+        run: nix-shell --run 'quest/build.sh'
+      - name: Release APK
+        run: nix-shell --run 'quest/build.sh release'
+      - name: Check signatures, package name and arm64 libraries
+        run: |
+          nix-shell --run 'bash -euo pipefail' <<'VERIFY'
+          tools="$ANDROID_HOME/build-tools/35.0.1"
+          for variant in debug release; do
+            apk="quest/android/app/build/outputs/apk/$variant/app-$variant.apk"
+            "$tools/apksigner" verify "$apk"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/badging"
+            grep -F "package: name='com.fpvdroid.app.quest'" "$RUNNER_TEMP/badging"
+            unzip -tq "$apk" lib/arm64-v8a/libfpvdroid.so lib/arm64-v8a/libopenxr_loader.so
+            sha256sum "$apk"
+          done
+          VERIFY
+      - name: Android unit tests and lint
+        run: nix-shell --run 'gradle --no-daemon -p quest/android testDebugUnitTest lintDebug testReleaseUnitTest lintRelease'
+      - name: Report test totals
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, xml.etree.ElementTree as ET
+          for variant in ('Debug', 'Release'):
+              root = pathlib.Path('quest/android/app/build')
+              suites = [ET.parse(x).getroot() for x in (root / 'test-results' / f'test{variant}UnitTest').glob('TEST-*.xml')]
+              counts = {k: sum(int(s.get(k, 0)) for s in suites) for k in ('tests','errors','failures','skipped')}
+              print(variant, counts)
+              assert counts['tests'] and not any(counts[k] for k in ('errors','failures','skipped'))
+              lint = ET.parse(root / 'reports' / f'lint-results-{variant.lower()}.xml')
+              assert not lint.findall('issue'), 'Lint issues found'
+              with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+                  print(f"- {variant} passed {counts['tests']} tests and lint.", file=summary)
+          PY
+      - name: C++ field delivery and OpenXR input tests
+        run: |
+          header=$(find "$HOME/.gradle/caches" -path '*/include/openxr/openxr.h' -print -quit)
+          test -n "$header"
+          cmake -S quest/native/tests -B build/quest-tests -DCMAKE_BUILD_TYPE=Release -DOPENXR_INCLUDE_DIR="$(dirname "$(dirname "$header")")"
+          cmake --build build/quest-tests --config Release -j 2
+          test -x build/quest-tests/quest_input_test
+          ctest --test-dir build/quest-tests -C Release --output-on-failure
