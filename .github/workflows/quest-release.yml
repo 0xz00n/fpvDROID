@@ -92,7 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           apksigner verify --verbose --print-certs "$APK" | tee certificate
-          grep -Fx 'Signer #1 certificate SHA-256 digest: be021a76b6391831cc8f2ad0dcae179622d7ebe16d7266b7a6f6e41ce92ca988' certificate
+          grep -Fx 'Number of signers: 1' certificate
+          # The signer label varies across Android Build Tools versions.
+          digest=$(sed -n 's/^.* certificate SHA-256 digest: //p' certificate | sort -u)
+          test "$digest" = 'be021a76b6391831cc8f2ad0dcae179622d7ebe16d7266b7a6f6e41ce92ca988'
           zipalign -c -P 16 4 "$APK"
           sha256sum "$APK" | tee "$APK.sha256"
       - name: Draft the XR release for review
