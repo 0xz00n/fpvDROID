@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  English resources shared by Quest status, USB reports, capture and recording.
+
+  Writing text here:
+  - An apostrophe needs a backslash: can\'t. So does a double quote: \".
+  - %1$s, %1$d, %1$.0f ... are filled in by the app (a word, a whole number, a number rounded): keep them, in any
+    order the language needs. In a text that has any of them, a percent sign of its own is written %%; in one
+    without, a single %.
+  - <plurals>: one text for each way the language counts (one, few, many, other ...).
+  - \n starts a new line.
+  - translatable="false": a name or a unit, the same in every language.
+-->
+<resources>
+    <string name="app_name" translatable="false">fpvDROID XR</string>
+
+    <!-- The figures at the foot of the Signal tab, joined by " · ":
+         USB 3 · 40 MS/s · gain 30 dB · processing 46% · 0 dropped · 0 restarts -->
+    <string name="stats_usb3" translatable="false">USB 3</string>
+    <string name="stats_usb2" translatable="false">USB 2</string>
+    <string name="stats_rate">%1$.0f MS/s</string>
+    <!-- after the rate, when the radio fell back from 40 to 20 by itself -->
+    <string name="stats_fallback">(40 kept dropping out)</string>
+    <string name="stats_gain">gain %1$.0f dB</string>
+    <string name="stats_processing">processing %1$.0f%%</string>
+    <plurals name="stats_dropped">
+        <item quantity="one">%1$d dropped</item>
+        <item quantity="other">%1$d dropped</item>
+    </plurals>
+    <plurals name="stats_restarts">
+        <item quantity="one">%1$d restart</item>
+        <item quantity="other">%1$d restarts</item>
+    </plurals>
+    <!-- a line of its own, with two antennas -->
+    <string name="stats_antennas">Antenna A %1$.0f dB · B %2$.0f dB</string>
+    <string name="stats_combined">combined</string>
+    <string name="stats_together">together %1$.0f dB</string>
+    <string name="stats_using_a">using A</string>
+    <string name="stats_using_b">using B</string>
+    <!-- Delay measured up to the handoff to the video surface. -->
+    <string name="picture_delay_queued">Picture delay %1$.0f ms at the top, %2$s, before the display</string>
+    <string name="picture_delay_bottom">%1$.0f at the bottom</string>
+    <string name="picture_delay_bottom_unavailable">bottom unavailable</string>
+    <!-- (the slowest twentieth of the picture's parts) -->
+    <string name="picture_delay_slow">5%% over %1$.0f ms</string>
+    <string name="picture_delay_display">%1$.0f Hz display</string>
+
+    <!-- USB check -->
+    <!-- what came of it: a sentence for each rate ... "40 MS/s: drops in 7 of 60 s." -->
+    <string name="usb_check_no_drops">%1$d MS/s: no drops in %2$d s.</string>
+    <string name="usb_check_drops">%1$d MS/s: drops in %2$d of %3$d s.</string>
+    <!-- nothing lost, but sent so slowly that blocks went out with old samples: "40 MS/s: too slow, 12% of the blocks had old data." -->
+    <string name="usb_check_late">%1$d MS/s: too slow, %2$d%% of the blocks had old data.</string>
+    <string name="usb_check_no_data">%1$d MS/s: no data.</string>
+    <string name="usb_check_not_tried">%1$d MS/s: not tried.</string>
+    <!-- ... then what to make of it, one or more of these -->
+    <string name="usb_check_use_40">The USB link carries 40 MS/s.</string>
+    <string name="usb_check_use_20">Set Sample rate to 20 MS/s in Signal. HDZero needs 40 MS/s and may still drop data.</string>
+    <!-- 40 MS/s lost too much for Auto to stay at it, and 20 lost more -->
+    <string name="usb_check_better_at_40">40 MS/s had fewer drops. Set Sample rate to 40 MS/s in Signal to prevent Auto switching to 20.</string>
+    <!-- Processing fell behind even though the USB link kept up. -->
+    <string name="usb_check_phone_slow">The headset can’t keep up with %1$d MS/s.</string>
+    <string name="usb_check_phone_slow_rate">Set Sample rate to 20 MS/s in Signal.</string>
+    <string name="usb_check_phone_slow_best">Set Antennas to Best in Signal.</string>
+    <string name="usb_check_neither">Neither rate holds up. Try a different USB 3 cable or OTG adapter without a hub.</string>
+    <string name="usb_check_less">Neither rate holds up, but %1$d MS/s had fewer drops. Try a different USB 3 cable or OTG adapter without a hub.</string>
+    <plurals name="usb_check_breaks">
+        <item quantity="one">The USB connection broke %1$d time. Check the plug, or try another OTG adapter or cable.</item>
+        <item quantity="other">The USB connection broke %1$d times. Check the plug, or try another OTG adapter or cable.</item>
+    </plurals>
+    <string name="usb_check_hot">The headset ran hot. Let it cool and repeat the check.</string>
+    <string name="usb_check_gone">The adapter dropped off and did not come back. Unplug it and plug it back in.</string>
+    <!-- ... or, where there was no radio to check with ("2357:0116 802.11ac NIC") -->
+    <string name="usb_check_unknown">Unrecognized USB device (%1$s). If it is an RTL8812BU adapter, please send this report.</string>
+    <string name="usb_check_no_start">The adapter did not start within %1$d s.</string>
+    <string name="usb_check_usb2">Select USB 3 under USB mode in Signal and reconnect with a USB 3 cable or OTG adapter.</string>
+    <string name="usb_check_left">USB check stopped. Keep the app open until the check finishes.</string>
+
+    <!-- IQ capture and export -->
+    <string name="dev_capture_no_room">The headset needs %1$s of free space. Only %2$s is available.</string>
+    <string name="dev_capture_not_written">Not captured: the app could not write its file</string>
+    <string name="dev_capture_not_saved">Not saved: %1$s</string>
+    <!-- why a save to Download/fpvDROID failed, after "Not saved:" -->
+    <string name="dev_cannot_create">Cannot create the file</string>
+    <string name="dev_cannot_publish">Cannot publish the file</string>
+
+    <!-- DVR and storage -->
+    <string name="dvr_mic_not_allowed">Recordings have no sound. Allow microphone access for %1$s in the headset settings.</string>
+    <string name="dvr_no_clips">No clips</string>
+    <plurals name="dvr_clips">
+        <item quantity="one">%1$d clip</item>
+        <item quantity="other">%1$d clips</item>
+    </plurals>
+    <string name="size_gb">%1$.1f GB</string>
+    <string name="size_mb">%1$d MB</string>
+    <string name="size_kb">%1$d kB</string>
+    <string name="length_s">%1$d s</string>
+    <string name="length_min_s">%1$d min %2$d s</string>
+    <string name="length_h_min">%1$d h %2$d min</string>
+    <!-- said when a clip has been saved -->
+    <string name="dvr_saved">Saved %1$s</string>
+    <!-- the same, of a clip that ended by itself: %1$s says why, as in dvr_failed; %2$s is the file -->
+    <string name="dvr_cut_short">DVR: %1$s. Saved %2$s</string>
+    <!-- either of the two (%1$s), where the microphone was to be recorded and could not be, or not all the way -->
+    <string name="dvr_mic_failed">%1$s. The microphone failed: sound is missing</string>
+    <!-- one of the three or dvr_failed (%1$s), where the recorder fell behind -->
+    <plurals name="dvr_frames_dropped">
+        <item quantity="one">%1$s (%2$d DVR frame dropped)</item>
+        <item quantity="other">%1$s (%2$d DVR frames dropped)</item>
+    </plurals>
+    <!-- said when there is no clip: a failure of Android's own (its words), or one of those below -->
+    <string name="dvr_failed">DVR: %1$s</string>
+    <string name="dvr_no_input">DVR input is unavailable</string>
+    <string name="dvr_no_encoder">No hardware encoder could start for this feed and bitrate setting</string>
+    <string name="dvr_cannot_create">Cannot create DVR file</string>
+    <string name="dvr_cannot_publish">Cannot publish DVR file</string>
+    <string name="dvr_encoder_refused">Cannot submit picture to encoder</string>
+    <string name="dvr_encoder_stuck">Encoder timed out finishing the clip</string>
+    <string name="dvr_no_pictures">No complete pictures to save</string>
+    <string name="dvr_storage_low">The headset is almost out of storage</string>
+
+    <!-- Adapter state -->
+    <string name="status_no_adapter">No adapter</string>
+    <string name="status_no_adapter_detail">Connect the receiver to the USB-C port on the headset.</string>
+    <string name="status_permission">Allow USB access</string>
+    <string name="status_permission_detail">Allow access to the receiver when Android asks.</string>
+    <string name="status_denied">USB access denied</string>
+    <string name="status_denied_detail">USB permission is required to use the receiver.</string>
+    <string name="status_switching">Switching to USB 3</string>
+    <string name="status_switching_detail">The adapter restarts itself. This takes a few seconds.</string>
+    <string name="status_opening">Starting the radio</string>
+    <string name="status_opening_detail">A few seconds.</string>
+    <string name="status_reopening">Restarting the radio</string>
+    <string name="status_reopening_detail">A few seconds.</string>
+    <string name="status_waiting">Trying again</string>
+    <string name="status_failed">Adapter problem</string>
+
+    <!-- what went wrong with the adapter: the detail of the status -->
+    <string name="link_replug">Unplug the adapter and plug it back in.</string>
+    <string name="link_in_use">Can\'t open the adapter. Another app may be using it.</string>
+    <string name="link_too_long">Taking too long.</string>
+    <string name="link_no_start">The radio didn\'t start.</string>
+    <string name="link_gone_after_switch">No adapter after the switch to USB 3. Unplug it and plug it back in.</string>
+    <string name="link_gone_after_switch_usb2_next">No adapter after the switch to USB 3. Reconnect for USB 2 analog video.</string>
+    <string name="link_gone_after_switch_usb3_set">No adapter after the switch to USB 3. Reconnect or choose USB 2 in Signal.</string>
+    <string name="link_not_answering">The adapter stopped answering.</string>
+    <string name="link_radio_stopped">The radio stopped.</string>
+    <string name="link_no_data">The adapter stopped sending data.</string>
+    <!-- the adapter is on USB 2, and not one block of samples comes through in time. %1$d: MB a second it carries -->
+    <string name="link_usb2_too_slow">The USB 2 link carries about %1$d MB/s. Video needs 40 MB/s. Try a different cable or OTG adapter without a hub.</string>
+    <string name="link_froze">The adapter\'s USB link froze.</string>
+    <!-- %1$d times (3 or more) in %2$d minutes -->
+    <plurals name="link_froze_often">
+        <item quantity="one">The USB link froze %1$d time in %2$d minutes. Try a different cable or adapter.</item>
+        <item quantity="other">The USB link froze %1$d times in %2$d minutes. Try a different cable or adapter.</item>
+    </plurals>
+</resources>
